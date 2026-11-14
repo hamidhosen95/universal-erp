@@ -17,6 +17,9 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0011](ADR-0011-api-contract-first.md) | Contract-first API with generated TS client | PROPOSED | No |
 | [0012](ADR-0012-metadata-driven-document-layer.md) | Metadata-driven document layer | PROPOSED | No |
 | [0013](ADR-0013-localization-packs.md) | Localization packs: effective-dated and review-gated | PROPOSED | **Yes** (with professional review) |
+| [0014](ADR-0014-schema-source-of-truth.md) | Canonical SQL migrations executed through Alembic | PROPOSED | No |
+| [0015](ADR-0015-isolation-evidence.md) | Security controls proven on a real engine, with a negative control | PROPOSED | No |
+| [0016](ADR-0016-identity-and-ai-authority.md) | First-party identity with database-enforced AI authority | PROPOSED | **Yes** (ADR-0008 policy) |
 
 ## Status vocabulary
 

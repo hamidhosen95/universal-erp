@@ -1,0 +1,38 @@
+# Platform evidence — epic E01 (tenancy, RLS) and epic E02 (identity, AI authority, audit)
+
+Everything in this directory is **raw captured output** produced by
+`./tools/run_platform_checks.sh` on 14 November 2026. Nothing here is written by hand.
+
+| File | Produced by | Result |
+|---|---|---|
+| `ruff.txt` | `ruff check backend` | All checks passed |
+| `ruff_format.txt` | `ruff format --check backend` | 46 files already formatted |
+| `mypy.txt` | `mypy` (strict) on `backend/app` | no issues in 31 source files |
+| `pytest.txt` | `python -m pytest -v` | **98 passed, 7 skipped** |
+| `ai_authority.txt` | the AI-boundary tests, run separately and verbatim | **20 passed** |
+| `rls_isolation.txt` | `node rls_isolation.test.mjs` on PostgreSQL **18.6** (PGlite) | **45 assertions, all PASS** |
+| `rls_mutation.txt` | `node rls_mutation.test.mjs` | 4 assertions — the harness detects leaks, default-deny and audit tampering |
+| `integration_pg16.txt` | `./tools/run_pg_integration_checks.sh` on PostgreSQL **16.2** with the runtime role `app_rw` | **7 integration tests passed** |
+| `api_smoke.txt` | live `uvicorn` + `curl` | problem+json documents, token refusals, route inventory |
+
+The 7 skips in `pytest.txt` are the `integration` tests, which require a live PostgreSQL. They
+are executed two ways: locally by `./tools/run_pg_integration_checks.sh` (a real PostgreSQL 16.2
+started with `pgserver`, no Docker needed) and in CI on the official PostgreSQL 16 image. Both
+connect as the runtime role `app_rw` so that Row Level Security actually applies — a superuser
+would bypass it and prove nothing.
+
+## Reproduce
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r backend/requirements-dev.txt
+./tools/run_platform_checks.sh     # exits non-zero if any check fails
+```
+
+## What this evidence does and does not establish
+
+* **Establishes:** tenants cannot see or modify each other's records; an AI actor cannot hold
+  or exercise a human-only permission (catalogue, request guard, and database trigger); the
+  audit trail cannot be altered or deleted; tokens are signature-, issuer-, audience- and
+  expiry-checked; passwords are scrypt-hashed and constant-time verified.
+* **Does not establish:** that the product is usable as an ERP. No business module exists and
+  no statutory value is verified.

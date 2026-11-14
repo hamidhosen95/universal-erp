@@ -3,8 +3,13 @@
 **Multi-industry, multi-country, accounting-first ERP platform.**
 Cloud SaaS · on-premise · hybrid · Bangladesh first localisation · 187 functional modules + 20 industry packs.
 
-> **Status: Phase 0 complete — design only. Nothing has been built.**
-> No module is production-ready. This repository currently contains the complete Phase 0 design package, a machine-readable module catalogue with a tested validator, and the source specification. Read [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) first — it is the authoritative statement of where the project is.
+> **Status: Phase 0 complete · Phase 1 platform implemented (tenant isolation, identity, AI authority, audit).**
+> **No ERP business function exists yet and no module is production-ready** (0 of 187). The
+> repository holds the complete Phase 0 design package, the machine-readable module catalogue
+> with its validator, the source specification, and working platform software that provisions
+> tenants, isolates their data, authenticates people and *refuses machine authority over human
+> decisions*. Read [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) first — it is the authoritative
+> statement of where the project is.
 
 ---
 
@@ -13,7 +18,7 @@ Cloud SaaS · on-premise · hybrid · Bangladesh first localisation · 187 funct
 | If you are… | Read, in this order |
 |---|---|
 | **The product owner** | [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) → [`docs/reviews/PHASE0_GATE.md`](docs/reviews/PHASE0_GATE.md) (the decisions you must make) → [`docs/product/PRD.md`](docs/product/PRD.md) → [`docs/plan/BUDGET.md`](docs/plan/BUDGET.md) |
-| **An engineer or AI agent** | [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) → [`docs/adr/README.md`](docs/adr/README.md) → [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) → [`docs/qa/TEST_STRATEGY.md`](docs/qa/TEST_STRATEGY.md) → [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md) |
+| **An engineer or AI agent** | [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) → [`docs/adr/README.md`](docs/adr/README.md) → [`backend/README.md`](backend/README.md) → [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) → [`docs/qa/TEST_STRATEGY.md`](docs/qa/TEST_STRATEGY.md) |
 | **An accountant / statutory reviewer** | [`docs/finance/ACCOUNTING_ENGINE.md`](docs/finance/ACCOUNTING_ENGINE.md) → [`docs/localization/BANGLADESH.md`](docs/localization/BANGLADESH.md) → [`docs/qa/TEST_STRATEGY.md`](docs/qa/TEST_STRATEGY.md) §4 |
 | **A lawyer / investor** | [`docs/adr/ADR-0001-platform-foundation.md`](docs/adr/ADR-0001-platform-foundation.md) → [`docs/legal/LICENSES_AND_IP.md`](docs/legal/LICENSES_AND_IP.md) → [`docs/plan/BUDGET.md`](docs/plan/BUDGET.md) |
 
@@ -21,7 +26,11 @@ Cloud SaaS · on-premise · hybrid · Bangladesh first localisation · 187 funct
 
 Recorded in [`docs/reviews/PHASE0_GATE.md`](docs/reviews/PHASE0_GATE.md) §4 and [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) §5: platform foundation (ADR-0001), the fourteen missing prerequisite modules, the accounting core and R&D dimension (ADR-0004/0006), the licence policy (ADR-0007), the AI authority model (ADR-0008), the v1.0 scope and budget, and the paid statutory review cycle.
 
-**No implementation begins before these are approved.**
+**No implementation begins before these are approved**, with one deliberate exception: the
+Phase 1 platform work (tenancy, identity, audit) has proceeded because it is infrastructure
+that no accounting, legal or licensing decision can invalidate — and because ADR-0008 already
+governs the one policy it implements. Owner approval remains required before any accounting,
+statutory or commercial behaviour is built.
 
 ## Repository map
 
@@ -32,7 +41,7 @@ Source specification (read-only baseline)
 
 Phase 0 design
   PROJECT_MEMORY.md                current truth: phase, decisions, findings, next task
-  docs/adr/                        13 Architecture Decision Records (binding)
+  docs/adr/                        16 Architecture Decision Records (binding)
   docs/product/                    PRD · FRS · SRS
   docs/architecture/               system · database · security & threat model · deployment · catalogue validation
   docs/finance/                    accounting engine & posting rules · dimensions & R&D
@@ -40,8 +49,16 @@ Phase 0 design
   docs/plan/                       backlog · roadmap · budget · team & AI-agent workflow · risk register
   docs/qa/                         test strategy, 20 invariants, 14-step acceptance journey, evidence protocol
   docs/legal/                      verified licence inventory · IP risk register
-  docs/reviews/                    specification review · Phase 0 gate
+  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02 records
   docs/governance/                 module status rules
+
+Phase 1 platform (epics E01 + E02)
+  backend/README.md                how to run it, how authorisation works, what is proven
+  backend/app/platform/            config · ids · errors · db · tenancy · identity · audit
+  backend/sql/                     canonical schema, roles, RLS policies, triggers, permission seed
+  backend/migrations/              Alembic revisions applying that SQL
+  backend/tests/                   98 tests: unit · API · live-PostgreSQL integration · security harness
+  evidence/platform/               actual Phase 1 test output
 
 Executable verification of the plan
   catalogue/build_catalogue.py     compiles the 187-module catalogue to modules.json
@@ -64,6 +81,33 @@ python3 tools/generate_status_register.py
 ```
 
 Expected: 187 modules, 0 cycles, **0 errors**, 27/27 tests passing. Current output is committed in [`evidence/phase0/`](evidence/phase0/) — including the 69 warnings, which are the documented prerequisite gaps, not tidy-ups.
+
+## Verify the platform yourself
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r backend/requirements-dev.txt
+./tools/run_platform_checks.sh     # ruff · mypy --strict · pytest · isolation evidence · live HTTP smoke test
+```
+
+Expected: **RESULT: PASS**, 98 tests passing and 45 security assertions passing against
+PostgreSQL 18.6 — plus a negative control proving the harness can detect a leak. Output is
+committed in [`evidence/platform/`](evidence/platform/).
+
+The 7 integration tests need a live PostgreSQL. Without Docker, the repository ships one:
+
+```bash
+.venv/bin/pip install -r backend/requirements-local-pg.txt
+./tools/run_pg_integration_checks.sh     # real PostgreSQL 16, runtime role, RLS enforced
+```
+
+To see it running:
+
+```bash
+cd backend && ERP_PLATFORM_ADMIN_KEY=local-dev-key ERP_JWT_SECRET=local-dev-secret \
+  ../.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+# interactive API docs at http://localhost:8000/docs
+```
 
 ## Principles this product is built on
 

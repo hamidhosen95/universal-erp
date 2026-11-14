@@ -1,0 +1,50 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  RLS enabled on platform.app_user
+PASS  RLS forced on platform.app_user
+PASS  RLS enabled on platform.audit_event
+PASS  RLS forced on platform.audit_event
+PASS  platform.permission is global reference data (no RLS by design)
+PASS  RLS enabled on platform.refresh_token
+PASS  RLS forced on platform.refresh_token
+PASS  RLS enabled on platform.role
+PASS  RLS forced on platform.role
+PASS  RLS enabled on platform.role_permission
+PASS  RLS forced on platform.role_permission
+PASS  RLS enabled on platform.tenant
+PASS  RLS forced on platform.tenant
+PASS  RLS enabled on platform.tenant_setting
+PASS  RLS forced on platform.tenant_setting
+PASS  RLS enabled on platform.user_role
+PASS  RLS forced on platform.user_role
+PASS  a policy exists for every tenant table  [policies=8]
+PASS  permission catalogue seeded  [n=9]
+PASS  human-only permissions marked  [n=5]
+PASS  no tenant context: platform.tenant is empty  [rows=0]
+PASS  no tenant context: platform.tenant_setting is empty  [rows=0]
+PASS  no tenant context: platform.app_user is empty  [rows=0]
+PASS  no tenant context: platform.role is empty  [rows=0]
+PASS  no tenant context: platform.role_permission is empty  [rows=0]
+PASS  no tenant context: platform.user_role is empty  [rows=0]
+PASS  no tenant context: platform.audit_event is empty  [rows=0]
+PASS  global permission catalogue readable without tenant context  [n=9]
+PASS  tenant A sees exactly one tenant
+PASS  tenant A sees only its own users  [agent@a.test,owner@a.test]
+PASS  tenant A sees only its own roles  [AI_AGENT,OWNER]
+PASS  tenant A sees only its own audit trail  [owner@a.test]
+PASS  direct lookup of tenant B users returns nothing
+PASS  update of another tenant affects zero rows  [affected=0]
+PASS  insert of a user into another tenant is rejected  [new row violates row-level security policy for table "app_user"]
+PASS  insert of an audit event for another tenant is rejected  [new row violates row-level security policy for table "audit_event"]
+PASS  app_rw cannot delete a user record  [permission denied for table app_user]
+PASS  app_rw cannot delete tenants  [permission denied for table tenant]
+PASS  tenant context cleared after commit (fail closed again)  [rows=0]
+PASS  DB refuses a human-only role for an AI actor  [AI-AUTHORITY-DENIED: permission tenancy.settings.write is human-only and cannot be granted to an AI actor]
+PASS  refusal names the offending permission  [AI-AUTHORITY-DENIED: permission tenancy.settings.write is human-only and cannot be granted]
+PASS  audit event UPDATE is refused  [permission denied for table audit_event]
+PASS  audit event DELETE is refused  [permission denied for table audit_event]
+PASS  an AI identity cannot retain a password  [new row for relation "app_user" violates check constraint "app_user_ai_no_password_chk"]
+PASS  provisioning role (BYPASSRLS) sees every tenant  [rows=3]
+
+RESULT: PASS

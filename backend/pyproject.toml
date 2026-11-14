@@ -1,0 +1,36 @@
+[project]
+name = "universal-erp-backend"
+version = "0.2.0"
+description = "UNIVERSAL ERP platform API (Phase 1: tenancy, identity, audit)"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi==0.115.6",
+  "uvicorn[standard]==0.34.0",
+  "sqlalchemy==2.0.36",
+  "alembic==1.14.0",
+  "pydantic==2.10.4",
+  "pydantic-settings==2.7.0",
+  "psycopg[binary]==3.2.3",
+  "PyJWT==2.10.1",
+  "email-validator==2.2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==8.3.4", "httpx==0.28.1", "ruff==0.8.4", "mypy==1.13.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers"
+markers = [
+  "integration: requires a live PostgreSQL (skipped when ERP_TEST_DATABASE_ADMIN_URL is absent)",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["app"]

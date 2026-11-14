@@ -1,0 +1,12 @@
+{
+  "name": "universal-erp-rls-evidence",
+  "private": true,
+  "type": "module",
+  "description": "Executes the canonical backend/sql DDL against a real PostgreSQL engine (PGlite, WASM) and proves tenant isolation, the AI authority boundary and audit immutability. CI also runs the same DDL through pytest against native PostgreSQL.",
+  "scripts": {
+    "test": "node rls_isolation.test.mjs && node rls_mutation.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.16"
+  }
+}

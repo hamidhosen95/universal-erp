@@ -1,0 +1,76 @@
+"""Runtime configuration. Values come from the environment only (no secrets in code)."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import Field, PostgresDsn, TypeAdapter, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_APP_DSN = "postgresql+psycopg://app_rw:app_rw@localhost:5432/universal_erp"
+_DEFAULT_ADMIN_DSN = "postgresql+psycopg://app_ddl:app_ddl@localhost:5432/universal_erp"
+
+
+def _dsn(value: str) -> PostgresDsn:
+    """Validated DSN default (keeps the field type honest for static checking)."""
+    return TypeAdapter(PostgresDsn).validate_python(value)
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="ERP_", env_file=".env", extra="ignore")
+
+    env: Literal["dev", "test", "staging", "prod"] = "dev"
+    api_prefix: str = "/api/v1"
+
+    # Application role: subject to Row Level Security (ADR-0003).
+    database_url: PostgresDsn = Field(default_factory=lambda: _dsn(_DEFAULT_APP_DSN))
+    # DDL / provisioning role: BYPASSRLS, used only where no tenant context can exist.
+    database_admin_url: PostgresDsn = Field(default_factory=lambda: _dsn(_DEFAULT_ADMIN_DSN))
+    db_pool_size: int = 5
+    db_max_overflow: int = 5
+    db_statement_timeout_ms: int = 15_000
+
+    # Provisioning is an internal operator action until the ops console exists (PA-12).
+    platform_admin_key: str = Field(default="dev-only-change-me", min_length=8)
+
+    # Until identity lands in epic E02, a tenant may be asserted by header in dev/test only.
+    # In staging/prod this is ignored and the request is rejected (ADR-0003 §2).
+    allow_dev_tenant_header: bool = True
+
+    # --- Identity (epic E02) ------------------------------------------------
+    jwt_secret: str = Field(default="dev-only-jwt-secret-change-me", min_length=16)
+    jwt_issuer: str = "https://api.universal-erp.example"
+    jwt_audience: str = "universal-erp-api"
+    access_token_ttl_seconds: int = 900
+    refresh_token_ttl_seconds: int = 43_200
+    # Login throttling (per email+tenant); a crude but real brake on credential stuffing.
+    login_max_attempts: int = 5
+    login_lockout_seconds: int = 300
+
+    @field_validator("allow_dev_tenant_header")
+    @classmethod
+    def _only_outside_production(cls, v: bool, info: object) -> bool:
+        data = getattr(info, "data", {}) or {}
+        if data.get("env", "dev") in ("staging", "prod") and v:
+            raise ValueError("tenant header assertion is not permitted outside dev/test")
+        return v
+
+    @model_validator(mode="after")
+    def _no_default_secrets_in_production(self) -> Settings:
+        """Refuse to boot in staging/prod with development secrets in place."""
+        if self.env in ("staging", "prod"):
+            if self.jwt_secret.startswith("dev-only"):
+                raise ValueError("ERP_JWT_SECRET must be set outside dev/test")
+            if self.platform_admin_key.startswith("dev-only"):
+                raise ValueError("ERP_PLATFORM_ADMIN_KEY must be set outside dev/test")
+        return self
+
+    @property
+    def is_production(self) -> bool:
+        return self.env in ("staging", "prod")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
