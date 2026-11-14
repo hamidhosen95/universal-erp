@@ -395,6 +395,36 @@ Three deviations from the Phase 0 design are deliberate and recorded here:
    further dimensions; ADR-0006 explicitly scoped one governed dimension first, and a real FK
    is worth more than a generic key-value dimension until a second dimension exists.
 
+### 4.8 As implemented in E04b (`backend/sql/60_finance_reporting.sql`)
+
+Six tables extend `fin` with the reporting layer. They are **not** part of the ledger's
+immutability regime: a mapping is configuration and can be corrected, while a close run and a
+posted import batch are evidence and cannot.
+
+| Table | Kind | Notes |
+|---|---|---|
+| `fin.statement_section` | statement definition | statement `BS`/`PL`, caption, side, order, and at most one `is_current_result` and one `is_retained_earnings` line per tenant |
+| `fin.account_mapping` | configuration | one section per account; **deletable** (a wrong mapping must be fixable); guarded by `fin.assert_mapping_valid` |
+| `fin.close_run` | evidence | one `CLOSED` run per period (`close_run_one_closed_idx`); a `FAILED` run is retained alongside it |
+| `fin.close_step` | evidence | the checklist itself — four codes, one row each, never updated |
+| `fin.import_batch` | staging | `STAGED` → `POSTED` or `REJECTED`; a posted batch must be balanced **and** point at its entry (CHECK constraints) |
+| `fin.import_row` | staging | one non-zero side per row; immutable once the batch is posted |
+
+Two rules are enforced in the database rather than the service, because both are the kind of
+mistake that looks like a number rather than an error:
+
+* **`fin.assert_mapping_valid`** — an account may only map to a section of the same tenant, of
+  the statement its type belongs to (income/expense → `PL`, everything else → `BS`), and never
+  to the computed result line.
+* **`fin.guard_section`** — a section that accounts already report into cannot change its
+  statement or its special role, so balances cannot be moved between statements by editing a
+  caption.
+
+Everything else about statements — completeness of the map, the accounting equation, the
+computed period result — is enforced in `app/finance/reporting.py`, where it can refuse with a
+message an operator can act on. The split is deliberate: the database blocks what would be
+*wrong data*; the application blocks what would be a *misleading report*.
+
 ## 5. Platform tables (abridged)
 
 | Table | Notes |

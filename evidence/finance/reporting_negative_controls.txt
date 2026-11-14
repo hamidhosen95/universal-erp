@@ -1,0 +1,24 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+# control A: disable the mapping trigger
+
+PASS  baseline — revenue cannot be mapped to the balance sheet  [FIN-SECTION-TYPE-MISMATCH: INCOME account 4000 cannot map to BS section BS-ASSET]
+PASS  with the trigger dropped, the same mapping succeeds  [mapped]
+PASS  and the revenue account really reports into an asset section  [rows=1]
+PASS  after rollback the guard refuses again  [FIN-SECTION-TYPE-MISMATCH: INCOME account 4000 cannot map to BS section BS-ASSET]
+
+# control B: disable the import guard
+
+PASS  baseline — a posted batch cannot be rewritten  [FIN-IMPORT-ALREADY-POSTED: batch fa4d07bc-df2c-4d69-b654-2c2e5e5fc5fc is posted ]
+PASS  with the guard dropped, a posted batch is rewritten  [rewritten]
+PASS  after rollback the guard refuses again  [FIN-IMPORT-ALREADY-POSTED: batch fa4d07bc-df2c-4d69-b654-2c2e5e5fc5fc is posted ]
+
+# control C: disable the closure uniqueness rule
+
+PASS  baseline — a period cannot be closed twice  [duplicate key value violates unique constraint "close_run_one_closed_idx"]
+PASS  with the index dropped, the period closes twice  [closed twice]
+PASS  after rollback the rule refuses again  [duplicate key value violates unique constraint "close_run_one_closed_idx"]
+PASS  exactly one closure is recorded  [runs=1]
+
+RESULT: PASS (every guard is load-bearing)

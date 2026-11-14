@@ -6,9 +6,9 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core — E01 (tenancy, RLS), E02 (identity, AI authority, audit) and E04 (chart of accounts, posting engine, immutable ledger) implemented** |
-| Next phase | **E04b** (statements, close checklist, opening balances) and **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision) |
-| Branch | `arena/b93a0ddb-universal-erp` (from `main` @ `835e147`) |
+| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger) and E04b (statements, close, opening balances) implemented** |
+| Next phase | **E04c** (cash-flow, equity statement, notes, comparatives) and **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision); localisation validation is blocking for real data |
+| Branch | `arena/c8f799af-universal-erp` (from `main` @ `cd05755`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -26,26 +26,33 @@ platform software**:
 * **E02 — identity and authority:** scrypt passwords, short-lived signed tokens with rotating
   refresh tokens, nine permissions of which five are human-only, four system roles per tenant,
   one authorisation guard, and an append-only audit trail.
-* **E04 — accounting core:** the `fin` schema (six tables), one posting engine that is the only
-  door into the ledger, posted entries that cannot be edited or deleted, fiscal periods with a
-  period lock, R&D Project as a governed dimension, and entry numbering that gaps only on
+* **E04 — accounting core:** the `fin` schema (twelve tables), one posting engine that is the
+  only door into the ledger, posted entries that cannot be edited or deleted, fiscal periods with
+  a period lock, R&D Project as a governed dimension, and entry numbering that gaps only on
   rollback. Corrections are reversals, never edits.
+* **E04b — statements and close:** accounts reach a statement only through a tenant-owned
+  section map; a statement **refuses to render** while any balance is unmapped; the balance
+  sheet is checked against the accounting equation; a period closes through a recorded
+  four-step checklist; opening balances arrive as a staged, validated batch that posts through
+  the same engine.
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **157 tests passing without a database**, **30 integration tests passing on real
-PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation assertions** and
-**44 ledger assertions** executed against PostgreSQL 18.6, with **15 negative-control
-assertions** across the two harnesses. Raw output in `evidence/platform/` and `evidence/finance/`.
+**Evidence:** **197 tests passing without a database**, **49 integration tests passing on real
+PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **44 ledger**
+and **39 reporting assertions** executed against PostgreSQL 18.6, with **27 negative-control
+assertions** across the three harnesses. Raw output in `evidence/platform/` and
+`evidence/finance/`.
 
-**What that means commercially:** there is now a real double-entry engine behind a real
-authorisation boundary. A ledger entry can be attributed to a person, refused for a machine,
-corrected only by reversal, and reconciled by trial balance — the foundation every later
-module writes through. It still cannot be sold as an ERP: **0 of 187 modules are
-`PRODUCTION_READY`**, no operational module (sales, purchase, inventory) exists, **no financial
-statement is produced**, and **no chart of accounts, VAT treatment or fiscal calendar has been
-validated by a named Bangladesh accountant** — that review blocks real data.
+**What that means commercially:** there is now a double-entry engine that produces a profit and
+loss and a balance sheet from tenant-defined mappings, closes a period through a recorded
+checklist, and takes opening balances through a validated import — behind an authorisation
+boundary that refuses machine authority over money. It still cannot be sold as an ERP: **0 of
+187 modules are `PRODUCTION_READY`**, no operational module (sales, purchase, inventory) exists,
+there is **no cash-flow statement, no VAT return and no history import**, and **no chart of
+accounts, statement mapping, VAT treatment or fiscal calendar has been validated by a named
+Bangladesh accountant** — that review blocks real data.
 
 ## 2. How to resume (read this first, in this order)
 
@@ -111,17 +118,19 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E04b — statements and close** (trial-balance variants, P&L, balance sheet, period-close
-checklist, closing entries, opening-balance import) in `docs/reviews/EPIC_E04.md` §5. It is the
-next thing on the critical path: the ledger exists, but nothing yet turns it into a report an
-accountant would sign.
+**E04c — richer reporting** (cash-flow, statement of changes in equity, notes/schedules,
+comparative periods, drill-down from a statement line to its entries) in
+`docs/reviews/EPIC_E04B.md` §5. The ledger now renders two statements; the gap an accountant
+will name next is the third statement and the comparatives.
 
-Two things run alongside it and neither is optional:
+Three things run alongside it and none is optional:
 
 1. **Localisation validation** — a named Bangladesh accountant or firm must review the chart of
-   accounts, VAT treatment and fiscal calendar before any real data is entered
-   (`docs/reviews/EPIC_E04.md`, owner decision 1). The code assumes **nothing** about the fiscal
-   year, deliberately.
+   accounts, the **12-section statement skeleton and every account mapping**, VAT treatment and
+   the fiscal calendar before any real data is entered (`docs/reviews/EPIC_E04B.md`, owner
+   decisions 1–2). The code assumes **nothing** about the fiscal year, deliberately.
+2. **Fiscal-year definition** — closing entries are cumulative until a calendar is decided
+   (defect D-19). This is a business decision with an accounting consequence.
 2. **Owner decision on email provider** — still blocks MFA, verification, invitations and
    password reset (defects D-3/D-5 in `docs/reviews/EPIC_E02.md`).
 

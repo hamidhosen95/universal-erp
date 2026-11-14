@@ -1,0 +1,43 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  the reporting layer adds six tables  [account_mapping,close_run,close_step,import_batch,import_row,statement_section]
+PASS  RLS enabled on fin.account_mapping
+PASS  RLS forced on fin.account_mapping
+PASS  RLS enabled on fin.close_run
+PASS  RLS forced on fin.close_run
+PASS  RLS enabled on fin.close_step
+PASS  RLS forced on fin.close_step
+PASS  RLS enabled on fin.import_batch
+PASS  RLS forced on fin.import_batch
+PASS  RLS enabled on fin.import_row
+PASS  RLS forced on fin.import_row
+PASS  RLS enabled on fin.statement_section
+PASS  RLS forced on fin.statement_section
+PASS  close runs and imports carry no DELETE privilege  [[]]
+PASS  a wrong mapping can be removed (mapping is configuration, not history)
+PASS  no tenant context: fin.statement_section is empty  [rows=0]
+PASS  no tenant context: fin.account_mapping is empty  [rows=0]
+PASS  no tenant context: fin.close_run is empty  [rows=0]
+PASS  no tenant context: fin.close_step is empty  [rows=0]
+PASS  no tenant context: fin.import_batch is empty  [rows=0]
+PASS  no tenant context: fin.import_row is empty  [rows=0]
+PASS  the tenant sees its own sections only  [BS-ASSET-CURRENT,BS-EQUITY-RESULT,PL-INCOME]
+PASS  an asset maps to a balance-sheet section
+PASS  revenue cannot be mapped to the balance sheet  [FIN-SECTION-TYPE-MISMATCH: INCOME account 4000 cannot map to BS section BS-ASSET-CURRENT]
+PASS  no account may map to a computed line  [FIN-SECTION-TYPE-MISMATCH: BS-EQUITY-RESULT is a computed line and cannot receive accounts]
+PASS  a mapping cannot join a section from another tenant  [FIN-SECTION-UNKNOWN: section 57ca93dd-e4d8-4853-8d10-e8f17e725fc5 does not exist]
+PASS  a section with mapped accounts cannot change statement  [FIN-SECTION-IN-USE: section BS-ASSET-CURRENT has mapped accounts and cannot change statement or role]
+PASS  a balanced opening batch can be staged with rows
+PASS  a posted batch may not claim unbalanced totals  [new row for relation "import_batch" violates check constraint "import_posted_balanced_chk"]
+PASS  a posted batch must point at the entry it produced  [new row for relation "import_batch" violates check constraint "import_posted_entry_chk"]
+PASS  a balanced batch can be marked posted
+PASS  a posted batch cannot be edited  [FIN-IMPORT-ALREADY-POSTED: batch 06f1e033-4d06-47b3-bd36-26a877b43d3f is posted and cannot be modified]
+PASS  rows of a posted batch cannot be added  [FIN-IMPORT-ALREADY-POSTED: batch 06f1e033-4d06-47b3-bd36-26a877b43d3f is posted; its rows are history]
+PASS  a period cannot be closed twice  [duplicate key value violates unique constraint "close_run_one_closed_idx"]
+PASS  a failed attempt is recorded alongside the closure
+PASS  a checklist step is recorded once per run  [duplicate key value violates unique constraint "close_step_uniq"]
+PASS  tenant A sees none of tenant B imports  [rows=0]
+PASS  tenant A cannot stage an import for tenant B  [new row violates row-level security policy for table "import_batch"]
+
+RESULT: PASS
