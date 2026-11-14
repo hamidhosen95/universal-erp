@@ -109,10 +109,12 @@ posting can be attributed to a person and refused for an AI.
 
 Before that, two closed-loop items:
 
-1. **Observe CI green** — the 7 integration tests must run on PostgreSQL 16 and pass. Do not
-   call E02 done until the CI badge is green (defect D-1 in `docs/reviews/EPIC_E02.md`).
-2. **Owner decision on email provider** — blocks MFA, verification, invitations and password
-   reset (defects D-3/D-5). These are required before onboarding an external customer.
+1. **Owner decision on email provider** — blocks MFA, verification, invitations and password
+   reset (defects D-3/D-5 in `docs/reviews/EPIC_E02.md`). These are required before onboarding
+   an external customer, and are the only thing standing between "works" and "sellable".
+
+CI is green on PR #2 (3/3 jobs, including PostgreSQL 16 integration), and the integration suite
+also runs locally without Docker via `tools/run_pg_integration_checks.sh`.
 
 ## 7. Do not do these (violations are treated as defects)
 
@@ -141,7 +143,7 @@ Before that, two closed-loop items:
 | Permissions defined | 9 (5 human-only, 4 AI-permitted) |
 | System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
 | Backend tests | 98 passing without a database + 7 integration tests passing on PostgreSQL 16.2 |
-| CI | 3 jobs: lint/types/tests, isolation evidence, PostgreSQL 16 integration |
+| CI | 3 jobs green on PR #2: lint/types/tests, isolation evidence, PostgreSQL 16 integration |
 | Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |
 | ADRs | 16 (0001–0016) |
 

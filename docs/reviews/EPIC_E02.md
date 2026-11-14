@@ -6,7 +6,8 @@
 | Phase | P1 — platform foundation |
 | Date | 14 November 2026 |
 | Status | **IMPLEMENTED — awaiting review** (not `PRODUCTION_READY`) |
-| Evidence | `evidence/platform/` — `pytest.txt`, `ai_authority.txt`, `rls_isolation.txt`, `api_smoke.txt` |
+| Evidence | `evidence/platform/` — `pytest.txt`, `ai_authority.txt`, `rls_isolation.txt`, `integration_pg16.txt`, `api_smoke.txt` |
+| CI | **3/3 jobs green** on PR #2 (lint/types/unit, isolation evidence, PostgreSQL 16 integration) |
 | Decisions | ADR-0016 (identity and AI authority), ADR-0008 (AI governance) |
 
 ---
@@ -60,7 +61,7 @@ refusal names the offending permission; audit `UPDATE`/`DELETE` are refused.
 
 | # | Item | Severity | Position |
 |---:|---|---|---|
-| D-1 | ~~7 integration tests never observed green~~ | — | **Closed:** executed against PostgreSQL 16.2 locally with the runtime role (`integration_pg16.txt`) and wired into CI. This is where CI found a real defect: `bootstrap-owner` returned a user whose `must_change_password` flag was still false, because the flag was set in a *second* transaction on a detached object. Fixed by setting it at creation. |
+| D-1 | ~~7 integration tests never observed green~~ | — | **Closed:** green on PostgreSQL 16.2 locally with the runtime role (`integration_pg16.txt`) and green in CI on the official PostgreSQL 16 image. This is where CI earned its place: `bootstrap-owner` returned a user whose `must_change_password` flag was still false, because the flag was set in a *second* transaction on a detached object. Fixed at creation; the defect was invisible to the database-free suite. |
 | D-2 | ~~Identity was a header + static key~~ | — | **Closed:** the header mechanism is removed; tenant identity comes from the token only |
 | D-3 | No MFA, email verification or password-reset delivery | **High for production** | Required before any external customer is onboarded. Needs an email provider decision (owner) and is scheduled in E02b |
 | D-4 | HS256 shared secret | Medium | Acceptable single-region; rotate to RS256 + published JWKS before multi-region (documented in ADR-0016) |

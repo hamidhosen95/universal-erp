@@ -49,7 +49,7 @@ everything — which is exactly the separation E01 set out to prove.
 
 | # | Item | Severity | Note |
 |---:|---|---|---|
-| D-1 | 7 integration tests unexecuted locally | Medium | No PostgreSQL server in this environment; they run on PG 16 in CI |
+| D-1 | ~~7 integration tests unexecuted~~ | — | **Closed:** green locally on PostgreSQL 16.2 and in CI |
 | D-2 | Identity was a header + static key | **Closed by E02** | Token-based identity replaced both |
 | D-3 | Only the `rls` isolation tier is exercised | Accepted | Dedicated-database tenants are an enterprise capability, scheduled with deployment |
 | D-4 | PGlite ≠ production engine version | Low | Engine version is printed into the evidence; CI pins PostgreSQL 16 |
