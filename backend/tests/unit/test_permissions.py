@@ -25,9 +25,9 @@ def test_human_only_and_read_only_partition_the_catalogue() -> None:
 
 
 def test_mutating_permissions_are_human_only() -> None:
-    """Anything that changes configuration, people or access must be human-only."""
+    """Anything that changes configuration, people, access or the ledger is human-only."""
     for permission in Permission:
-        if permission.value.endswith((".write", ".manage", ".export")):
+        if permission.value.endswith((".write", ".manage", ".export", ".post", ".reverse", ".close")):
             assert permission in HUMAN_ONLY, f"{permission} changes state but is not human-only"
 
 
@@ -64,3 +64,23 @@ def test_seed_matches_the_python_catalogue() -> None:
 def test_is_human_only_helper() -> None:
     assert is_human_only(Permission.USER_MANAGE)
     assert not is_human_only(Permission.USER_READ)
+
+
+def test_money_movement_is_human_only() -> None:
+    """The finance boundary in one assertion: drafting may be delegated, committing may not."""
+    assert is_human_only(Permission.ENTRY_POST)
+    assert is_human_only(Permission.ENTRY_REVERSE)
+    assert is_human_only(Permission.PERIOD_CLOSE)
+    assert not is_human_only(Permission.ENTRY_DRAFT)
+    assert not is_human_only(Permission.ENTRY_READ)
+
+
+def test_member_cannot_touch_the_ledger() -> None:
+    _, member = SYSTEM_ROLES["MEMBER"]
+    for permission in (
+        Permission.ENTRY_DRAFT,
+        Permission.ENTRY_POST,
+        Permission.ENTRY_REVERSE,
+        Permission.ACCOUNT_MANAGE,
+    ):
+        assert permission not in member

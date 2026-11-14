@@ -50,6 +50,7 @@ if command -v node >/dev/null 2>&1; then
   ( cd "$BACKEND/tests/rls" && { [ -d node_modules ] || npm install --no-audit --no-fund --silent >/dev/null 2>&1; } )
   run "isolation on real PostgreSQL"  rls_isolation.txt  bash -c "cd '$BACKEND/tests/rls' && node rls_isolation.test.mjs"
   run "isolation negative control"    rls_mutation.txt   bash -c "cd '$BACKEND/tests/rls' && node rls_mutation.test.mjs"
+  run "ledger invariants on real PostgreSQL" rls_finance.txt bash -c "cd '$BACKEND/tests/rls' && node rls_finance.test.mjs"
 else
   echo "== isolation evidence =="; echo "   SKIP — node not installed"
 fi

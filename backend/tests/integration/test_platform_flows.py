@@ -9,49 +9,14 @@ In CI both are provided by the postgres service in `.github/workflows/ci.yml`.
 
 from __future__ import annotations
 
-import os
 import uuid
 
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
 
-from app.platform.config import get_settings
-from app.platform.db.engine import dispose_engines, init_engines
-from app.platform.db.migrate import apply_sql_files, sql_files
 from app.platform.errors import AppError, ErrorCode
 
 pytestmark = pytest.mark.integration
-
-
-def _app_url() -> str:
-    url = os.environ.get("ERP_TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("no app-role database: set ERP_TEST_DATABASE_URL (role app_rw)")
-    return url
-
-
-@pytest.fixture(scope="module")
-def migrated(live_admin_url: str) -> None:
-    engine = create_engine(live_admin_url, future=True)
-    with engine.begin() as conn:
-        conn.exec_driver_sql("DROP SCHEMA IF EXISTS platform CASCADE")
-        apply_sql_files(conn, sql_files())
-        # The scratch database needs a password-authenticated runtime role.
-        conn.exec_driver_sql("ALTER ROLE app_rw LOGIN PASSWORD 'app_rw'")
-    engine.dispose()
-
-
-@pytest.fixture
-def app_settings(migrated: None, live_admin_url: str, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
-    monkeypatch.setenv("ERP_DATABASE_URL", _app_url())
-    monkeypatch.setenv("ERP_DATABASE_ADMIN_URL", live_admin_url)
-    monkeypatch.setenv("ERP_JWT_SECRET", "integration-test-secret-value")
-    get_settings.cache_clear()
-    dispose_engines()
-    init_engines(get_settings())
-    yield get_settings()
-    dispose_engines()
-    get_settings.cache_clear()
 
 
 def _provision(slug_prefix: str = "acme"):

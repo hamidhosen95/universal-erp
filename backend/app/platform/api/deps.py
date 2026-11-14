@@ -78,6 +78,29 @@ def require_permission(permission: str) -> Callable[..., Principal]:
     return guard
 
 
+def ensure_permission(principal: Principal, permission: str, request: Request) -> None:
+    """Imperative authorisation for guards that depend on the payload.
+
+    Same rules as ``require_permission``: password-change gate, AI/human-only boundary,
+    then the permission itself. Denials are audited.
+    """
+    if principal.must_change_password:
+        raise AppError(
+            ErrorCode.AUTH_FORBIDDEN,
+            "a password change is required before using the system",
+            extra={"reason": "PASSWORD_CHANGE_REQUIRED"},
+        )
+    if principal.is_ai and is_human_only(permission):
+        _record_denial(principal, permission, request, reason="ai-human-only")
+        raise AppError(
+            ErrorCode.AUTH_AI_DENIED,
+            f"permission '{permission}' is human-only; AI actors may draft, not decide",
+        )
+    if not principal.has(permission):
+        _record_denial(principal, permission, request, reason="missing-permission")
+        raise AppError(ErrorCode.AUTH_FORBIDDEN, f"permission '{permission}' is required")
+
+
 def _record_denial(principal: Principal, permission: str, request: Request, *, reason: str) -> None:
     """Denied attempts are audited; a failure to audit never changes the refusal."""
     if principal.tenant_id is None:
@@ -122,6 +145,7 @@ __all__ = [
     "bearer_token",
     "client_ip",
     "correlation_of",
+    "ensure_permission",
     "get_principal",
     "require_permission",
     "require_platform_admin",

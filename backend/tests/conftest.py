@@ -16,10 +16,11 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, text
 
 from app.main import create_app
 from app.platform.config import get_settings
-from app.platform.identity.permissions import Permission
+from app.platform.identity.permissions import HUMAN_ONLY, Permission
 from app.platform.identity.principal import AI, HUMAN, OPERATOR, Principal
 
 ADMIN_KEY = "test-platform-admin-key"
@@ -63,15 +64,8 @@ def principal(
 ) -> Principal:
     perms = frozenset(Permission) if permissions is None else frozenset(permissions)
     if actor_type == AI:
-        perms = perms - frozenset(
-            {
-                Permission.TENANT_MANAGE,
-                Permission.SETTINGS_WRITE,
-                Permission.USER_MANAGE,
-                Permission.ROLE_MANAGE,
-                Permission.AUDIT_EXPORT,
-            }
-        )
+        # Mirrors the AI_AGENT role: never the human-only set (ADR-0008), finance included.
+        perms = perms - HUMAN_ONLY
     return Principal(
         tenant_id=tenant_id,
         user_id=uuid.UUID("0192f0aa-0000-7000-8000-0000000000b1"),
@@ -132,3 +126,89 @@ def live_admin_url() -> str:
     if not url:
         pytest.skip("no live PostgreSQL: set ERP_TEST_DATABASE_ADMIN_URL to run integration tests")
     return url
+
+
+# ------------------------------------------------------- live-PostgreSQL fixtures
+# These live here rather than in tests/integration/conftest.py so that mypy sees a single
+# `conftest` module; they are inert unless ERP_TEST_DATABASE_* is set.
+
+
+def _app_url() -> str:
+    url = os.environ.get("ERP_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("no app-role database: set ERP_TEST_DATABASE_URL (role app_rw)")
+    return url
+
+
+@pytest.fixture(scope="session")
+def migrated(live_admin_url: str) -> None:
+    from app.platform.db.migrate import apply_sql_files, sql_files
+
+    engine = create_engine(live_admin_url, future=True)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("DROP SCHEMA IF EXISTS fin CASCADE")
+        conn.exec_driver_sql("DROP SCHEMA IF EXISTS platform CASCADE")
+        apply_sql_files(conn, sql_files())
+        conn.exec_driver_sql("ALTER ROLE app_rw LOGIN PASSWORD 'app_rw'")
+    engine.dispose()
+
+
+@pytest.fixture
+def app_settings(migrated: None, live_admin_url: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[object]:
+    from app.platform.config import get_settings
+    from app.platform.db.engine import dispose_engines, init_engines
+
+    monkeypatch.setenv("ERP_DATABASE_URL", _app_url())
+    monkeypatch.setenv("ERP_DATABASE_ADMIN_URL", live_admin_url)
+    monkeypatch.setenv("ERP_JWT_SECRET", "integration-test-secret-value")
+    get_settings.cache_clear()
+    dispose_engines()
+    init_engines(get_settings())
+    yield get_settings()
+    dispose_engines()
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def tenant(app_settings: object) -> uuid.UUID:
+    """A fresh tenant with its system roles."""
+    from app.platform.tenancy.schemas import TenantCreate
+    from app.platform.tenancy.service import provision_tenant
+
+    return provision_tenant(
+        TenantCreate(
+            slug=f"acme-{uuid.uuid4().hex[:8]}",
+            name="Acme Trading",
+            region="bd-dhaka-1",
+            created_by=uuid.uuid4(),
+        )
+    ).id
+
+
+@pytest.fixture
+def actor():  # type: ignore[no-untyped-def]
+    from app.platform.identity.permissions import Permission
+    from app.platform.identity.principal import HUMAN, Principal
+    from tests.conftest import TENANT_ID
+
+    def _make(tenant_id: uuid.UUID, *, actor_type: str = HUMAN) -> Principal:
+        perms = frozenset(Permission)
+        return Principal(
+            tenant_id=tenant_id,
+            user_id=uuid.UUID("0192f0aa-0000-7000-8000-0000000000b1"),
+            email="owner@acme.test",
+            roles=("OWNER",),
+            permissions=perms,
+            actor_type=actor_type,
+        )
+
+    _ = TENANT_ID
+    return _make
+
+
+def sql_scalar(url: str, statement: str, **params: object) -> object:
+    engine = create_engine(url, future=True)
+    with engine.begin() as conn:
+        value = conn.execute(text(statement), params).scalar()
+    engine.dispose()
+    return value
