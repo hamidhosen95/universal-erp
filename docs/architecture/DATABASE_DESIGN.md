@@ -50,7 +50,8 @@ deleted_by     UUID
 | `platform` | tenant, user, role, permission, session, audit, outbox, jobs, files, sequences, config | L0 platform | yes (except global reference rows) |
 | `ref` | currencies, countries, UoM classes, HS codes, tax categories (shared, non-tenant) | `PA-02`, `PA-03` | no (read-only to all tenants) |
 | `mod_org` | organisation tree, parties, product, price lists, dimensions, calendars | L1 | yes |
-| `mod_fin_gl` | COA, books, periods, vouchers, lines, posting rules, balances | `FIN-01/02/03/28` | yes |
+| `fin` (**as implemented**, E04) | the accounting spine: accounts, periods, R&D dimension, journal entries and lines, entry numbering | `FIN-01/02`, `FIN-05` next | yes (all six tables, ENABLE + FORCE) |
+| `mod_fin_gl` | COA, books, periods, vouchers, lines, posting rules, balances (the design target this epic starts) | `FIN-01/02/03/28` | yes |
 | `mod_fin_ap`, `mod_fin_ar` | subledgers, open items, aging | `FIN-04/05` | yes |
 | `mod_fin_cash`, `mod_fin_bank` | cash/bank accounts, cheques, statements, reconciliation | `FIN-09/10/11/13` | yes |
 | `mod_fin_tax` | tax codes, rule versions, returns, certificates | `FIN-17/18` | yes |
@@ -354,6 +355,45 @@ CREATE TABLE mod_inv.stock_ledger (
 ) PARTITION BY RANGE (movement_date);
 ```
 `balance_qty`/`balance_value` are maintained under a row lock on `(tenant_id, product_id, warehouse_id)` — the concurrency test (50 parallel issues) proves no negative stock and an exact value.
+
+### 4.7 As implemented in E04 (`backend/sql/50_finance_core.sql`)
+
+The accounting core is built as **one schema, `fin`**, rather than the per-module
+`mod_fin_*` split above. The spine is not a module: every later finance module writes through
+the same posting engine, and splitting the tables that the engine touches into module schemas
+would make the invariant triggers harder to state, not easier. The first operational module
+(`FIN-05` receivables) will add its own schema without touching `fin`.
+
+| Table | Kind | Notes |
+|---|---|---|
+| `fin.account` | chart of accounts | code `^[0-9]{4,10}$` per tenant, five types with a coupled `normal_side`, parent/child, `is_postable` |
+| `fin.fiscal_period` | calendar | non-overlapping per tenant, `OPEN`/`CLOSED` with `closed_at` coupling |
+| `fin.rd_project` | dimension | `ACTIVE`/`CLOSED`; a closed project accepts no new allocations (ADR-0006) |
+| `fin.journal_entry` | voucher header | per-tenant `entry_no`, currency + `fx_rate`, `status DRAFT/POSTED/REVERSED`, `reversal_of_id`/`reversed_by_id`, idempotency key |
+| `fin.journal_line` | voucher line | `numeric(20,4)` debit/credit, exactly one side non-zero, **generated** `base_debit`/`base_credit = round(amount × rate, 4)`, optional R&D dimension |
+| `fin.entry_sequence` | numbering | one row per tenant, incremented inside the posting transaction (no gaps on rollback, ADR-0009) |
+
+Enforcement, in the database rather than in the application:
+
+| Object | Refuses |
+|---|---|
+| `fin.assert_period_open` (trigger, insert+update of an entry) | any posting whose date falls in a closed period or in no period |
+| `fin.assert_period_no_overlap` (trigger) | overlapping periods, serialised per tenant by `pg_advisory_xact_lock` |
+| `fin.guard_entry_immutable` / `fin.guard_line_immutable` | editing a `POSTED` entry or its lines; deleting them |
+| `fin.assert_entry_balanced` (`CREATE CONSTRAINT TRIGGER … DEFERRABLE INITIALLY DEFERRED`) | an entry that does not balance per currency, or has fewer than two lines |
+| `fin.assert_line_valid` | unknown / summary / inactive account, closed R&D project, currency that disagrees with the entry |
+
+Three deviations from the Phase 0 design are deliberate and recorded here:
+
+1. **Period overlap is a trigger, not `EXCLUDE USING gist`.** `btree_gist` is not present in
+   every PostgreSQL distribution we must support (it is absent from the WASM build used for the
+   isolation harness). The trigger plus a per-tenant advisory lock gives the same guarantee and
+   is asserted in `evidence/finance/ledger_invariants.txt`.
+2. **Currencies are `text` with `CHECK (currency ~ '^[A-Z]{3}$')`, not `char(3)`.** `char(n)`
+   arrives blank-padded and would make equality comparisons quietly wrong.
+3. **`rd_project` lives in `fin`.** The generic `mod_org.dimension` table is still the plan for
+   further dimensions; ADR-0006 explicitly scoped one governed dimension first, and a real FK
+   is worth more than a generic key-value dimension until a second dimension exists.
 
 ## 5. Platform tables (abridged)
 

@@ -1,23 +1,25 @@
 ============================= test session starts ==============================
-collecting ... collected 20 items
+collecting ... collected 22 items
 
-tests/unit/test_permissions.py::test_every_permission_is_dotted_triple PASSED [  5%]
-tests/unit/test_permissions.py::test_human_only_and_read_only_partition_the_catalogue PASSED [ 10%]
-tests/unit/test_permissions.py::test_mutating_permissions_are_human_only PASSED [ 15%]
-tests/unit/test_permissions.py::test_ai_agent_role_holds_no_human_only_permission PASSED [ 20%]
-tests/unit/test_permissions.py::test_owner_role_holds_everything PASSED  [ 25%]
-tests/unit/test_permissions.py::test_system_roles_are_declared_for_every_tenant PASSED [ 30%]
-tests/unit/test_permissions.py::test_role_codes_match_the_database_constraint[ADMIN] PASSED [ 35%]
-tests/unit/test_permissions.py::test_role_codes_match_the_database_constraint[AI_AGENT] PASSED [ 40%]
-tests/unit/test_permissions.py::test_role_codes_match_the_database_constraint[MEMBER] PASSED [ 45%]
-tests/unit/test_permissions.py::test_role_codes_match_the_database_constraint[OWNER] PASSED [ 50%]
-tests/unit/test_permissions.py::test_seed_matches_the_python_catalogue PASSED [ 55%]
-tests/unit/test_permissions.py::test_is_human_only_helper PASSED         [ 60%]
-tests/api/test_authorisation.py::test_permission_granted_reaches_the_service PASSED [ 65%]
-tests/api/test_authorisation.py::test_missing_permission_is_forbidden PASSED [ 70%]
-tests/api/test_authorisation.py::test_ai_actor_cannot_write_settings PASSED [ 75%]
-tests/api/test_authorisation.py::test_ai_actor_may_read PASSED           [ 80%]
-tests/api/test_authorisation.py::test_ai_actor_cannot_manage_users PASSED [ 85%]
+tests/unit/test_permissions.py::test_every_permission_is_dotted_triple PASSED [  4%]
+tests/unit/test_permissions.py::test_human_only_and_read_only_partition_the_catalogue PASSED [  9%]
+tests/unit/test_permissions.py::test_mutating_permissions_are_human_only PASSED [ 13%]
+tests/unit/test_permissions.py::test_ai_agent_role_holds_no_human_only_permission PASSED [ 18%]
+tests/unit/test_permissions.py::test_owner_role_holds_everything PASSED  [ 22%]
+tests/unit/test_permissions.py::test_system_roles_are_declared_for_every_tenant PASSED [ 27%]
+tests/unit/test_permissions.py::test_role_codes_match_the_database_constraint[ADMIN] PASSED [ 31%]
+tests/unit/test_permissions.py::test_role_codes_match_the_database_constraint[AI_AGENT] PASSED [ 36%]
+tests/unit/test_permissions.py::test_role_codes_match_the_database_constraint[MEMBER] PASSED [ 40%]
+tests/unit/test_permissions.py::test_role_codes_match_the_database_constraint[OWNER] PASSED [ 45%]
+tests/unit/test_permissions.py::test_seed_matches_the_python_catalogue PASSED [ 50%]
+tests/unit/test_permissions.py::test_is_human_only_helper PASSED         [ 54%]
+tests/unit/test_permissions.py::test_money_movement_is_human_only PASSED [ 59%]
+tests/unit/test_permissions.py::test_member_cannot_touch_the_ledger PASSED [ 63%]
+tests/api/test_authorisation.py::test_permission_granted_reaches_the_service PASSED [ 68%]
+tests/api/test_authorisation.py::test_missing_permission_is_forbidden PASSED [ 72%]
+tests/api/test_authorisation.py::test_ai_actor_cannot_write_settings PASSED [ 77%]
+tests/api/test_authorisation.py::test_ai_actor_may_read PASSED           [ 81%]
+tests/api/test_authorisation.py::test_ai_actor_cannot_manage_users PASSED [ 86%]
 tests/api/test_authorisation.py::test_password_change_gate_blocks_everything_else PASSED [ 90%]
 tests/api/test_authorisation.py::test_password_change_gate_does_not_block_the_change_itself PASSED [ 95%]
 tests/api/test_authorisation.py::test_every_error_code_is_reachable_in_the_contract PASSED [100%]
@@ -28,4 +30,4 @@ tests/api/test_authorisation.py::test_every_error_code_is_reachable_in_the_contr
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 20 passed, 1 warning in 0.52s =========================
+======================== 22 passed, 1 warning in 0.61s =========================

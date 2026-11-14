@@ -65,6 +65,22 @@ PYCODE
 } >"$OUT/integration_pg16.txt" 2>&1
 STATUS=$?
 
+# The accounting suite again, on its own, verbatim, for the E04 evidence pack.
+FINDIR="$ROOT/evidence/finance"
+mkdir -p "$FINDIR"
+{
+  echo "## engine"
+  "$PY" - <<'PYCODE'
+from sqlalchemy import create_engine, text
+import os
+engine = create_engine(os.environ["ERP_TEST_DATABASE_ADMIN_URL"], future=True)
+with engine.connect() as conn:
+    print(conn.execute(text("select version()")).scalar())
+PYCODE
+  echo
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_accounting_core.py -v --no-header -o addopts=""
+} >"$FINDIR/integration_accounting_core.txt" 2>&1
+
 "$PY" - "$PGDATA" <<'PYCODE' >/dev/null 2>&1
 import pathlib, subprocess, sys
 import pgserver
@@ -74,6 +90,8 @@ PYCODE
 
 tail -3 "$OUT/integration_pg16.txt"
 echo
-if [ $STATUS -eq 0 ]; then echo "RESULT: PASS -> evidence/platform/integration_pg16.txt"
+tail -2 "$FINDIR/integration_accounting_core.txt"
+echo
+if [ $STATUS -eq 0 ]; then echo "RESULT: PASS -> evidence/platform/integration_pg16.txt (+ evidence/finance/)"
 else echo "RESULT: FAIL -> evidence/platform/integration_pg16.txt"; fi
 exit $STATUS

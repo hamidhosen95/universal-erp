@@ -1,0 +1,212 @@
+/**
+ * Negative controls for the ledger (the evidence that the guards are what stop the abuse).
+ *
+ * For each control the guard is disabled *inside a transaction that is rolled back*, the
+ * forbidden operation is shown to succeed while it is disabled, and the guard is then shown
+ * to refuse the same operation again. Without this, "the ledger is immutable" is a claim
+ * about a test rather than a statement about the software.
+ *
+ * Controls:
+ *   A. disable the immutability trigger  -> a posted entry can be rewritten
+ *   B. disable the balance trigger       -> an unbalanced entry can be posted
+ *   C. disable the AI authority trigger  -> an AI actor can be granted the right to post
+ */
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync, readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const sqlDir = resolve(here, '../../sql');
+
+const A = '0192f0aa-0000-7000-8000-00000000000a';
+const ROLE_AI = '0192f0aa-0000-7000-8000-0000000000a2';
+const USER_AI = '0192f0aa-0000-7000-8000-0000000000b2';
+const ROLE_POSTER = '0192f0aa-0000-7000-8000-0000000000a3';
+
+let failures = 0;
+const check = (name, ok, detail = '') => {
+  if (!ok) failures += 1;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  [${detail}]` : ''}`);
+};
+
+const db = await PGlite.create();
+for (const file of readdirSync(sqlDir).sort()) {
+  await db.exec(readFileSync(resolve(sqlDir, file), 'utf8'));
+}
+console.log('# applied canonical DDL from backend/sql');
+console.log(`# engine: ${(await db.query('select version()')).rows[0].version.split(' on ')[0]}\n`);
+
+await db.query(
+  `insert into platform.tenant (id,slug,name,isolation_mode,plan,region,status,ai_processing_policy,created_by)
+   values ($1,'tenant-a','Tenant A','rls','starter','bd-dhaka-1','ACTIVE','local_only',gen_random_uuid())`,
+  [A],
+);
+await db.query(
+  `insert into platform.role (id,tenant_id,code,name,is_system) values ($1,$2,'AI_AGENT','AI agent',true),($3,$2,'POSTER','Poster',false)`,
+  [ROLE_AI, A, ROLE_POSTER],
+);
+await db.query(
+  `insert into platform.app_user (id,tenant_id,email,display_name,status,actor_type,password_hash)
+   values ($1,$2,'agent@a.test','Agent A','ACTIVE','AI',null)`,
+  [USER_AI, A],
+);
+await db.query(
+  `insert into fin.account (id,tenant_id,code,name,account_type,normal_side,is_postable)
+   values (gen_random_uuid(),$1,'1010','Cash','ASSET','DEBIT',true),
+          (gen_random_uuid(),$1,'4000','Revenue','INCOME','CREDIT',true)`,
+  [A],
+);
+await db.query(
+  `insert into fin.fiscal_period (id,tenant_id,code,starts_on,ends_on,status)
+   values (gen_random_uuid(),$1,'2026-11','2026-11-01','2026-11-30','OPEN')`,
+  [A],
+);
+const accounts = (await db.query(`select id, code from fin.account where tenant_id=$1`, [A])).rows;
+const cash = accounts.find((a) => a.code === '1010').id;
+const revenue = accounts.find((a) => a.code === '4000').id;
+const period = (await db.query(`select id from fin.fiscal_period where tenant_id=$1`, [A])).rows[0].id;
+
+/** A posted entry that the controls will try to tamper with. */
+const makePostedEntry = async (entryNo) => {
+  await db.query(
+    `insert into fin.journal_entry (id,tenant_id,entry_no,entry_date,period_id,currency,description,status)
+     values (gen_random_uuid(),$1,$2,'2026-11-15',$3,'BDT','control entry','DRAFT')`,
+    [A, entryNo, period],
+  );
+  const id = (await db.query(`select id from fin.journal_entry where tenant_id=$1 and entry_no=$2`, [A, entryNo])).rows[0]
+    .id;
+  await db.query(
+    `insert into fin.journal_line (id,tenant_id,entry_id,line_no,account_id,debit,credit,currency)
+     values (gen_random_uuid(),$1,$2,1,$3,100,0,'BDT'),(gen_random_uuid(),$1,$2,2,$4,0,100,'BDT')`,
+    [A, id, cash, revenue],
+  );
+  await db.query(`update fin.journal_entry set status='POSTED', posted_at=now() where id=$1`, [id]);
+  return id;
+};
+
+const attempt = async (sql, params = []) => {
+  try {
+    await db.query(sql, params);
+    return null;
+  } catch (e) {
+    return e.message.split('\n')[0];
+  }
+};
+
+const entryId = await makePostedEntry(1);
+console.log('# baseline: the guards are live\n');
+const baselineEdit = await attempt(`update fin.journal_entry set description='tampered' where id=$1`, [entryId]);
+check('baseline — editing a posted entry is refused', baselineEdit !== null, baselineEdit ?? 'no error');
+
+// ---------------------------------------------------------------- control A
+console.log('\n# control A: disable the immutability trigger\n');
+await db.exec('begin');
+await db.exec('drop trigger trg_entry_immutable on fin.journal_entry');
+const withTriggerOff = await attempt(`update fin.journal_entry set description='tampered' where id=$1`, [entryId]);
+const changed = (await db.query(`select description from fin.journal_entry where id=$1`, [entryId])).rows[0]
+  .description;
+check('with the trigger dropped, the same edit succeeds', withTriggerOff === null, withTriggerOff ?? 'edited');
+check('and the posted entry really was rewritten', changed === 'tampered', `description=${changed}`);
+await db.exec('rollback');
+const afterRollback = await attempt(`update fin.journal_entry set description='tampered again' where id=$1`, [entryId]);
+check('after rollback the guard is back and refuses again', afterRollback !== null, afterRollback ?? 'no error');
+const restored = (await db.query(`select description from fin.journal_entry where id=$1`, [entryId])).rows[0]
+  .description;
+check('the entry is untouched in the committed state', restored === 'control entry', `description=${restored}`);
+
+// ---------------------------------------------------------------- control B
+console.log('\n# control B: disable the balance enforcement\n');
+const unbalancedInsert = async () => {
+  await db.query(
+    `insert into fin.journal_entry (id,tenant_id,entry_no,entry_date,period_id,currency,description,status)
+     values (gen_random_uuid(),$1,90,'2026-11-15',$2,'BDT','unbalanced control','DRAFT')`,
+    [A, period],
+  );
+  const id = (await db.query(`select id from fin.journal_entry where tenant_id=$1 and entry_no=90`, [A])).rows[0].id;
+  await db.query(
+    `insert into fin.journal_line (id,tenant_id,entry_id,line_no,account_id,debit,credit,currency)
+     values (gen_random_uuid(),$1,$2,1,$3,100,0,'BDT'),(gen_random_uuid(),$1,$2,2,$4,0,90,'BDT')`,
+    [A, id, cash, revenue],
+  );
+  await db.query(`update fin.journal_entry set status='POSTED', posted_at=now() where id=$1`, [id]);
+  return id;
+};
+const baselineUnbalanced = await attempt(`select 1`).then(async () => {
+  await db.exec('begin');
+  const err = await attempt(`select fin.assert_entry_balanced('00000000-0000-0000-0000-000000000000')`);
+  await db.exec('rollback');
+  return err;
+});
+check('baseline — the balance function exists', baselineUnbalanced === null);
+
+await db.exec('begin');
+await db.exec('drop trigger trg_line_balanced on fin.journal_line');
+await db.exec('drop trigger trg_entry_balanced_on_post on fin.journal_entry');
+const unbalancedOk = await attempt(`select 1`).then(async () => {
+  try {
+    await unbalancedInsert();
+    return null;
+  } catch (e) {
+    return e.message.split('\n')[0];
+  }
+});
+check('with the balance triggers dropped, an unbalanced entry posts', unbalancedOk === null, unbalancedOk ?? 'posted');
+await db.exec('rollback');
+
+const stillUnbalanced = await (async () => {
+  await db.exec('begin');
+  let message = null;
+  try {
+    await unbalancedInsert();
+  } catch (e) {
+    message = e.message.split('\n')[0];
+  }
+  await db.exec('rollback');
+  return message;
+})();
+check(
+  'after rollback the unbalanced entry is refused again',
+  (stillUnbalanced ?? '').includes('FIN-ENTRY-UNBALANCED'),
+  (stillUnbalanced ?? 'no error').slice(0, 80),
+);
+
+// ---------------------------------------------------------------- control C
+console.log('\n# control C: disable the AI authority trigger\n');
+const grantToAi = async () => {
+  await db.query(
+    `insert into platform.role_permission (tenant_id,role_id,permission_code) values ($1,$2,'finance.entry.post')`,
+    [A, ROLE_POSTER],
+  );
+  await db.query(`insert into platform.user_role (tenant_id,user_id,role_id) values ($1,$2,$3)`, [A, USER_AI, ROLE_POSTER]);
+};
+const baselineAi = await (async () => {
+  await db.exec('begin');
+  let message = null;
+  try {
+    await grantToAi();
+  } catch (e) {
+    message = e.message.split('\n')[0];
+  }
+  await db.exec('rollback');
+  return message;
+})();
+check('baseline — an AI actor cannot be given the right to post', (baselineAi ?? '').includes('AI-AUTHORITY-DENIED'),
+  (baselineAi ?? 'no error').slice(0, 80));
+
+await db.exec('begin');
+await db.exec('drop trigger trg_user_role_ai_authority on platform.user_role');
+const granted = await attempt(`select 1`).then(async () => {
+  try {
+    await grantToAi();
+    return null;
+  } catch (e) {
+    return e.message.split('\n')[0];
+  }
+});
+check('with the trigger dropped, the grant succeeds', granted === null, granted ?? 'granted');
+await db.exec('rollback');
+
+console.log(`\n${failures === 0 ? 'RESULT: PASS (every guard is load-bearing)' : `RESULT: FAIL (${failures} failed)`}`);
+await db.close();
+process.exit(failures === 0 ? 0 : 1);

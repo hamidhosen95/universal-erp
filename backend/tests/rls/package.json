@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Executes the canonical backend/sql DDL against a real PostgreSQL engine (PGlite, WASM) and proves tenant isolation, the AI authority boundary, audit immutability and the ledger invariants (balance, immutability, period lock, R&D dimension). CI also runs the same DDL through pytest against native PostgreSQL.",
   "scripts": {
-    "test": "node rls_isolation.test.mjs && node rls_mutation.test.mjs && node rls_finance.test.mjs"
+    "test": "node rls_isolation.test.mjs && node rls_mutation.test.mjs && node rls_finance.test.mjs && node rls_finance_control.test.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.16"
