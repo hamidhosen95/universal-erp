@@ -21,48 +21,74 @@ from app.platform.identity.models import (
     RolePermission,
     UserRole,
 )
+from app.finance.models import Account, FiscalPeriod, JournalEntry, JournalLine, RdProject
 from app.platform.tenancy.models import Tenant, TenantSetting
 
 DDL = "\n".join(p.read_text(encoding="utf-8") for p in sql_files())
 NORMALISED = re.sub(r"\s+", " ", DDL)
 TABLE_BLOCK = re.compile(
-    r"CREATE TABLE IF NOT EXISTS platform\.(?P<table>\w+)\s*\((?P<body>.*?)\n\);", re.DOTALL
+    r"CREATE TABLE IF NOT EXISTS (?P<schema>platform|fin)\.(?P<table>\w+)\s*\((?P<body>.*?)\n\);",
+    re.DOTALL,
 )
-BLOCKS = {m.group("table"): m.group("body") for m in TABLE_BLOCK.finditer(DDL)}
+#: ("schema", "table") -> body of the CREATE TABLE
+BLOCKS = {(m.group("schema"), m.group("table")): m.group("body") for m in TABLE_BLOCK.finditer(DDL)}
 CONSTRAINT_LINE = re.compile(r"^\s*(CONSTRAINT|PRIMARY KEY|UNIQUE|CHECK|FOREIGN KEY)\b", re.IGNORECASE)
 
 
-def _sql_columns(table: str) -> set[str]:
-    assert table in BLOCKS, f"table platform.{table} is not defined in backend/sql"
+def _top_level_items(body: str) -> list[str]:
+    """Split a CREATE TABLE body on commas that are not inside parentheses."""
+    items: list[str] = []
+    depth = 0
+    current: list[str] = []
+    for char in body:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        if char == "," and depth == 0:
+            items.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    items.append("".join(current))
+    return [" ".join(item.split()) for item in items if item.strip()]
+
+
+def _sql_columns(schema: str, table: str) -> set[str]:
+    assert (schema, table) in BLOCKS, f"table {schema}.{table} is not defined in backend/sql"
     columns: set[str] = set()
-    for raw in BLOCKS[table].splitlines():
-        line = raw.strip()
-        if not line or line.startswith("--") or CONSTRAINT_LINE.match(line):
+    for item in _top_level_items(BLOCKS[(schema, table)]):
+        if item.startswith("--") or CONSTRAINT_LINE.match(item):
             continue
-        columns.add(line.split()[0])
+        columns.add(item.split()[0])
     return columns
 
 
 @pytest.mark.parametrize(
-    "model",
+    ("schema", "model"),
     [
-        Tenant,
-        TenantSetting,
-        PermissionRecord,
-        Role,
-        RolePermission,
-        AppUser,
-        UserRole,
-        RefreshToken,
-        AuditEvent,
+        ("platform", Tenant),
+        ("platform", TenantSetting),
+        ("platform", PermissionRecord),
+        ("platform", Role),
+        ("platform", RolePermission),
+        ("platform", AppUser),
+        ("platform", UserRole),
+        ("platform", RefreshToken),
+        ("platform", AuditEvent),
+        ("fin", Account),
+        ("fin", FiscalPeriod),
+        ("fin", RdProject),
+        ("fin", JournalEntry),
+        ("fin", JournalLine),
     ],
 )
-def test_orm_matches_sql(model: type) -> None:
+def test_orm_matches_sql(schema: str, model: type) -> None:
     table = model.__tablename__
-    sql_columns = _sql_columns(table)
+    sql_columns = _sql_columns(schema, table)
     orm_columns = {c.name for c in model.__table__.columns}
     assert orm_columns == sql_columns, (
-        f"platform.{table}: ORM only={sorted(orm_columns - sql_columns)} "
+        f"{schema}.{table}: ORM only={sorted(orm_columns - sql_columns)} "
         f"SQL only={sorted(sql_columns - orm_columns)}"
     )
 
@@ -71,12 +97,39 @@ def test_every_tenant_table_is_protected_by_rls() -> None:
     """Deny-by-default rule: a new tenant table without ENABLE + FORCE + policy is a defect."""
     tables = sorted(BLOCKS)
     assert tables, "no platform tables found in backend/sql"
-    for table in tables:
-        if table == "permission":  # global reference data, not tenant-scoped
+    for schema, table in tables:
+        if (schema, table) == ("platform", "permission"):  # global reference data
             continue
-        assert f"ALTER TABLE platform.{table} ENABLE ROW LEVEL SECURITY;" in NORMALISED, table
-        assert f"ALTER TABLE platform.{table} FORCE ROW LEVEL SECURITY;" in NORMALISED, table
-        assert re.search(rf"CREATE POLICY \w+ ON platform\.{table}\b", NORMALISED), table
+        assert f"ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY;" in NORMALISED, table
+        assert f"ALTER TABLE {schema}.{table} FORCE ROW LEVEL SECURITY;" in NORMALISED, table
+        assert re.search(rf"CREATE POLICY \w+ ON {schema}\.{table}\b", NORMALISED), table
+
+
+def test_the_ledger_carries_no_delete_privilege() -> None:
+    """Nothing in the product may delete an entry or a line — not even a draft."""
+    for table in ("journal_entry", "journal_line"):
+        assert re.search(rf"GRANT SELECT, INSERT, UPDATE ON fin\.{table}\b", NORMALISED), table
+        assert not re.search(rf"GRANT [^;]*\bDELETE\b[^;]*ON fin\.{table}\b", NORMALISED), table
+
+
+def test_ledger_guards_exist() -> None:
+    """The invariants are enforced by the database, so the triggers must be present."""
+    for trigger in (
+        "trg_entry_period_open",
+        "trg_entry_immutable",
+        "trg_entry_balanced_on_post",
+        "trg_line_valid",
+        "trg_line_balanced",
+        "trg_period_no_overlap",
+        "trg_account_hierarchy",
+    ):
+        assert re.search(rf"CREATE (?:CONSTRAINT )?TRIGGER {trigger}\b", NORMALISED), trigger
+
+
+def test_currency_is_text_not_a_padded_char() -> None:
+    """char(3) would arrive padded and break equality checks; the schema uses text + CHECK."""
+    assert re.search(r"currency\s+text\s+NOT NULL", NORMALISED)
+    assert "char(3)" not in NORMALISED
 
 
 def test_audit_table_is_append_only_by_trigger_and_by_grant() -> None:

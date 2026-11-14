@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Phase 1 platform verification — epic E01 (tenancy, RLS) and epic E02 (identity,
 # authorisation, AI authority, audit). Produces the raw evidence committed under
-# evidence/platform/.  Usage: ./tools/run_platform_checks.sh
+# evidence/platform/, plus the accounting evidence under evidence/finance/ (epic E04).
+# Usage: ./tools/run_platform_checks.sh
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,6 +21,19 @@ echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "python: $("$PY" -V 2>&1)"
 echo "node: $(node -v 2>/dev/null || echo 'not installed')"
 echo
+
+FINDIR="$ROOT/evidence/finance"
+mkdir -p "$FINDIR"
+
+runf() { # same as run(), but the artefact belongs to the accounting evidence set
+  local label="$1" file="$2"; shift 2
+  echo "== $label =="
+  if "$@" >"$FINDIR/$file" 2>&1; then
+    echo "   PASS -> evidence/finance/$file"
+  else
+    echo "   FAIL -> evidence/finance/$file"; FAIL=1
+  fi
+}
 
 run() { # run <label> <outfile> <cmd...>
   local label="$1" file="$2"; shift 2
@@ -50,9 +64,13 @@ if command -v node >/dev/null 2>&1; then
   ( cd "$BACKEND/tests/rls" && { [ -d node_modules ] || npm install --no-audit --no-fund --silent >/dev/null 2>&1; } )
   run "isolation on real PostgreSQL"  rls_isolation.txt  bash -c "cd '$BACKEND/tests/rls' && node rls_isolation.test.mjs"
   run "isolation negative control"    rls_mutation.txt   bash -c "cd '$BACKEND/tests/rls' && node rls_mutation.test.mjs"
+  runf "ledger invariants on real PostgreSQL" ledger_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_finance.test.mjs"
+  runf "ledger negative controls" ledger_negative_controls.txt bash -c "cd '$BACKEND/tests/rls' && node rls_finance_control.test.mjs"
 else
   echo "== isolation evidence =="; echo "   SKIP — node not installed"
 fi
+
+runf "accounting tests (unit + API)" pytest_accounting.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_finance_contracts.py tests/api/test_finance_authorisation.py tests/unit/test_schema_model_drift.py"
 
 echo "== live API smoke test =="
 (

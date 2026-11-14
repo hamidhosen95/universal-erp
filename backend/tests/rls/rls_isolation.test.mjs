@@ -115,9 +115,9 @@ const policyCount = (await db.query(`select count(*)::int n from pg_policies whe
 check('a policy exists for every tenant table', policyCount === tables.length - 1, `policies=${policyCount}`);
 
 const perms = (await db.query('select count(*)::int n from platform.permission')).rows[0].n;
-check('permission catalogue seeded', perms === 9, `n=${perms}`);
+check('permission catalogue seeded', perms === 18, `n=${perms}`);
 const humanOnly = (await db.query('select count(*)::int n from platform.permission where human_only')).rows[0].n;
-check('human-only permissions marked', humanOnly === 5, `n=${humanOnly}`);
+check('human-only permissions marked', humanOnly === 11, `n=${humanOnly}`);
 
 // ------------------------------------------------------------ as the runtime role
 await db.exec('set role app_rw');
@@ -142,7 +142,7 @@ for (const table of ['tenant', 'tenant_setting', 'app_user', 'role', 'role_permi
   check(`no tenant context: platform.${table} is empty`, n === 0, `rows=${n}`);
 }
 const catalogue = (await db.query('select count(*)::int n from platform.permission')).rows[0].n;
-check('global permission catalogue readable without tenant context', catalogue === 9, `n=${catalogue}`);
+check('global permission catalogue readable without tenant context', catalogue === 18, `n=${catalogue}`);
 
 // 2. tenant A sees only its own data
 await db.exec('begin');

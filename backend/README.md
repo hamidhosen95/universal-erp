@@ -1,10 +1,13 @@
 # UNIVERSAL ERP — platform backend
 
 Phase 1: **E01** tenancy and row-level-security isolation, **E02** identity,
-authorisation, the AI-authority boundary and the audit trail.
+authorisation, the AI-authority boundary and the audit trail, and **E04** the accounting
+core — chart of accounts, one posting engine, an immutable ledger, fiscal periods and the
+R&D dimension.
 
-This is platform plumbing. **No ERP business function exists yet** and nothing here is
-`PRODUCTION_READY`.
+**No operational module exists yet** (no sales, purchase, inventory or payroll) and nothing
+here is `PRODUCTION_READY`. No financial statement is produced and no statutory value has
+been validated.
 
 ## What it does
 
@@ -27,6 +30,13 @@ This is platform plumbing. **No ERP business function exists yet** and nothing h
 | `POST/GET /api/v1/platform/tenants` | platform admin key | provision and list tenants |
 | `POST /api/v1/platform/tenants/{id}/bootstrap-owner` | platform admin key | first owner + one-time password |
 | `POST /api/v1/platform/tenants/{id}/suspend|activate|terminate` | platform admin key | tenant lifecycle |
+| `GET/POST /api/v1/finance/accounts` | token + `finance.account.read/manage` (manage human only) | chart of accounts |
+| `GET/POST /api/v1/finance/periods`, `POST …/{id}/close` | token + `finance.entry.read`, `finance.period.manage/close` (human only) | fiscal periods and the period lock |
+| `GET/POST /api/v1/finance/rd-projects`, `POST …/{id}/close` | token + `finance.account.read`, `finance.rd_project.manage` (human only) | the governed R&D dimension |
+| `POST /api/v1/finance/entries` | token + `finance.entry.draft`; **`finance.entry.post` when `post: true`** | create an entry, and post it when asked |
+| `POST /api/v1/finance/entries/{id}/post` | token + `finance.entry.post` (human only) | post a draft |
+| `POST /api/v1/finance/entries/{id}/reverse?reason=…` | token + `finance.entry.reverse` (human only) | reverse a posted entry with a linked mirror |
+| `GET /api/v1/finance/entries`, `/{id}`, `/trial-balance` | token + `finance.entry.read` | read the books |
 
 Interactive docs: run the app and open `/docs` (disabled when `ERP_ENV` is `staging`/`prod`).
 
@@ -70,6 +80,7 @@ app/platform/db/                 engines, tenant context, canonical-SQL migratio
 app/platform/tenancy/            tenant registry, settings, lifecycle
 app/platform/identity/           passwords, tokens, permission catalogue, users, roles
 app/platform/audit/              append-only audit trail
+app/finance/                     posting engine, chart of accounts, periods, R&D dimension
 app/platform/api/deps.py         authentication and authorisation guards (one place)
 sql/                             canonical schema, roles, RLS policies, triggers, seeds
 migrations/                      Alembic revisions over that SQL
@@ -94,6 +105,9 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 3. Update the ORM mapping; `tests/unit/test_schema_model_drift.py` fails if they disagree.
 4. Every new tenant table needs `ENABLE` **and** `FORCE ROW LEVEL SECURITY` plus a policy —
    the same test enforces it.
+5. The ledger is not schema-editable by convention: `fin.journal_entry` and `fin.journal_line`
+   have **no `DELETE` grant**, and posted rows are immutable by trigger. A change that needs to
+   rewrite history is a design change, not a migration.
 
 ## Verifying
 
@@ -101,15 +115,15 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 cd backend
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/mypy
-../.venv/bin/python -m pytest                     # 98 passed, 7 skipped without a database
-cd tests/rls && npm install && npm test           # isolation + negative control
+../.venv/bin/python -m pytest                     # 157 passed, 30 skipped without a database
+cd tests/rls && npm install && npm test           # isolation, ledger invariants and two negative controls
 ```
 
 The integration suite needs a live PostgreSQL. Without Docker, use the bundled one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt
-./tools/run_pg_integration_checks.sh              # 7 tests on real PostgreSQL 16
+./tools/run_pg_integration_checks.sh              # 30 tests on real PostgreSQL 16
 ```
 
 Or everything at once from the repository root: `./tools/run_platform_checks.sh`.
@@ -119,7 +133,13 @@ Or everything at once from the repository root: `./tools/run_platform_checks.sh`
 * **Proven:** tenant isolation (fail-closed, real engine), the AI authority boundary
   (three layers, including the database), audit immutability, token verification,
   password hashing, the error contract, strict typing, lint and the live HTTP surface.
-* **Proven here:** the 7 integration tests run on real PostgreSQL 16.2 through
+* **Proven for the ledger:** entries balance per currency or cannot be stored, a posted entry
+  cannot be edited or deleted, a closed period refuses postings, a closed R&D project refuses
+  allocations, a replay of an idempotency key does not post twice, and money stays exact to
+  four decimals. Each is asserted on a real engine, with a negative control showing the guard
+  is what stops it (`evidence/finance/`).
+* **Proven here:** the 30 integration tests run on real PostgreSQL 16.2 through
   `tools/run_pg_integration_checks.sh`, connected as the runtime role so RLS applies.
-* **Not implemented:** every ERP business function, SSO/OIDC federation, MFA, email
-  delivery, the ops console, and per-tenant encryption keys.
+* **Not implemented:** every operational module (sales, purchase, inventory, manufacturing,
+  payroll), financial statements, VAT returns, opening balances, multi-currency revaluation,
+  SSO/OIDC federation, MFA, email delivery, the ops console, and per-tenant encryption keys.

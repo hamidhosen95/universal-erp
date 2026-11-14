@@ -2,14 +2,37 @@
 PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
 
 ============================= test session starts ==============================
-collecting ... collected 7 items
+collecting ... collected 30 items
 
-tests/integration/test_platform_flows.py::test_provisioning_seeds_settings_and_roles PASSED [ 14%]
-tests/integration/test_platform_flows.py::test_login_and_authorised_write_are_audited PASSED [ 28%]
-tests/integration/test_platform_flows.py::test_ai_actor_cannot_receive_a_human_only_role PASSED [ 42%]
-tests/integration/test_platform_flows.py::test_ai_actor_may_hold_a_read_only_role PASSED [ 57%]
-tests/integration/test_platform_flows.py::test_tokens_of_both_tenants_stay_separate PASSED [ 71%]
-tests/integration/test_platform_flows.py::test_suspended_tenant_cannot_log_in PASSED [ 85%]
+tests/integration/test_accounting_core.py::test_a_postable_account_may_not_gain_children PASSED [  3%]
+tests/integration/test_accounting_core.py::test_duplicate_account_code_is_refused PASSED [  6%]
+tests/integration/test_accounting_core.py::test_overlapping_period_is_refused PASSED [ 10%]
+tests/integration/test_accounting_core.py::test_posting_into_a_closed_period_is_refused PASSED [ 13%]
+tests/integration/test_accounting_core.py::test_posting_without_a_period_is_refused PASSED [ 16%]
+tests/integration/test_accounting_core.py::test_balanced_entry_posts_and_numbers_are_sequential PASSED [ 20%]
+tests/integration/test_accounting_core.py::test_unbalanced_entry_is_refused_by_the_schema PASSED [ 23%]
+tests/integration/test_accounting_core.py::test_unbalanced_entry_is_refused_by_the_database PASSED [ 26%]
+tests/integration/test_accounting_core.py::test_single_line_entry_is_refused PASSED [ 30%]
+tests/integration/test_accounting_core.py::test_posting_to_a_summary_account_is_refused PASSED [ 33%]
+tests/integration/test_accounting_core.py::test_posted_entry_cannot_be_edited PASSED [ 36%]
+tests/integration/test_accounting_core.py::test_posted_lines_cannot_be_changed PASSED [ 40%]
+tests/integration/test_accounting_core.py::test_posted_lines_cannot_be_deleted_at_all PASSED [ 43%]
+tests/integration/test_accounting_core.py::test_reversal_mirrors_the_entry_and_nets_to_zero PASSED [ 46%]
+tests/integration/test_accounting_core.py::test_a_reversal_cannot_be_reversed PASSED [ 50%]
+tests/integration/test_accounting_core.py::test_ai_actor_drafts_and_a_human_posts PASSED [ 53%]
+tests/integration/test_accounting_core.py::test_a_draft_cannot_be_posted_twice PASSED [ 56%]
+tests/integration/test_accounting_core.py::test_replaying_an_idempotency_key_does_not_post_twice PASSED [ 60%]
+tests/integration/test_accounting_core.py::test_closed_rd_project_blocks_new_postings PASSED [ 63%]
+tests/integration/test_accounting_core.py::test_foreign_currency_entry_uses_the_rate_for_base_amounts PASSED [ 66%]
+tests/integration/test_accounting_core.py::test_money_stays_exact_with_repeating_decimals PASSED [ 70%]
+tests/integration/test_accounting_core.py::test_entries_are_invisible_to_another_tenant PASSED [ 73%]
+tests/integration/test_accounting_core.py::test_two_hundred_random_balanced_entries_all_post_and_the_books_stay_balanced PASSED [ 76%]
+tests/integration/test_platform_flows.py::test_provisioning_seeds_settings_and_roles PASSED [ 80%]
+tests/integration/test_platform_flows.py::test_login_and_authorised_write_are_audited PASSED [ 83%]
+tests/integration/test_platform_flows.py::test_ai_actor_cannot_receive_a_human_only_role PASSED [ 86%]
+tests/integration/test_platform_flows.py::test_ai_actor_may_hold_a_read_only_role PASSED [ 90%]
+tests/integration/test_platform_flows.py::test_tokens_of_both_tenants_stay_separate PASSED [ 93%]
+tests/integration/test_platform_flows.py::test_suspended_tenant_cannot_log_in PASSED [ 96%]
 tests/integration/test_platform_flows.py::test_audit_trail_is_immutable_at_the_database_level PASSED [100%]
 
 =============================== warnings summary ===============================
@@ -18,4 +41,4 @@ tests/integration/test_platform_flows.py::test_audit_trail_is_immutable_at_the_d
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-========================= 7 passed, 1 warning in 0.72s =========================
+======================== 30 passed, 1 warning in 3.57s =========================

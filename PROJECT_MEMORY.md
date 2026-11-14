@@ -6,9 +6,9 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | **P1 Platform foundation — E01 (tenancy, RLS) and E02 (identity, AI authority, audit) implemented** |
-| Next phase | **E02b** (MFA, verification, reset, invitations) needs an owner decision on email; **E04** accounting core can start in parallel |
-| Branch | `arena/ec82c30e-universal-erp` (from `main` @ `53022ec`) |
+| Current phase | **P1 Platform foundation + accounting core — E01 (tenancy, RLS), E02 (identity, AI authority, audit) and E04 (chart of accounts, posting engine, immutable ledger) implemented** |
+| Next phase | **E04b** (statements, close checklist, opening balances) and **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision) |
+| Branch | `arena/b93a0ddb-universal-erp` (from `main` @ `835e147`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -26,17 +26,26 @@ platform software**:
 * **E02 — identity and authority:** scrypt passwords, short-lived signed tokens with rotating
   refresh tokens, nine permissions of which five are human-only, four system roles per tenant,
   one authorisation guard, and an append-only audit trail.
+* **E04 — accounting core:** the `fin` schema (six tables), one posting engine that is the only
+  door into the ledger, posted entries that cannot be edited or deleted, fiscal periods with a
+  period lock, R&D Project as a governed dimension, and entry numbering that gaps only on
+  rollback. Corrections are reversals, never edits.
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
-  a human-only permission to an AI identity, and audit rows cannot be altered or deleted.
+  a human-only permission to an AI identity (finance included — an AI may draft a journal,
+  never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** 98 tests passing without a database, **7 integration tests passing on real
-PostgreSQL 16.2** with the runtime role (so RLS applies), and **45 security assertions executed
-against PostgreSQL 18.6** with a 4-assertion negative control. Raw output in `evidence/platform/`.
+**Evidence:** **157 tests passing without a database**, **30 integration tests passing on real
+PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation assertions** and
+**44 ledger assertions** executed against PostgreSQL 18.6, with **15 negative-control
+assertions** across the two harnesses. Raw output in `evidence/platform/` and `evidence/finance/`.
 
-**What that means commercially:** the platform can now be shown to isolate customers and to
-refuse machine authority over human decisions — the two preconditions for selling to
-competing companies. It still cannot be sold as an ERP: **0 of 187 modules are
-`PRODUCTION_READY`** and no business function exists.
+**What that means commercially:** there is now a real double-entry engine behind a real
+authorisation boundary. A ledger entry can be attributed to a person, refused for a machine,
+corrected only by reversal, and reconciled by trial balance — the foundation every later
+module writes through. It still cannot be sold as an ERP: **0 of 187 modules are
+`PRODUCTION_READY`**, no operational module (sales, purchase, inventory) exists, **no financial
+statement is produced**, and **no chart of accounts, VAT treatment or fiscal calendar has been
+validated by a named Bangladesh accountant** — that review blocks real data.
 
 ## 2. How to resume (read this first, in this order)
 
@@ -102,19 +111,23 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E04 — accounting core groundwork** (chart of accounts, posting engine skeleton, the
-`INV-01…INV-06` invariant harness, R&D Project as a governed dimension). It is the critical
-path in Part VI §9 and it is now unblocked: identity, authorisation and audit exist, so a
-posting can be attributed to a person and refused for an AI.
+**E04b — statements and close** (trial-balance variants, P&L, balance sheet, period-close
+checklist, closing entries, opening-balance import) in `docs/reviews/EPIC_E04.md` §5. It is the
+next thing on the critical path: the ledger exists, but nothing yet turns it into a report an
+accountant would sign.
 
-Before that, two closed-loop items:
+Two things run alongside it and neither is optional:
 
-1. **Owner decision on email provider** — blocks MFA, verification, invitations and password
-   reset (defects D-3/D-5 in `docs/reviews/EPIC_E02.md`). These are required before onboarding
-   an external customer, and are the only thing standing between "works" and "sellable".
+1. **Localisation validation** — a named Bangladesh accountant or firm must review the chart of
+   accounts, VAT treatment and fiscal calendar before any real data is entered
+   (`docs/reviews/EPIC_E04.md`, owner decision 1). The code assumes **nothing** about the fiscal
+   year, deliberately.
+2. **Owner decision on email provider** — still blocks MFA, verification, invitations and
+   password reset (defects D-3/D-5 in `docs/reviews/EPIC_E02.md`).
 
-CI is green on PR #2 (3/3 jobs, including PostgreSQL 16 integration), and the integration suite
-also runs locally without Docker via `tools/run_pg_integration_checks.sh`.
+CI is green on PR #2 (3/3 jobs, including PostgreSQL 16 integration), and both the integration
+suite and the PostgreSQL 16 harness run locally without Docker
+(`tools/run_pg_integration_checks.sh`, `tools/run_platform_checks.sh`).
 
 ## 7. Do not do these (violations are treated as defects)
 

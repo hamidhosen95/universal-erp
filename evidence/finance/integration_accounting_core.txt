@@ -1,0 +1,37 @@
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 23 items
+
+tests/integration/test_accounting_core.py::test_a_postable_account_may_not_gain_children PASSED [  4%]
+tests/integration/test_accounting_core.py::test_duplicate_account_code_is_refused PASSED [  8%]
+tests/integration/test_accounting_core.py::test_overlapping_period_is_refused PASSED [ 13%]
+tests/integration/test_accounting_core.py::test_posting_into_a_closed_period_is_refused PASSED [ 17%]
+tests/integration/test_accounting_core.py::test_posting_without_a_period_is_refused PASSED [ 21%]
+tests/integration/test_accounting_core.py::test_balanced_entry_posts_and_numbers_are_sequential PASSED [ 26%]
+tests/integration/test_accounting_core.py::test_unbalanced_entry_is_refused_by_the_schema PASSED [ 30%]
+tests/integration/test_accounting_core.py::test_unbalanced_entry_is_refused_by_the_database PASSED [ 34%]
+tests/integration/test_accounting_core.py::test_single_line_entry_is_refused PASSED [ 39%]
+tests/integration/test_accounting_core.py::test_posting_to_a_summary_account_is_refused PASSED [ 43%]
+tests/integration/test_accounting_core.py::test_posted_entry_cannot_be_edited PASSED [ 47%]
+tests/integration/test_accounting_core.py::test_posted_lines_cannot_be_changed PASSED [ 52%]
+tests/integration/test_accounting_core.py::test_posted_lines_cannot_be_deleted_at_all PASSED [ 56%]
+tests/integration/test_accounting_core.py::test_reversal_mirrors_the_entry_and_nets_to_zero PASSED [ 60%]
+tests/integration/test_accounting_core.py::test_a_reversal_cannot_be_reversed PASSED [ 65%]
+tests/integration/test_accounting_core.py::test_ai_actor_drafts_and_a_human_posts PASSED [ 69%]
+tests/integration/test_accounting_core.py::test_a_draft_cannot_be_posted_twice PASSED [ 73%]
+tests/integration/test_accounting_core.py::test_replaying_an_idempotency_key_does_not_post_twice PASSED [ 78%]
+tests/integration/test_accounting_core.py::test_closed_rd_project_blocks_new_postings PASSED [ 82%]
+tests/integration/test_accounting_core.py::test_foreign_currency_entry_uses_the_rate_for_base_amounts PASSED [ 86%]
+tests/integration/test_accounting_core.py::test_money_stays_exact_with_repeating_decimals PASSED [ 91%]
+tests/integration/test_accounting_core.py::test_entries_are_invisible_to_another_tenant PASSED [ 95%]
+tests/integration/test_accounting_core.py::test_two_hundred_random_balanced_entries_all_post_and_the_books_stay_balanced PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 23 passed, 1 warning in 3.00s =========================

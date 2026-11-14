@@ -393,3 +393,31 @@ Every rejection is typed, stable and translated: `POST-BAL-UNBALANCED`, `POST-PE
 | AQ-3 | Rounding convention used in Bangladeshi VAT invoices (line vs document). | Golden files and statutory form totals. | Document-level rounding, per-line stored. |
 | AQ-4 | Whether the target segment requires AIT/ATV at import as prepaid tax asset accounts or expense. | Affects landed cost and the tax reconciliation. | Prepaid tax asset, released per the pack's rule. |
 | AQ-5 | WPPF applicability thresholds for the pilot customer. | Payroll posting and statutory liability. | Not enabled until verified. |
+
+## 16. Implementation status (epic E04, 14 November 2026)
+
+This document is the design. What exists in code today is the **spine described in §§2–3,
+6, 11 and 12** — one posting engine, one immutable ledger, period control in its simplest form
+(§8), and the R&D dimension (§9). Everything else here is still design.
+
+| Section | Status | Where |
+|---|---|---|
+| §2 domain model — accounts, periods, entries, lines, dimensions | **Implemented** | `backend/sql/50_finance_core.sql` |
+| §3 posting pipeline — resolve, validate, number, write, post, audit in one transaction | **Implemented** | `backend/app/finance/service.py` |
+| §3 deferred balance trigger, immutability by trigger | **Implemented** | same file, `fin.assert_entry_balanced`, `fin.guard_entry_immutable` |
+| §4 posting-rule engine (rules as data, automatic postings from documents) | **Not started** | needs `PA-04`/`PA-05` and the first operational module |
+| §5 three-currency mechanics | **Partly** — entry currency + rate + generated base amounts; no revaluation, no rate table | `journal_entry.fx_rate`, `journal_line.base_*` |
+| §6 worked postings for the vertical slice | **Not started** — they need the sales/purchase modules | — |
+| §7 subledger and reconciliation | **Not started** | `FIN-04/05` |
+| §8 period close (accruals, FX revaluation, closing entries) | **Partly** — the date lock exists; the checklist does not | `fin.fiscal_period`, `fin.assert_period_open` |
+| §9 dimensions | **R&D only** | `fin.rd_project` (ADR-0006) |
+| §10 seed rule catalogue | **Not started** | — |
+| §11 immutability and correction | **Implemented** — reversal only, no edits, no deletes, no `DELETE` grant | `reverse_entry`, `fin.guard_*_immutable` |
+| §12 error and exception handling | **Implemented** — 6 documented `FIN-*` codes mapped to 4xx problem+json, drift-tested against the DDL | `platform/errors.py`, `tests/unit/test_finance_contracts.py` |
+| §13 performance and scale | **Not measured** — sequential suite only, no partition yet | — |
+| §14 test obligations | **Partly** — balance, immutability, tenancy, decimals, idempotency are asserted; concurrency (§14.9) is not | `evidence/finance/` |
+| §15 open questions for the reviewer | **Still open** — nothing has been assumed in code | owner decision 1, `docs/reviews/EPIC_E04.md` |
+
+Two files are worth reading before touching this area: `docs/reviews/EPIC_E04.md` (what was
+built, what is not, what the owner must decide) and `evidence/finance/README.md` (which
+invariant each assertion proves, and how to reproduce it).

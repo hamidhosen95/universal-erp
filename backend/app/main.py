@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 
 from app import __version__
+from app.finance.api import router as finance_router
 from app.platform.api.health import router as health_router
 from app.platform.audit.api import router as audit_router
 from app.platform.config import get_settings
@@ -39,8 +40,10 @@ def create_app() -> FastAPI:
         title="UNIVERSAL ERP API",
         version=__version__,
         description=(
-            "Accounting-first ERP platform. Phase 1: tenancy, identity, authorisation "
-            "and audit. No ERP business function is implemented yet."
+            "Accounting-first ERP platform. Platform foundation (tenancy, identity, "
+            "authorisation, audit) and the accounting core: chart of accounts, posting "
+            "engine, fiscal periods and the R&D dimension. Operational modules "
+            "(procurement, sales, inventory) are not implemented yet."
         ),
         lifespan=lifespan,
         docs_url="/docs" if not settings.is_production else None,
@@ -61,6 +64,7 @@ def create_app() -> FastAPI:
     app.include_router(tenancy_router, prefix=settings.api_prefix)
     app.include_router(identity_router, prefix=settings.api_prefix)
     app.include_router(audit_router, prefix=settings.api_prefix)
+    app.include_router(finance_router, prefix=settings.api_prefix)
     return app
 
 

@@ -22,6 +22,16 @@ class Permission(StrEnum):
     ROLE_MANAGE = "identity.role.manage"
     AUDIT_READ = "audit.event.read"
     AUDIT_EXPORT = "audit.event.export"
+    # --- finance (epic E04) ----------------------------------------------
+    ACCOUNT_READ = "finance.account.read"
+    ACCOUNT_MANAGE = "finance.account.manage"
+    ENTRY_READ = "finance.entry.read"
+    ENTRY_DRAFT = "finance.entry.draft"
+    ENTRY_POST = "finance.entry.post"
+    ENTRY_REVERSE = "finance.entry.reverse"
+    PERIOD_MANAGE = "finance.period.manage"
+    PERIOD_CLOSE = "finance.period.close"
+    RD_PROJECT_MANAGE = "finance.rd_project.manage"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -34,6 +44,13 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         Permission.USER_MANAGE,
         Permission.ROLE_MANAGE,
         Permission.AUDIT_EXPORT,
+        # ADR-0008 for money: a machine may draft, only a human may post or reverse.
+        Permission.ACCOUNT_MANAGE,
+        Permission.ENTRY_POST,
+        Permission.ENTRY_REVERSE,
+        Permission.PERIOD_MANAGE,
+        Permission.PERIOD_CLOSE,
+        Permission.RD_PROJECT_MANAGE,
     }
 )
 
@@ -48,7 +65,15 @@ SYSTEM_ROLES: dict[str, tuple[str, frozenset[Permission]]] = {
     ),
     "MEMBER": (
         "Member",
-        frozenset({Permission.TENANT_READ, Permission.USER_READ, Permission.ROLE_READ}),
+        frozenset(
+            {
+                Permission.TENANT_READ,
+                Permission.USER_READ,
+                Permission.ROLE_READ,
+                Permission.ACCOUNT_READ,
+                Permission.ENTRY_READ,
+            }
+        ),
     ),
     # Grants exactly the non-human-only permissions — see HUMAN_ONLY above.
     "AI_AGENT": ("AI agent (drafting only)", READ_ONLY),
