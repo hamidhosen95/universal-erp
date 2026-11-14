@@ -9,6 +9,13 @@
 
 ---
 
+
+> **Implementation status (14 Nov 2026).** The accounting invariant harness (`INV-01…INV-20`) is
+> not built yet — it arrives with epic E04. The platform-level slice of this strategy is live:
+> lint, strict typing, 98 unit/API tests, 7 live-PostgreSQL integration tests, and 49 real-engine
+> security assertions with a negative control. See [`docs/reviews/EPIC_E02.md`](../reviews/EPIC_E02.md)
+> and `evidence/platform/`.
+
 ## 1. Philosophy
 
 An ERP is not tested by checking that screens open. It is tested by proving that, after any sequence of operations, **the books are still true**. That gives the test architecture its shape:

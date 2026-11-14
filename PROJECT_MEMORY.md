@@ -6,10 +6,10 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | **Phase 0 complete — awaiting owner sign-off on the M0 gate** |
-| Next phase | P1 Platform foundation (not started; must not start before M0 sign-off) |
-| Branch | `arena/91e62711-universal-erp` (from `main` @ `1e9c68e`) |
-| Product version delivered | **none — nothing has been built** |
+| Current phase | **P1 Platform foundation — E01 (tenancy, RLS) and E02 (identity, AI authority, audit) implemented** |
+| Next phase | **E02b** (MFA, verification, reset, invitations) needs an owner decision on email; **E04** accounting core can start in parallel |
+| Branch | `arena/ec82c30e-universal-erp` (from `main` @ `53022ec`) |
+| Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
 
@@ -17,9 +17,26 @@
 
 ## 1. Where the project actually is
 
-Phase 0 produced a complete design package and a machine-verified dependency model. **No application code exists.** Every module status is `PLANNED`. The only executable artefacts are two tools that validate the plan itself (the catalogue validator and the status-register generator), and they are tested (27/27 passing) because the plan's structure had to be proven rather than asserted.
+Phase 0 (design, ADRs, catalogue validation) is merged to `main`. Phase 1 now has **working
+platform software**:
 
-**What that means commercially:** the product cannot be demonstrated, sold or deployed. It can be *approved*, *funded* and *started*.
+* **E01 — tenancy:** tenant registry and settings, two database roles (`app_rw` NOBYPASSRLS,
+  `app_ddl` BYPASSRLS), fail-closed Row Level Security on every tenant table, provisioning
+  and lifecycle endpoints.
+* **E02 — identity and authority:** scrypt passwords, short-lived signed tokens with rotating
+  refresh tokens, nine permissions of which five are human-only, four system roles per tenant,
+  one authorisation guard, and an append-only audit trail.
+* **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
+  a human-only permission to an AI identity, and audit rows cannot be altered or deleted.
+
+**Evidence:** 98 tests passing, 7 skipped (need live PostgreSQL; run in CI), and **45
+assertions executed against PostgreSQL 18.6** with a 4-assertion negative control. Raw output in
+`evidence/platform/`.
+
+**What that means commercially:** the platform can now be shown to isolate customers and to
+refuse machine authority over human decisions — the two preconditions for selling to
+competing companies. It still cannot be sold as an ERP: **0 of 187 modules are
+`PRODUCTION_READY`** and no business function exists.
 
 ## 2. How to resume (read this first, in this order)
 
@@ -83,14 +100,19 @@ Then state: current phase · module · dependency check · what you will do · h
 
 Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
-## 6. Next safe task (when M0 is signed)
+## 6. Next safe task
 
-**P1 / epic E01 — tenant provisioning & lifecycle** (`PLT-01`), followed by E02 and E04. Rationale: nothing else can be built without tenant and authorisation context, and the isolation tests at the end of E01 are the first real proof the platform works.
+**E04 — accounting core groundwork** (chart of accounts, posting engine skeleton, the
+`INV-01…INV-06` invariant harness, R&D Project as a governed dimension). It is the critical
+path in Part VI §9 and it is now unblocked: identity, authorisation and audit exist, so a
+posting can be attributed to a person and refused for an AI.
 
-First three commits expected:
-1. Repository skeleton (`backend/`, `frontend/`, `deploy/`, CI) + local stack that boots.
-2. Tenant model, RLS policy, migration, and the provisioning endpoint.
-3. Two-tenant isolation test suite (fail-closed proof) + evidence file.
+Before that, two closed-loop items:
+
+1. **Observe CI green** — the 7 integration tests must run on PostgreSQL 16 and pass. Do not
+   call E02 done until the CI badge is green (defect D-1 in `docs/reviews/EPIC_E02.md`).
+2. **Owner decision on email provider** — blocks MFA, verification, invitations and password
+   reset (defects D-3/D-5). These are required before onboarding an external customer.
 
 ## 7. Do not do these (violations are treated as defects)
 
@@ -116,12 +138,23 @@ First three commits expected:
 | Full programme cost | ≈ $2.73M (±50%) |
 | Deployment ledger lines tested | 100M (target) |
 | Statutory rules verified | **0** (by design — none invented) |
+| Permissions defined | 9 (5 human-only, 4 AI-permitted) |
+| System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
+| Backend tests | 98 passing, 7 requiring live PostgreSQL |
+| Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |
+| ADRs | 16 (0001–0016) |
 
 ## 9. File map (what is where)
 
 ```
 PROJECT_MEMORY.md                     ← you are here
-docs/adr/                             ← 13 binding decisions
+backend/                              ← FastAPI app: tenancy, identity, audit, canonical SQL, tests
+backend/sql/                          ← source of truth: schema, roles, RLS policies, triggers, seeds
+backend/tests/rls/                    ← security evidence harness (node + PGlite = real PostgreSQL)
+.github/workflows/ci.yml              ← CI: lint, types, tests, isolation evidence, PostgreSQL 16
+evidence/platform/                    ← actual Phase 1 test output
+docs/reviews/EPIC_E01.md, EPIC_E02.md ← what was built, proven, and what remains
+docs/adr/                             ← 16 binding decisions
 docs/product/{PRD,FRS,SRS}.md         ← requirements
 docs/architecture/                    ← system, DB, security, deployment, catalogue validation
 docs/finance/                         ← accounting engine, posting rules, dimensions/R&D
@@ -129,7 +162,7 @@ docs/localization/                    ← Bangladesh pack + global framework
 docs/plan/                            ← backlog, roadmap, budget, team & agent workflow, risks
 docs/qa/TEST_STRATEGY.md              ← invariants, acceptance, evidence protocol
 docs/legal/LICENSES_AND_IP.md         ← verified licence inventory + IP risks
-docs/reviews/                         ← specification review, phase 0 gate
+docs/reviews/                         ← specification review, Phase 0 gate, epic E01/E02 records
 docs/governance/MODULE_STATUS.md      ← status rules (register is generated)
 docs/generated/                       ← dependency matrix, graph, status register (do not edit)
 catalogue/                            ← modules.json (source of truth) + builder
@@ -143,5 +176,7 @@ evidence/phase0/                      ← actual test output
 |---|---|---|
 | 14 Nov 2026 | Phase 0 delivered: 13 ADRs, PRD/FRS/SRS, architecture, DB design, security, deployment, accounting engine, BD localisation, backlog, roadmap, budget, QA strategy, licence register, 187-module machine-readable catalogue + validator (27 tests passing) | CTO / architect agent |
 | 14 Nov 2026 | Catalogue defects found by the validator and fixed: 1 dependency cycle, 4 scheduling contradictions, 6 edition mismatches | CTO / architect agent |
+| 14 Nov 2026 | Phase 0 merged to `main` (PR #1, `53022ec`) after correcting weighted scores and the requirement count | CTO / architect agent |
+| 14 Nov 2026 | E01 rebuilt (the first attempt was lost with a merged branch before it could be pushed) and E02 implemented: identity, permissions, AI authority enforced in the database, append-only audit, tenant lifecycle. 98 tests pass; 49 security assertions pass on PostgreSQL 18.6. ADR-0014/0015/0016 recorded. Evidence: `evidence/platform/` | CTO / architect agent |
 EOF
 echo written

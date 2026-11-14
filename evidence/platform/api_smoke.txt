@@ -1,0 +1,78 @@
+## GET /health
+HTTP/1.1 200 OK
+date: Sat, 14 Nov 2026 15:43:03 GMT
+server: uvicorn
+content-length: 33
+content-type: application/json
+x-correlation-id: baa130cd-3f3b-4c0e-8f03-2605ea8d0af6
+
+{"status":"ok","version":"0.2.0"}
+## GET /health/ready  (no database in this environment)
+HTTP/1.1 200 OK
+date: Sat, 14 Nov 2026 15:43:03 GMT
+server: uvicorn
+content-length: 68
+content-type: application/json
+x-correlation-id: 25a5fb87-be54-45a5-8c0d-c95003893687
+
+{"status":"unavailable","database":false,"error":"OperationalError"}
+## GET /api/v1/tenancy/settings  (no token)
+HTTP/1.1 401 Unauthorized
+date: Sat, 14 Nov 2026 15:43:03 GMT
+server: uvicorn
+content-length: 230
+content-type: application/problem+json
+x-correlation-id: smoke-001
+
+{"type":"https://errors.universal-erp.example/AUTH-MISSING","title":"Auth Missing","status":401,"detail":"a bearer access token is required","instance":"/api/v1/tenancy/settings","code":"AUTH-MISSING","correlation_id":"smoke-001"}
+## GET /api/v1/tenancy/settings  (forged token)
+HTTP/1.1 401 Unauthorized
+date: Sat, 14 Nov 2026 15:43:03 GMT
+server: uvicorn
+content-length: 267
+content-type: application/problem+json
+x-correlation-id: 15402e9f-6447-4643-ab9c-39bcf4790ad7
+
+{"type":"https://errors.universal-erp.example/AUTH-TOKEN-INVALID","title":"Auth Token Invalid","status":401,"detail":"access token is not valid","instance":"/api/v1/tenancy/settings","code":"AUTH-TOKEN-INVALID","correlation_id":"15402e9f-6447-4643-ab9c-39bcf4790ad7"}
+## POST /api/v1/platform/tenants  (no operator key)
+HTTP/1.1 401 Unauthorized
+date: Sat, 14 Nov 2026 15:43:03 GMT
+server: uvicorn
+content-length: 260
+content-type: application/problem+json
+x-correlation-id: f713ba4a-13db-4246-a3da-cd8edab19fdd
+
+{"type":"https://errors.universal-erp.example/AUTH-MISSING","title":"Auth Missing","status":401,"detail":"platform admin bearer token required","instance":"/api/v1/platform/tenants","code":"AUTH-MISSING","correlation_id":"f713ba4a-13db-4246-a3da-cd8edab19fdd"}
+## POST /auth/login  (invalid payload -> problem+json validation document)
+HTTP/1.1 422 Unprocessable Entity
+date: Sat, 14 Nov 2026 15:43:03 GMT
+server: uvicorn
+content-length: 411
+content-type: application/problem+json
+x-correlation-id: bd752b06-fb04-49fb-b76a-815942066053
+
+{"type":"https://errors.universal-erp.example/VALIDATION-FAILED","title":"Request validation failed","status":422,"detail":"One or more fields are invalid.","instance":"/api/v1/auth/login","code":"VALIDATION-FAILED","correlation_id":"bd752b06-fb04-49fb-b76a-815942066053","errors":[{"loc":["body","email"],"msg":"value is not a valid email address: An email address must have an @-sign.","type":"value_error"}]}
+## route inventory (from /openapi.json)
+GET /api/v1/audit/events
+POST /api/v1/auth/change-password
+POST /api/v1/auth/login
+POST /api/v1/auth/logout
+GET /api/v1/auth/me
+POST /api/v1/auth/refresh
+GET /api/v1/identity/permissions
+GET /api/v1/identity/roles
+GET /api/v1/identity/users
+POST /api/v1/identity/users
+POST /api/v1/identity/users/{user_id}/roles
+DELETE /api/v1/identity/users/{user_id}/roles/{role_code}
+POST /api/v1/platform/tenants
+GET /api/v1/platform/tenants
+GET /api/v1/platform/tenants/{tenant_id}
+POST /api/v1/platform/tenants/{tenant_id}/activate
+POST /api/v1/platform/tenants/{tenant_id}/bootstrap-owner
+POST /api/v1/platform/tenants/{tenant_id}/suspend
+POST /api/v1/platform/tenants/{tenant_id}/terminate
+GET /api/v1/tenancy/settings
+PATCH /api/v1/tenancy/settings/{key}
+GET /health
+GET /health/ready

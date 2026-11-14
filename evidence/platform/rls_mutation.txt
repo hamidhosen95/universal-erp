@@ -1,0 +1,6 @@
+PASS  control: with RLS, tenant A sees only its own user  [rows=1]
+PASS  mutation A: RLS disabled leaks both tenants  [rows=2]
+PASS  mutation B: missing policy default-denies (fail closed, not open)  [rows=0]
+PASS  mutation C: without the trigger, an audit event can be rewritten
+
+RESULT: PASS (the harness detects leak, denial and audit-tampering)
