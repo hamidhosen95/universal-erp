@@ -195,7 +195,7 @@ Scores 1 (poor) to 5 (excellent) for *this product's* requirements.
 | D7 Upgrade/maintenance risk | 7% | 4 | 2 | 4 |
 | D8 AI-agent compatibility | 5% | 4 | 3 | 5 |
 | D9 Performance/scale | 5% | 4 | 3 | 4 |
-| **Weighted score** | 100% | **4.32** | **2.77** | **4.66** |
+| **Weighted score** | 100% | **4.35** | **2.78** | **4.65** |
 
 Scores are the architect's judgement; the weights are the owner's risk appetite expressed as a decision input and can be re-weighted at approval without re-running the analysis.
 
