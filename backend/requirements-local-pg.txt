@@ -1,0 +1,9 @@
+# Optional: a real PostgreSQL server for local development and verification on machines
+# without Docker (this project's build environment has none). It ships PostgreSQL 16
+# binaries and runs them as the current user.
+#
+#   .venv/bin/pip install -r backend/requirements-local-pg.txt
+#   ./tools/run_pg_integration_checks.sh
+#
+# Not required for the application itself, and never used in production.
+pgserver==0.1.4

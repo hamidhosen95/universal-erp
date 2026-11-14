@@ -105,6 +105,13 @@ cd backend
 cd tests/rls && npm install && npm test           # isolation + negative control
 ```
 
+The integration suite needs a live PostgreSQL. Without Docker, use the bundled one:
+
+```bash
+.venv/bin/pip install -r backend/requirements-local-pg.txt
+./tools/run_pg_integration_checks.sh              # 7 tests on real PostgreSQL 16
+```
+
 Or everything at once from the repository root: `./tools/run_platform_checks.sh`.
 
 ## Honest status
@@ -112,7 +119,7 @@ Or everything at once from the repository root: `./tools/run_platform_checks.sh`
 * **Proven:** tenant isolation (fail-closed, real engine), the AI authority boundary
   (three layers, including the database), audit immutability, token verification,
   password hashing, the error contract, strict typing, lint and the live HTTP surface.
-* **Not proven here:** the 7 live-PostgreSQL integration tests (no server in this
-  environment; CI runs them against PostgreSQL 16 with the runtime role).
+* **Proven here:** the 7 integration tests run on real PostgreSQL 16.2 through
+  `tools/run_pg_integration_checks.sh`, connected as the runtime role so RLS applies.
 * **Not implemented:** every ERP business function, SSO/OIDC federation, MFA, email
   delivery, the ops console, and per-tenant encryption keys.

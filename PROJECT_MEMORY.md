@@ -29,9 +29,9 @@ platform software**:
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity, and audit rows cannot be altered or deleted.
 
-**Evidence:** 98 tests passing, 7 skipped (need live PostgreSQL; run in CI), and **45
-assertions executed against PostgreSQL 18.6** with a 4-assertion negative control. Raw output in
-`evidence/platform/`.
+**Evidence:** 98 tests passing without a database, **7 integration tests passing on real
+PostgreSQL 16.2** with the runtime role (so RLS applies), and **45 security assertions executed
+against PostgreSQL 18.6** with a 4-assertion negative control. Raw output in `evidence/platform/`.
 
 **What that means commercially:** the platform can now be shown to isolate customers and to
 refuse machine authority over human decisions — the two preconditions for selling to
@@ -140,7 +140,8 @@ Before that, two closed-loop items:
 | Statutory rules verified | **0** (by design — none invented) |
 | Permissions defined | 9 (5 human-only, 4 AI-permitted) |
 | System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
-| Backend tests | 98 passing, 7 requiring live PostgreSQL |
+| Backend tests | 98 passing without a database + 7 integration tests passing on PostgreSQL 16.2 |
+| CI | 3 jobs: lint/types/tests, isolation evidence, PostgreSQL 16 integration |
 | Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |
 | ADRs | 16 (0001–0016) |
 

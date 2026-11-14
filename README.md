@@ -90,9 +90,16 @@ python3 -m venv .venv
 ./tools/run_platform_checks.sh     # ruff · mypy --strict · pytest · isolation evidence · live HTTP smoke test
 ```
 
-Expected: **RESULT: PASS**, 98 tests passing, 7 skipped (they need a real PostgreSQL server),
-and 45 security assertions passing against PostgreSQL 18.6 — plus a negative control proving
-the harness can detect a leak. Output is committed in [`evidence/platform/`](evidence/platform/).
+Expected: **RESULT: PASS**, 98 tests passing and 45 security assertions passing against
+PostgreSQL 18.6 — plus a negative control proving the harness can detect a leak. Output is
+committed in [`evidence/platform/`](evidence/platform/).
+
+The 7 integration tests need a live PostgreSQL. Without Docker, the repository ships one:
+
+```bash
+.venv/bin/pip install -r backend/requirements-local-pg.txt
+./tools/run_pg_integration_checks.sh     # real PostgreSQL 16, runtime role, RLS enforced
+```
 
 To see it running:
 

@@ -321,6 +321,7 @@ def create_user(
     password: str | None,
     actor: Principal | None,
     correlation_id: str | None = None,
+    must_change_password: bool = False,
 ) -> tuple[AppUser, str | None]:
     """Create a user. Returns the plaintext password only when one was generated."""
     normalised = email.strip().lower()
@@ -350,7 +351,7 @@ def create_user(
             status="ACTIVE" if password else "INVITED",
             actor_type=actor_type,
             password_hash=passwords.hash_password(password) if password else None,
-            must_change_password=bool(generated),
+            must_change_password=must_change_password or bool(generated),
             created_by=actor.user_id if actor else None,
         )
         session.add(user)
@@ -512,12 +513,9 @@ def bootstrap_owner(
         password=password,
         actor=operator,
         correlation_id=correlation_id,
+        # The operator-chosen password is temporary by construction.
+        must_change_password=True,
     )
-    # The password is temporary by construction: the first login must change it.
-    with tenant_session(tenant_id) as session:
-        stored = session.get(AppUser, user.id)
-        if stored is not None:
-            stored.must_change_password = True
     return user, password
 
 

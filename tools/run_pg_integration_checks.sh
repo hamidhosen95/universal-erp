@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Runs the live-PostgreSQL integration suite against a real PostgreSQL 16 started locally
+# by `pgserver` — no Docker and no system PostgreSQL required. Produces
+# evidence/platform/integration_pg16.txt.
+#
+#   .venv/bin/pip install -r backend/requirements-local-pg.txt
+#   ./tools/run_pg_integration_checks.sh
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="$ROOT/.venv/bin/python"
+OUT="$ROOT/evidence/platform"
+PGDATA="${ERP_PGDATA:-/tmp/erp-pgdata}"
+PGPORT="${ERP_PGPORT:-55432}"
+mkdir -p "$OUT"
+
+if ! "$PY" -c "import pgserver" 2>/dev/null; then
+  echo "pgserver is not installed. Run: .venv/bin/pip install -r backend/requirements-local-pg.txt"
+  exit 2
+fi
+
+"$PY" - "$PGDATA" "$PGPORT" <<'PYCODE' || exit 3
+import pathlib, subprocess, sys, time
+import pgserver
+
+pgdata, port = sys.argv[1], sys.argv[2]
+pgserver.get_server(pgdata, cleanup_mode=None)          # initialise the cluster if needed
+bindir = pathlib.Path(pgserver.__file__).parent / "pginstall" / "bin"
+subprocess.run([str(bindir / "pg_ctl"), "-D", pgdata, "stop"], capture_output=True)
+subprocess.run(
+    [str(bindir / "pg_ctl"), "-D", pgdata,
+     "-o", f"-p {port} -k {pgdata} -c listen_addresses=127.0.0.1",
+     "-l", "/tmp/erp-pg.log", "start"],
+    check=True, capture_output=True,
+)
+for _ in range(60):
+    if subprocess.run([str(bindir / "pg_isready"), "-h", "127.0.0.1", "-p", port],
+                      capture_output=True).returncode == 0:
+        break
+    time.sleep(0.25)
+else:
+    sys.exit("postgres did not become ready")
+PYCODE
+
+export ERP_TEST_DATABASE_ADMIN_URL="postgresql+psycopg://postgres@127.0.0.1:${PGPORT}/postgres"
+export ERP_TEST_DATABASE_URL="postgresql+psycopg://app_rw:app_rw@127.0.0.1:${PGPORT}/postgres"
+
+echo "UNIVERSAL ERP — integration suite on a real PostgreSQL"
+echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "admin: postgres@127.0.0.1:${PGPORT} (superuser: migrations, provisioning)"
+echo "app:   app_rw@127.0.0.1:${PGPORT} (runtime role: Row Level Security applies)"
+echo
+
+{
+  echo "## engine"
+  "$PY" - <<'PYCODE'
+from sqlalchemy import create_engine, text
+import os
+engine = create_engine(os.environ["ERP_TEST_DATABASE_ADMIN_URL"], future=True)
+with engine.connect() as conn:
+    print(conn.execute(text("select version()")).scalar())
+PYCODE
+  echo
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration -v --no-header -o addopts=""
+} >"$OUT/integration_pg16.txt" 2>&1
+STATUS=$?
+
+"$PY" - "$PGDATA" <<'PYCODE' >/dev/null 2>&1
+import pathlib, subprocess, sys
+import pgserver
+bindir = pathlib.Path(pgserver.__file__).parent / "pginstall" / "bin"
+subprocess.run([str(bindir / "pg_ctl"), "-D", sys.argv[1], "stop"], capture_output=True)
+PYCODE
+
+tail -3 "$OUT/integration_pg16.txt"
+echo
+if [ $STATUS -eq 0 ]; then echo "RESULT: PASS -> evidence/platform/integration_pg16.txt"
+else echo "RESULT: FAIL -> evidence/platform/integration_pg16.txt"; fi
+exit $STATUS

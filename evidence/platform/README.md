@@ -12,11 +12,14 @@ Everything in this directory is **raw captured output** produced by
 | `ai_authority.txt` | the AI-boundary tests, run separately and verbatim | **20 passed** |
 | `rls_isolation.txt` | `node rls_isolation.test.mjs` on PostgreSQL **18.6** (PGlite) | **45 assertions, all PASS** |
 | `rls_mutation.txt` | `node rls_mutation.test.mjs` | 4 assertions — the harness detects leaks, default-deny and audit tampering |
+| `integration_pg16.txt` | `./tools/run_pg_integration_checks.sh` on PostgreSQL **16.2** with the runtime role `app_rw` | **7 integration tests passed** |
 | `api_smoke.txt` | live `uvicorn` + `curl` | problem+json documents, token refusals, route inventory |
 
-The 7 skips are the `integration` tests: they require a live PostgreSQL and run in CI
-(`.github/workflows/ci.yml`, PostgreSQL 16 job, connected as the runtime role `app_rw` so
-that Row Level Security actually applies).
+The 7 skips in `pytest.txt` are the `integration` tests, which require a live PostgreSQL. They
+are executed two ways: locally by `./tools/run_pg_integration_checks.sh` (a real PostgreSQL 16.2
+started with `pgserver`, no Docker needed) and in CI on the official PostgreSQL 16 image. Both
+connect as the runtime role `app_rw` so that Row Level Security actually applies — a superuser
+would bypass it and prove nothing.
 
 ## Reproduce
 
@@ -31,5 +34,5 @@ python3 -m venv .venv && .venv/bin/pip install -r backend/requirements-dev.txt
   or exercise a human-only permission (catalogue, request guard, and database trigger); the
   audit trail cannot be altered or deleted; tokens are signature-, issuer-, audience- and
   expiry-checked; passwords are scrypt-hashed and constant-time verified.
-* **Does not establish:** that the product is usable as an ERP. No business module exists.
-  No statutory value is verified. The integration suite has not yet been observed green.
+* **Does not establish:** that the product is usable as an ERP. No business module exists and
+  no statutory value is verified.

@@ -1,0 +1,21 @@
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 7 items
+
+tests/integration/test_platform_flows.py::test_provisioning_seeds_settings_and_roles PASSED [ 14%]
+tests/integration/test_platform_flows.py::test_login_and_authorised_write_are_audited PASSED [ 28%]
+tests/integration/test_platform_flows.py::test_ai_actor_cannot_receive_a_human_only_role PASSED [ 42%]
+tests/integration/test_platform_flows.py::test_ai_actor_may_hold_a_read_only_role PASSED [ 57%]
+tests/integration/test_platform_flows.py::test_tokens_of_both_tenants_stay_separate PASSED [ 71%]
+tests/integration/test_platform_flows.py::test_suspended_tenant_cannot_log_in PASSED [ 85%]
+tests/integration/test_platform_flows.py::test_audit_trail_is_immutable_at_the_database_level PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================= 7 passed, 1 warning in 0.72s =========================
