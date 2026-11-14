@@ -1,0 +1,3657 @@
+{
+  "schema_version": "1.0.0",
+  "generated_by": "catalogue/build_catalogue.py",
+  "source_document": "UNIVERSAL_ERP_MASTER_SPECIFICATION.md v1.1 (Part III sections 1-11, 15)",
+  "counts": {
+    "baseline_functional_modules": 187,
+    "proposed_prerequisites": 14,
+    "industry_packs": 20
+  },
+  "modules": [
+    {
+      "n": 1,
+      "id": "PLT-01",
+      "name": "Tenant Provisioning & Lifecycle",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": []
+    },
+    {
+      "n": 2,
+      "id": "PLT-02",
+      "name": "Identity & Access Management",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01"
+      ]
+    },
+    {
+      "n": 3,
+      "id": "PLT-03",
+      "name": "SSO / MFA / SCIM",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-02"
+      ]
+    },
+    {
+      "n": 4,
+      "id": "PLT-04",
+      "name": "Authorization (RBAC/ABAC)",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-02"
+      ]
+    },
+    {
+      "n": 5,
+      "id": "PLT-05",
+      "name": "Audit & Event Log",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-02"
+      ]
+    },
+    {
+      "n": 6,
+      "id": "PLT-06",
+      "name": "Configuration & Feature Flags",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01"
+      ]
+    },
+    {
+      "n": 7,
+      "id": "PLT-07",
+      "name": "Module Registry & Dependency Manager",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-06"
+      ]
+    },
+    {
+      "n": 8,
+      "id": "PLT-08",
+      "name": "Licensing & Entitlements",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": "S",
+      "phase": "P12",
+      "pri": 3,
+      "edition": "all",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-06"
+      ]
+    },
+    {
+      "n": 9,
+      "id": "ORG-01",
+      "name": "Organization Administration",
+      "domain": "ORG",
+      "domain_name": "Organization & Master Data",
+      "tier": 1,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-04",
+        "PLT-05"
+      ]
+    },
+    {
+      "n": 10,
+      "id": "PLT-09",
+      "name": "Numbering & Document Identity",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01"
+      ]
+    },
+    {
+      "n": 11,
+      "id": "PLT-10",
+      "name": "Localization & Translation",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01"
+      ]
+    },
+    {
+      "n": 12,
+      "id": "PLT-11",
+      "name": "Document Management",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-05"
+      ]
+    },
+    {
+      "n": 13,
+      "id": "PLT-12",
+      "name": "Notification Management",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-10"
+      ]
+    },
+    {
+      "n": 14,
+      "id": "PLT-13",
+      "name": "Job Scheduling",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01"
+      ]
+    },
+    {
+      "n": 15,
+      "id": "PLT-14",
+      "name": "Search",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-11"
+      ]
+    },
+    {
+      "n": 16,
+      "id": "PLT-15",
+      "name": "Observability & Operations Console",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 0,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": []
+    },
+    {
+      "n": 17,
+      "id": "PLT-16",
+      "name": "Workflow & Approval Engine",
+      "domain": "PLT",
+      "domain_name": "Platform & Administration",
+      "tier": 2,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-04",
+        "ORG-01"
+      ]
+    },
+    {
+      "n": 18,
+      "id": "ORG-02",
+      "name": "Master Data Governance",
+      "domain": "ORG",
+      "domain_name": "Organization & Master Data",
+      "tier": 2,
+      "phase": "P2",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-01",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 19,
+      "id": "FIN-01",
+      "name": "Chart of Accounts",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 1,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-01",
+        "PA-02"
+      ]
+    },
+    {
+      "n": 20,
+      "id": "FIN-02",
+      "name": "General Ledger & Posting Engine",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-01",
+        "PA-02",
+        "PA-04",
+        "PA-05",
+        "PLT-05"
+      ]
+    },
+    {
+      "n": 21,
+      "id": "FIN-03",
+      "name": "Journal & Voucher Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 22,
+      "id": "FIN-04",
+      "name": "Accounts Payable",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "FIN-03",
+        "PA-10"
+      ]
+    },
+    {
+      "n": 23,
+      "id": "FIN-05",
+      "name": "Accounts Receivable",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "FIN-03",
+        "PA-10"
+      ]
+    },
+    {
+      "n": 24,
+      "id": "FIN-06",
+      "name": "Sales Invoicing",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-05",
+        "FIN-17",
+        "CRM-07",
+        "PA-07"
+      ]
+    },
+    {
+      "n": 25,
+      "id": "FIN-07",
+      "name": "Purchase Bills",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-04",
+        "PRC-07",
+        "PRC-10"
+      ]
+    },
+    {
+      "n": 26,
+      "id": "FIN-08",
+      "name": "Expense Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-04",
+        "PA-10",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 27,
+      "id": "FIN-09",
+      "name": "Cash Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PA-02"
+      ]
+    },
+    {
+      "n": 28,
+      "id": "FIN-10",
+      "name": "Bank Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-09",
+        "PA-10"
+      ]
+    },
+    {
+      "n": 29,
+      "id": "FIN-11",
+      "name": "Bank Reconciliation",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-10",
+        "PA-07"
+      ]
+    },
+    {
+      "n": 30,
+      "id": "FIN-12",
+      "name": "Treasury",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P8",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-10",
+        "FIN-11",
+        "PA-02"
+      ]
+    },
+    {
+      "n": 31,
+      "id": "FIN-13",
+      "name": "Cheque & PDC Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-10",
+        "PA-07"
+      ]
+    },
+    {
+      "n": 32,
+      "id": "FIN-14",
+      "name": "Credit Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-05",
+        "PA-10"
+      ]
+    },
+    {
+      "n": 33,
+      "id": "FIN-15",
+      "name": "Collections Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-05",
+        "FIN-14",
+        "PLT-12"
+      ]
+    },
+    {
+      "n": 34,
+      "id": "FIN-16",
+      "name": "Dispute Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-05",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 35,
+      "id": "FIN-17",
+      "name": "Tax Management & Determination",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PA-02",
+        "PA-01",
+        "PA-13"
+      ]
+    },
+    {
+      "n": 36,
+      "id": "FIN-18",
+      "name": "Withholding Tax",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-17",
+        "FIN-04"
+      ]
+    },
+    {
+      "n": 37,
+      "id": "FIN-19",
+      "name": "Fixed Asset Accounting",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PRC-06",
+        "FIN-17"
+      ]
+    },
+    {
+      "n": 38,
+      "id": "FIN-20",
+      "name": "Depreciation Management",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-19",
+        "PA-05"
+      ]
+    },
+    {
+      "n": 39,
+      "id": "FIN-21",
+      "name": "Lease Accounting",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-19",
+        "FIN-02"
+      ]
+    },
+    {
+      "n": 40,
+      "id": "FIN-22",
+      "name": "Cost Accounting",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PA-04"
+      ]
+    },
+    {
+      "n": 41,
+      "id": "FIN-23",
+      "name": "Product Costing",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-22",
+        "PA-01",
+        "PA-08"
+      ]
+    },
+    {
+      "n": 42,
+      "id": "FIN-24",
+      "name": "Profitability Analysis",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-22",
+        "PA-04"
+      ]
+    },
+    {
+      "n": 43,
+      "id": "FIN-25",
+      "name": "Budgeting & Commitment Control",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PA-04",
+        "PA-06"
+      ]
+    },
+    {
+      "n": 44,
+      "id": "FIN-26",
+      "name": "Forecasting & FP&A",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-25",
+        "FIN-32"
+      ]
+    },
+    {
+      "n": 45,
+      "id": "FIN-27",
+      "name": "Revenue Recognition",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PA-04",
+        "PA-05"
+      ]
+    },
+    {
+      "n": 46,
+      "id": "FIN-28",
+      "name": "Financial Close",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PA-05",
+        "FIN-03"
+      ]
+    },
+    {
+      "n": 47,
+      "id": "FIN-29",
+      "name": "Intercompany Accounting",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "ORG-01"
+      ]
+    },
+    {
+      "n": 48,
+      "id": "FIN-30",
+      "name": "Financial Consolidation",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-29",
+        "FIN-02",
+        "PA-02"
+      ]
+    },
+    {
+      "n": 49,
+      "id": "FIN-31",
+      "name": "Accounting Hub",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 2,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "INT-01"
+      ]
+    },
+    {
+      "n": 50,
+      "id": "FIN-32",
+      "name": "Financial Reporting",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PA-07",
+        "FIN-01"
+      ]
+    },
+    {
+      "n": 51,
+      "id": "FIN-33",
+      "name": "Accountant Collaboration",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-02",
+        "PLT-11",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 52,
+      "id": "FIN-34",
+      "name": "Audit Schedules & Confirmations",
+      "domain": "FIN",
+      "domain_name": "Financial Management & Accounting",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-32",
+        "FIN-05",
+        "FIN-04"
+      ]
+    },
+    {
+      "n": 53,
+      "id": "PRC-01",
+      "name": "Purchase Requisition",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-02",
+        "PA-01",
+        "PLT-16",
+        "PA-06"
+      ]
+    },
+    {
+      "n": 54,
+      "id": "PRC-02",
+      "name": "RFQ & Tendering",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-01",
+        "PLT-12"
+      ]
+    },
+    {
+      "n": 55,
+      "id": "PRC-03",
+      "name": "Strategic Sourcing",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-02",
+        "PRC-12"
+      ]
+    },
+    {
+      "n": 56,
+      "id": "PRC-04",
+      "name": "Supplier Onboarding",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-10",
+        "ORG-02",
+        "PA-09"
+      ]
+    },
+    {
+      "n": 57,
+      "id": "PRC-05",
+      "name": "Supplier Portal",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-04",
+        "PLT-03",
+        "PLT-11"
+      ]
+    },
+    {
+      "n": 58,
+      "id": "PRC-06",
+      "name": "Purchase Order",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-01",
+        "PA-01",
+        "CRM-05"
+      ]
+    },
+    {
+      "n": 59,
+      "id": "PRC-07",
+      "name": "Goods Receipt",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-06",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 60,
+      "id": "PRC-08",
+      "name": "Supplier Quality",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-07",
+        "MFG-10"
+      ]
+    },
+    {
+      "n": 61,
+      "id": "PRC-09",
+      "name": "Supplier Contract Management",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-04",
+        "PRJ-11"
+      ]
+    },
+    {
+      "n": 62,
+      "id": "PRC-10",
+      "name": "Invoice Matching",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-07",
+        "FIN-04",
+        "FIN-17"
+      ]
+    },
+    {
+      "n": 63,
+      "id": "PRC-11",
+      "name": "Payment Scheduling",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-04",
+        "FIN-09",
+        "PA-06"
+      ]
+    },
+    {
+      "n": 64,
+      "id": "PRC-12",
+      "name": "Spend Analytics",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-06",
+        "FIN-04"
+      ]
+    },
+    {
+      "n": 65,
+      "id": "PRC-13",
+      "name": "Services Procurement",
+      "domain": "PRC",
+      "domain_name": "Procurement & Supplier Management",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-01",
+        "PRJ-01",
+        "PRC-09"
+      ]
+    },
+    {
+      "n": 66,
+      "id": "CRM-01",
+      "name": "CRM (Customer Relationship Management)",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-10",
+        "PLT-04"
+      ]
+    },
+    {
+      "n": 67,
+      "id": "CRM-02",
+      "name": "Lead Management",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-01"
+      ]
+    },
+    {
+      "n": 68,
+      "id": "CRM-03",
+      "name": "Opportunity Management",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-02",
+        "PA-01",
+        "CRM-05"
+      ]
+    },
+    {
+      "n": 69,
+      "id": "CRM-04",
+      "name": "Quotation & Estimation",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-03",
+        "CRM-05",
+        "FIN-17"
+      ]
+    },
+    {
+      "n": 70,
+      "id": "CRM-05",
+      "name": "Pricing & Discount Engine",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 2,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-01",
+        "PA-02",
+        "PA-10",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 71,
+      "id": "CRM-06",
+      "name": "Configure-Price-Quote",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-04",
+        "PA-01",
+        "MFG-01"
+      ]
+    },
+    {
+      "n": 72,
+      "id": "CRM-07",
+      "name": "Sales Order Management",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-04",
+        "CRM-05",
+        "FIN-14",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 73,
+      "id": "CRM-08",
+      "name": "Delivery & Fulfilment",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-07",
+        "INV-01",
+        "INV-02"
+      ]
+    },
+    {
+      "n": 74,
+      "id": "CRM-09",
+      "name": "Subscription Billing",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-07",
+        "FIN-27",
+        "FIN-06"
+      ]
+    },
+    {
+      "n": 75,
+      "id": "CRM-10",
+      "name": "Customer Portal",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-01",
+        "PLT-03",
+        "PLT-11",
+        "FIN-05"
+      ]
+    },
+    {
+      "n": 76,
+      "id": "CRM-11",
+      "name": "Customer Statements & Dunning",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-15",
+        "FIN-05"
+      ]
+    },
+    {
+      "n": 77,
+      "id": "CRM-12",
+      "name": "Customer Service",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-01",
+        "PLT-12"
+      ]
+    },
+    {
+      "n": 78,
+      "id": "CRM-13",
+      "name": "Helpdesk",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-12",
+        "PLT-12",
+        "HCM-01"
+      ]
+    },
+    {
+      "n": 79,
+      "id": "CRM-14",
+      "name": "Field Service",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-13",
+        "HCM-01",
+        "INV-01",
+        "PRJ-06"
+      ]
+    },
+    {
+      "n": 80,
+      "id": "CRM-15",
+      "name": "Warranty & Returns",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-12",
+        "INV-17",
+        "FIN-05"
+      ]
+    },
+    {
+      "n": 81,
+      "id": "CRM-16",
+      "name": "Loyalty & Customer Success",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P10",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-01",
+        "CRM-12",
+        "FIN-05"
+      ]
+    },
+    {
+      "n": 82,
+      "id": "CRM-17",
+      "name": "Marketing Automation",
+      "domain": "CRM",
+      "domain_name": "Sales, CRM & Customer Operations",
+      "tier": 3,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-02",
+        "PLT-12"
+      ]
+    },
+    {
+      "n": 83,
+      "id": "INV-01",
+      "name": "Inventory Ledger",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-01",
+        "PA-03",
+        "ORG-01",
+        "FIN-02"
+      ]
+    },
+    {
+      "n": 84,
+      "id": "INV-02",
+      "name": "Multi-Warehouse Management",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-01",
+        "ORG-01"
+      ]
+    },
+    {
+      "n": 85,
+      "id": "INV-03",
+      "name": "Advanced Warehouse Management",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-02",
+        "INV-04",
+        "PLT-13"
+      ]
+    },
+    {
+      "n": 86,
+      "id": "INV-04",
+      "name": "Barcode & RFID",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-01",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 87,
+      "id": "INV-05",
+      "name": "Batch & Serial Tracking",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-01",
+        "PA-09"
+      ]
+    },
+    {
+      "n": 88,
+      "id": "INV-06",
+      "name": "Expiry & Shelf-Life Control",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-05",
+        "INV-02"
+      ]
+    },
+    {
+      "n": 89,
+      "id": "INV-07",
+      "name": "Stock Count & Adjustment",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-02",
+        "INV-08",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 90,
+      "id": "INV-08",
+      "name": "Inventory Valuation",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-01",
+        "FIN-02",
+        "PA-01"
+      ]
+    },
+    {
+      "n": 91,
+      "id": "INV-09",
+      "name": "Landed Cost",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-07",
+        "INV-08",
+        "FIN-04"
+      ]
+    },
+    {
+      "n": 92,
+      "id": "INV-10",
+      "name": "Demand Planning",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-07",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 93,
+      "id": "INV-11",
+      "name": "Supply Planning",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-01",
+        "INV-10",
+        "MFG-01"
+      ]
+    },
+    {
+      "n": 94,
+      "id": "INV-12",
+      "name": "Sales & Operations Planning",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-10",
+        "INV-11",
+        "FIN-25"
+      ]
+    },
+    {
+      "n": 95,
+      "id": "INV-13",
+      "name": "Material Requirements Planning",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-11",
+        "MFG-01",
+        "MFG-02",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 96,
+      "id": "INV-14",
+      "name": "Transportation Management",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-08",
+        "PRC-07",
+        "INV-02"
+      ]
+    },
+    {
+      "n": 97,
+      "id": "INV-15",
+      "name": "Logistics & Freight",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-14",
+        "FIN-04"
+      ]
+    },
+    {
+      "n": 98,
+      "id": "INV-16",
+      "name": "Distribution Management",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-02",
+        "CRM-08",
+        "INV-14"
+      ]
+    },
+    {
+      "n": 99,
+      "id": "INV-17",
+      "name": "Returns Management",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-01",
+        "FIN-05",
+        "PRC-07"
+      ]
+    },
+    {
+      "n": 100,
+      "id": "INV-18",
+      "name": "3PL Operations",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-03",
+        "INV-16"
+      ]
+    },
+    {
+      "n": 101,
+      "id": "INV-19",
+      "name": "Import/Export Operations",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRC-06",
+        "INV-09",
+        "FIN-12",
+        "PA-14"
+      ]
+    },
+    {
+      "n": 102,
+      "id": "INV-20",
+      "name": "Customs & HS Classification",
+      "domain": "INV",
+      "domain_name": "Inventory, Warehouse & Supply Chain",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-01",
+        "INV-19",
+        "FIN-17"
+      ]
+    },
+    {
+      "n": 103,
+      "id": "MFG-01",
+      "name": "Bill of Materials",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-01",
+        "PA-03"
+      ]
+    },
+    {
+      "n": 104,
+      "id": "MFG-02",
+      "name": "Routing & Work Centres",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-01",
+        "ORG-01",
+        "PA-01"
+      ]
+    },
+    {
+      "n": 105,
+      "id": "MFG-03",
+      "name": "Production Planning",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-01",
+        "MFG-02",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 106,
+      "id": "MFG-04",
+      "name": "Production Scheduling",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-03",
+        "MFG-02"
+      ]
+    },
+    {
+      "n": 107,
+      "id": "MFG-05",
+      "name": "Production Orders",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-03",
+        "MFG-02",
+        "INV-01",
+        "FIN-02"
+      ]
+    },
+    {
+      "n": 108,
+      "id": "MFG-06",
+      "name": "Manufacturing Execution",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-05",
+        "PLT-13"
+      ]
+    },
+    {
+      "n": 109,
+      "id": "MFG-07",
+      "name": "Subcontracting",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-05",
+        "PRC-06",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 110,
+      "id": "MFG-08",
+      "name": "WIP Management",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-05",
+        "FIN-22"
+      ]
+    },
+    {
+      "n": 111,
+      "id": "MFG-09",
+      "name": "Production Costing & Variance",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-08",
+        "FIN-23"
+      ]
+    },
+    {
+      "n": 112,
+      "id": "MFG-10",
+      "name": "Quality Management",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-01",
+        "PA-09",
+        "INV-05"
+      ]
+    },
+    {
+      "n": 113,
+      "id": "MFG-11",
+      "name": "Inspection Management",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P4",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-10",
+        "PRC-07"
+      ]
+    },
+    {
+      "n": 114,
+      "id": "MFG-12",
+      "name": "Non-Conformance & CAPA",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-11",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 115,
+      "id": "MFG-13",
+      "name": "OEE & Shop-Floor Analytics",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-06",
+        "MFG-02"
+      ]
+    },
+    {
+      "n": 116,
+      "id": "AST-01",
+      "name": "Maintenance Management",
+      "domain": "AST",
+      "domain_name": "Assets, Maintenance & Facilities",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "AST-02",
+        "INV-01",
+        "PLT-13"
+      ]
+    },
+    {
+      "n": 117,
+      "id": "AST-02",
+      "name": "Plant & Equipment Management",
+      "domain": "AST",
+      "domain_name": "Assets, Maintenance & Facilities",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-19",
+        "ORG-01",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 118,
+      "id": "MFG-14",
+      "name": "Engineering Change Management",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-15",
+        "MFG-01"
+      ]
+    },
+    {
+      "n": 119,
+      "id": "MFG-15",
+      "name": "Product Lifecycle Management",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P5",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-01",
+        "PLT-11"
+      ]
+    },
+    {
+      "n": 120,
+      "id": "MFG-16",
+      "name": "Environment, Health & Safety",
+      "domain": "MFG",
+      "domain_name": "Manufacturing & Quality",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "MFG-05",
+        "HCM-01",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 121,
+      "id": "PRJ-01",
+      "name": "Project Management",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-01",
+        "PA-04",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 122,
+      "id": "PRJ-02",
+      "name": "Project Portfolio Management",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-01",
+        "FIN-25"
+      ]
+    },
+    {
+      "n": 123,
+      "id": "PRJ-03",
+      "name": "WBS & Milestone Management",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-01",
+        "PA-05"
+      ]
+    },
+    {
+      "n": 124,
+      "id": "PRJ-04",
+      "name": "Project Budgeting",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-03",
+        "FIN-25"
+      ]
+    },
+    {
+      "n": 125,
+      "id": "PRJ-05",
+      "name": "Resource Planning",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-03",
+        "HCM-01",
+        "HCM-02"
+      ]
+    },
+    {
+      "n": 126,
+      "id": "PRJ-06",
+      "name": "Timesheets",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-01",
+        "PRJ-03",
+        "PA-04"
+      ]
+    },
+    {
+      "n": 127,
+      "id": "PRJ-07",
+      "name": "Project Expense Management",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-03",
+        "FIN-08",
+        "PRC-13"
+      ]
+    },
+    {
+      "n": 128,
+      "id": "PRJ-08",
+      "name": "Project Costing",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-03",
+        "FIN-22",
+        "PRJ-06",
+        "PA-08"
+      ]
+    },
+    {
+      "n": 129,
+      "id": "PRJ-09",
+      "name": "Project Billing",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-03",
+        "FIN-05",
+        "FIN-27",
+        "PRJ-08"
+      ]
+    },
+    {
+      "n": 130,
+      "id": "PRJ-10",
+      "name": "Project Profitability",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-08",
+        "PRJ-09",
+        "FIN-24"
+      ]
+    },
+    {
+      "n": 131,
+      "id": "PRJ-11",
+      "name": "Contract Management",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-02",
+        "PLT-16",
+        "FIN-27"
+      ]
+    },
+    {
+      "n": 132,
+      "id": "PRJ-12",
+      "name": "Professional Services Automation",
+      "domain": "PRJ",
+      "domain_name": "Projects & Professional Services",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-01",
+        "PRJ-06",
+        "PRJ-09",
+        "CRM-03"
+      ]
+    },
+    {
+      "n": 133,
+      "id": "HCM-01",
+      "name": "Employee Management",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-01",
+        "PA-10",
+        "PLT-11"
+      ]
+    },
+    {
+      "n": 134,
+      "id": "HCM-02",
+      "name": "Organization & Position Management",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-01",
+        "HCM-01"
+      ]
+    },
+    {
+      "n": 135,
+      "id": "HCM-03",
+      "name": "Recruitment",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-01",
+        "HCM-02"
+      ]
+    },
+    {
+      "n": 136,
+      "id": "HCM-04",
+      "name": "Onboarding",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-03",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 137,
+      "id": "HCM-05",
+      "name": "Employee Self-Service",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-01",
+        "PLT-03",
+        "PLT-12"
+      ]
+    },
+    {
+      "n": 138,
+      "id": "HCM-06",
+      "name": "Attendance",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-01",
+        "HCM-08"
+      ]
+    },
+    {
+      "n": 139,
+      "id": "HCM-07",
+      "name": "Leave",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-06",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 140,
+      "id": "HCM-08",
+      "name": "Shift & Roster",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-01",
+        "HCM-02"
+      ]
+    },
+    {
+      "n": 141,
+      "id": "HCM-09",
+      "name": "Payroll",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 2,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-06",
+        "HCM-07",
+        "FIN-02",
+        "PA-05",
+        "PA-13"
+      ]
+    },
+    {
+      "n": 142,
+      "id": "HCM-10",
+      "name": "Compensation & Benefits",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-09",
+        "HCM-02"
+      ]
+    },
+    {
+      "n": 143,
+      "id": "HCM-11",
+      "name": "Performance Appraisal",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-01",
+        "HCM-02"
+      ]
+    },
+    {
+      "n": 144,
+      "id": "HCM-12",
+      "name": "Learning Management",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-01"
+      ]
+    },
+    {
+      "n": 145,
+      "id": "HCM-13",
+      "name": "Talent Management",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-11",
+        "HCM-02"
+      ]
+    },
+    {
+      "n": 146,
+      "id": "HCM-14",
+      "name": "Workforce Planning",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-02",
+        "FIN-25",
+        "HCM-15"
+      ]
+    },
+    {
+      "n": 147,
+      "id": "HCM-15",
+      "name": "HR Analytics",
+      "domain": "HCM",
+      "domain_name": "Human Capital Management",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-01",
+        "HCM-09"
+      ]
+    },
+    {
+      "n": 148,
+      "id": "DGT-01",
+      "name": "Website Builder",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P8",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PA-01",
+        "PLT-10",
+        "PLT-11"
+      ]
+    },
+    {
+      "n": 149,
+      "id": "DGT-02",
+      "name": "E-commerce",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P8",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "DGT-01",
+        "INV-01",
+        "CRM-07",
+        "FIN-06",
+        "FIN-05"
+      ]
+    },
+    {
+      "n": 150,
+      "id": "DGT-03",
+      "name": "Point of Sale",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P8",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-01",
+        "FIN-09",
+        "PA-07",
+        "CRM-01"
+      ]
+    },
+    {
+      "n": 151,
+      "id": "DGT-04",
+      "name": "Marketplace Integration",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "DGT-02",
+        "INT-01",
+        "INV-01"
+      ]
+    },
+    {
+      "n": 152,
+      "id": "DGT-05",
+      "name": "Email Marketing",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-17",
+        "PLT-12"
+      ]
+    },
+    {
+      "n": 153,
+      "id": "DGT-06",
+      "name": "SMS & Messaging",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-12",
+        "CRM-01"
+      ]
+    },
+    {
+      "n": 154,
+      "id": "DGT-07",
+      "name": "Marketing Automation (duplicate of #82)",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-17"
+      ]
+    },
+    {
+      "n": 155,
+      "id": "DGT-08",
+      "name": "Events",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-01",
+        "PLT-12"
+      ]
+    },
+    {
+      "n": 156,
+      "id": "DGT-09",
+      "name": "Appointments",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-01",
+        "HCM-01"
+      ]
+    },
+    {
+      "n": 157,
+      "id": "DGT-10",
+      "name": "Surveys",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-01"
+      ]
+    },
+    {
+      "n": 158,
+      "id": "DGT-11",
+      "name": "eLearning",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P9",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "HCM-12",
+        "DGT-01"
+      ]
+    },
+    {
+      "n": 159,
+      "id": "DGT-12",
+      "name": "Knowledge Base",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P6",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-11",
+        "CRM-13"
+      ]
+    },
+    {
+      "n": 160,
+      "id": "DGT-13",
+      "name": "Social Channel Integration",
+      "domain": "DGT",
+      "domain_name": "Digital Business & Customer Engagement",
+      "tier": 3,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "CRM-17",
+        "INT-01"
+      ]
+    },
+    {
+      "n": 161,
+      "id": "EPM-01",
+      "name": "Enterprise Performance Management",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-32",
+        "FIN-25",
+        "ANA-03"
+      ]
+    },
+    {
+      "n": 162,
+      "id": "EPM-02",
+      "name": "Strategic Planning",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "EPM-01",
+        "FIN-26"
+      ]
+    },
+    {
+      "n": 163,
+      "id": "EPM-03",
+      "name": "Scenario Planning",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "EPM-02",
+        "EPM-01"
+      ]
+    },
+    {
+      "n": 164,
+      "id": "EPM-04",
+      "name": "Enterprise Risk Management",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P12",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-02",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 165,
+      "id": "EPM-05",
+      "name": "Governance & Compliance",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P12",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "EPM-04",
+        "EPM-12",
+        "PLT-11"
+      ]
+    },
+    {
+      "n": 166,
+      "id": "EPM-06",
+      "name": "Internal Audit",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P12",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "EPM-05",
+        "FIN-32",
+        "PA-07"
+      ]
+    },
+    {
+      "n": 167,
+      "id": "EPM-07",
+      "name": "Internal Controls & SoD",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P12",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-04",
+        "EPM-05",
+        "HCM-01"
+      ]
+    },
+    {
+      "n": 168,
+      "id": "EPM-08",
+      "name": "Policy Management",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P12",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-11",
+        "EPM-05",
+        "PLT-16"
+      ]
+    },
+    {
+      "n": 169,
+      "id": "EPM-09",
+      "name": "Legal & Case Management",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P12",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-11",
+        "PLT-16",
+        "PA-10"
+      ]
+    },
+    {
+      "n": 170,
+      "id": "EPM-10",
+      "name": "Data Privacy Management",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P12",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-02",
+        "PLT-05",
+        "PLT-04"
+      ]
+    },
+    {
+      "n": 171,
+      "id": "EPM-11",
+      "name": "ESG & Carbon Accounting",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P12",
+      "pri": 3,
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INV-01",
+        "FIN-02",
+        "PLT-13"
+      ]
+    },
+    {
+      "n": 172,
+      "id": "EPM-12",
+      "name": "Regulatory Calendar & Compliance Tracker",
+      "domain": "EPM",
+      "domain_name": "Enterprise Performance, Governance & Risk",
+      "tier": 3,
+      "phase": "P8",
+      "pri": 2,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ORG-01",
+        "PLT-13",
+        "PLT-12"
+      ]
+    },
+    {
+      "n": 173,
+      "id": "ANA-01",
+      "name": "Business Intelligence",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "FIN-32",
+        "ANA-02",
+        "ANA-03"
+      ]
+    },
+    {
+      "n": 174,
+      "id": "ANA-02",
+      "name": "Enterprise Data Warehouse",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "INT-01",
+        "PLT-01"
+      ]
+    },
+    {
+      "n": 175,
+      "id": "ANA-03",
+      "name": "Semantic Metrics Layer",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ANA-02"
+      ]
+    },
+    {
+      "n": 176,
+      "id": "ANA-04",
+      "name": "Dashboard & Report Builder",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ANA-01",
+        "ANA-03",
+        "PA-07"
+      ]
+    },
+    {
+      "n": 177,
+      "id": "ANA-05",
+      "name": "Advanced Analytics",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ANA-01",
+        "ANA-03"
+      ]
+    },
+    {
+      "n": 178,
+      "id": "ANA-06",
+      "name": "AI Business Assistant",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ANA-03",
+        "PLT-04",
+        "PLT-05"
+      ]
+    },
+    {
+      "n": 179,
+      "id": "ANA-07",
+      "name": "AI Finance Assistant",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ANA-06",
+        "FIN-32"
+      ]
+    },
+    {
+      "n": 180,
+      "id": "ANA-08",
+      "name": "AI Procurement Assistant",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ANA-06",
+        "PRC-06"
+      ]
+    },
+    {
+      "n": 181,
+      "id": "ANA-09",
+      "name": "AI Demand Forecasting",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ANA-05",
+        "INV-10"
+      ]
+    },
+    {
+      "n": 182,
+      "id": "ANA-10",
+      "name": "OCR & Intelligent Document Processing",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-11",
+        "ANA-06"
+      ]
+    },
+    {
+      "n": 183,
+      "id": "ANA-11",
+      "name": "Anomaly Detection",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "ANA-05",
+        "PLT-05"
+      ]
+    },
+    {
+      "n": 184,
+      "id": "ANA-12",
+      "name": "Governed Process Automation",
+      "domain": "ANA",
+      "domain_name": "Analytics, AI & Integration",
+      "tier": 4,
+      "phase": "P11",
+      "pri": 3,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-16",
+        "ANA-06",
+        "PLT-05"
+      ]
+    },
+    {
+      "n": 185,
+      "id": "INT-01",
+      "name": "API & Integration Management",
+      "domain": "INT",
+      "domain_name": "Integration & Data Platform",
+      "tier": 1,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-04",
+        "PLT-05"
+      ]
+    },
+    {
+      "n": 186,
+      "id": "INT-02",
+      "name": "Data Migration Workbench",
+      "domain": "INT",
+      "domain_name": "Integration & Data Platform",
+      "tier": 1,
+      "phase": "P3",
+      "pri": 1,
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PLT-01",
+        "PLT-06",
+        "ORG-01"
+      ]
+    },
+    {
+      "n": 187,
+      "id": "ENG-01",
+      "name": "R&D Project Management & Product Development Costing",
+      "domain": "ENG",
+      "domain_name": "Engineering, R&D & Product Development",
+      "tier": 3,
+      "phase": "P7",
+      "pri": 2,
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true,
+      "deps": [
+        "PRJ-01",
+        "PRJ-03",
+        "PRJ-04",
+        "PRJ-06",
+        "PRJ-08",
+        "PA-04",
+        "PA-08",
+        "MFG-01",
+        "MFG-15",
+        "CRM-03",
+        "PRC-01",
+        "INV-01",
+        "FIN-22",
+        "PLT-16"
+      ]
+    }
+  ],
+  "proposed_prerequisites": [
+    {
+      "id": "PA-01",
+      "name": "Product & Catalogue Master Data",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Item/variant/attribute master, SKU, GS1/barcode, UoM conversions, packaging hierarchy, catch-weight, shelf-life, HS/tax category, valuation class. Required by 40+ modules. Currently only implied by 'Master Data Governance' (#18), which is governance, not the master itself.",
+      "deps": []
+    },
+    {
+      "id": "PA-02",
+      "name": "Currency & Exchange Rate Management",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Currency registry, rate types (spot/average/closing/budget/customs/BOE), rate tables, feeds, override approval, revaluation inputs. Master spec section 10 engine #3; not in the 187 list.",
+      "deps": []
+    },
+    {
+      "id": "PA-03",
+      "name": "Unit-of-Measure & Conversion Engine",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Multi-UoM per product, catch-weight/dual UoM, packaging hierarchy, per-UoM precision and rounding. Master spec section 10 engine #4; not in the 187 list.",
+      "deps": []
+    },
+    {
+      "id": "PA-04",
+      "name": "Analytic Dimensions & Cost Object Framework",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "User-defined dimensions, hierarchies, defaults, validation, dimension-level reporting, and the governed R&D Project ID dimension required from the finance foundation stage.",
+      "deps": []
+    },
+    {
+      "id": "PA-05",
+      "name": "Fiscal Calendar & Posting Period Management",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P1",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Fiscal year variants, posting periods incl. special periods, module-level open/close, prior-period permissions, close calendar. Financial Close (#46) is the process, not the calendar.",
+      "deps": []
+    },
+    {
+      "id": "PA-06",
+      "name": "Approval Authority Matrix (Delegation of Authority)",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 2,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Effective-dated authority limits by role/amount/dimension/department, used by workflow routing and commitment control. Listed in the source Tier-1 catalogue but absent from the 187.",
+      "deps": []
+    },
+    {
+      "id": "PA-07",
+      "name": "Reporting & Document Output Engine",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Report layouts, print/form designer, PDF/XLSX/CSV/JSON export, barcode/ZPL labels, digital signature, scheduled distribution. Dashboard & Report Builder (#176) is BI, not statutory output.",
+      "deps": []
+    },
+    {
+      "id": "PA-08",
+      "name": "Allocation & Distribution Engine",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 2,
+      "phase": "P4",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Assessment/distribution cycles, step-down and reciprocal allocation, statistical keys, driver-based allocation, allocation audit. Master spec section 10 engine #13.",
+      "deps": []
+    },
+    {
+      "id": "PA-09",
+      "name": "Data Quality & Validation Rule Engine",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 2,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Declarative field/record/document validation, blocking vs warning, shared by UI and API. Master spec section 10 engine #14.",
+      "deps": []
+    },
+    {
+      "id": "PA-10",
+      "name": "Party Master (Customers, Suppliers, Contacts, Banks)",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Single party model with roles, addresses, tax IDs, payment terms, hierarchies, bank accounts, duplicate detection. AR/AP/CRM/procurement currently each depend on an unstated party master.",
+      "deps": []
+    },
+    {
+      "id": "PA-11",
+      "name": "SaaS Metering, Billing & Subscription Management",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": "S",
+      "phase": "P12",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Plans, seats, usage metering, proration, dunning, gateway integration, revenue schedules for UNIVERSAL ERP's own subscriptions. Licensing & Entitlements (#8) is enforcement only.",
+      "deps": []
+    },
+    {
+      "id": "PA-12",
+      "name": "Tenant Operations Console & Migration Wave Runner",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": "S",
+      "phase": "P12",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Internal console: provisioning, per-tenant migration version, canary migration waves, impersonation with reason, limits, usage. Observability (#16) does not cover tenant lifecycle ops.",
+      "deps": []
+    },
+    {
+      "id": "PA-13",
+      "name": "Country Pack Framework & Localization Registry",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P2",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Versioned, effective-dated, source-cited country packs; UNVERIFIED/VERIFIED review state; blocking of statutory output when a rule is unverified or expired. i18n (#11) is translation only.",
+      "deps": []
+    },
+    {
+      "id": "PA-14",
+      "name": "Statutory Filing & E-Invoicing Gateway",
+      "domain": "PA",
+      "domain_name": "Proposed Prerequisite (not in 187 baseline)",
+      "tier": 1,
+      "phase": "P8",
+      "pri": 1,
+      "edition": "all",
+      "status": "PROPOSED_AWAITING_OWNER_APPROVAL",
+      "in_baseline": false,
+      "rationale": "Governed outbound submission surface for VAT/e-return, Mushak/e-invoice, customs and bank returns, with status tracking, retries and mandatory human approval before submission.",
+      "deps": []
+    }
+  ],
+  "industry_packs": [
+    {
+      "id": "IPK-01",
+      "name": "Garments & Textiles (RMG)",
+      "phase": "P10",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-02",
+      "name": "Trading & Distribution",
+      "phase": "P4",
+      "edition": "starter",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-03",
+      "name": "Import/Export & Trading",
+      "phase": "P9",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-04",
+      "name": "Retail & Chain Stores",
+      "phase": "P8",
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-05",
+      "name": "E-commerce & Marketplaces",
+      "phase": "P8",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-06",
+      "name": "Discrete, Process, Repetitive, Batch & Job-Shop Manufacturing",
+      "phase": "P5",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-07",
+      "name": "Construction & Infrastructure",
+      "phase": "P9",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-08",
+      "name": "Real Estate Development & Property Management",
+      "phase": "P9",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-09",
+      "name": "Healthcare (Hospital / Clinic / Diagnostic)",
+      "phase": "P10",
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-10",
+      "name": "Education (School / College / University / Madrasah / Technical)",
+      "phase": "P10",
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-11",
+      "name": "NGO / INGO / Non-profit",
+      "phase": "P10",
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-12",
+      "name": "Microfinance Institutions",
+      "phase": "P10",
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-13",
+      "name": "Hospitality (Hotels & Resorts)",
+      "phase": "P10",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-14",
+      "name": "Restaurants & Food Service",
+      "phase": "P10",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-15",
+      "name": "Agriculture, Poultry, Dairy & Agro-processing",
+      "phase": "P10",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-16",
+      "name": "Logistics, Freight & 3PL",
+      "phase": "P9",
+      "edition": "biz",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-17",
+      "name": "Pharmaceuticals & Chemicals",
+      "phase": "P10",
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-18",
+      "name": "Telecom & Utilities",
+      "phase": "P10",
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-19",
+      "name": "Professional Services",
+      "phase": "P7",
+      "edition": "pro",
+      "status": "PLANNED",
+      "in_baseline": true
+    },
+    {
+      "id": "IPK-20",
+      "name": "Public-Sector Suppliers & Project Contractors",
+      "phase": "P10",
+      "edition": "ent",
+      "status": "PLANNED",
+      "in_baseline": true
+    }
+  ]
+}

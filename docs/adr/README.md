@@ -1,0 +1,41 @@
+# Architecture Decision Records
+
+Decisions are immutable once accepted. To change a decision, write a new ADR that supersedes the old one; never edit history.
+
+| ADR | Title | Status | Owner approval |
+|---|---|---|---|
+| [0001](ADR-0001-platform-foundation.md) | Platform foundation: Frappe vs specified stack | PROPOSED | **Yes** |
+| [0002](ADR-0002-modular-monolith.md) | Modular monolith with enforced bounded contexts | PROPOSED | No |
+| [0003](ADR-0003-multi-tenancy.md) | Multi-tenancy: RLS-first with isolation tiers | PROPOSED | No |
+| [0004](ADR-0004-accounting-core.md) | Accounting core: posting pipeline, immutable ledger | PROPOSED | **Yes** (with accounting review) |
+| [0005](ADR-0005-money-and-quantity.md) | Money, quantity, FX and rounding representation | PROPOSED | No |
+| [0006](ADR-0006-rnd-project-dimension.md) | R&D Project ID as a governed dimension from P2 | PROPOSED | **Yes** |
+| [0007](ADR-0007-licence-and-dependency-policy.md) | Licence-clean dependency policy and substitutions | PROPOSED | **Yes** (legal review) |
+| [0008](ADR-0008-ai-governance.md) | AI governance: no autonomous financial posting | PROPOSED | **Yes** |
+| [0009](ADR-0009-identifiers-and-numbering.md) | Identifiers, document numbers, sequence integrity | PROPOSED | No |
+| [0010](ADR-0010-testing-and-release-gates.md) | Test strategy, invariants, release gates | PROPOSED | **Yes** |
+| [0011](ADR-0011-api-contract-first.md) | Contract-first API with generated TS client | PROPOSED | No |
+| [0012](ADR-0012-metadata-driven-document-layer.md) | Metadata-driven document layer | PROPOSED | No |
+| [0013](ADR-0013-localization-packs.md) | Localization packs: effective-dated and review-gated | PROPOSED | **Yes** (with professional review) |
+
+## Status vocabulary
+
+`PROPOSED` — written, awaiting the stated approval. `ACCEPTED` — approved and binding.
+`SUPERSEDED` — replaced by a later ADR (the later ADR is named in the header).
+`DEPRECATED` — no longer applies. `REJECTED` — considered and refused (kept for the record).
+
+## Template for new ADRs
+
+```
+# ADR-00NN — Title
+| Status | PROPOSED | Date | | Related | |
+## Context        Why a decision is needed; constraints; what fails without one.
+## Decision       Numbered, testable statements. "The system shall…"
+## Consequences   Positive, negative/accepted costs, risks, and what becomes harder.
+## Alternatives   What was rejected and the specific reason.
+## Approval       Owner / specialist sign-off where required.
+```
+
+## Rule for agents
+
+Before implementing anything consequential, check whether an ADR governs it. If a decision is not covered, write the ADR first, state the alternatives, then implement. Never leave a decision implicit in code.

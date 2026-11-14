@@ -1,0 +1,439 @@
+# UNIVERSAL ERP — Database Design & Data Dictionary
+
+| Field | Value |
+|---|---|
+| Version | 1.0 (Phase 0) · 14 November 2026 |
+| Status | Draft for review |
+| Target | PostgreSQL 16+ |
+| Governed by | ADR-0003 (tenancy), ADR-0004 (accounting core), ADR-0005 (money), ADR-0009 (identity/numbering), ADR-0012 (document layer) |
+| Scope of this document | Conventions, schemas, the financial spine and its constraints, partitioning, migration policy, lifecycle |
+
+> These are **design specifications**, not yet-applied migrations. Implementation status is `PLANNED` (see `docs/governance/MODULE_STATUS.md`). DDL below is executable and is the baseline the first migrations must match.
+
+---
+
+## 1. Principles
+
+1. **Schema per module.** `mod_<module_key>` (e.g. `mod_fin_gl`), plus shared `platform` and `ref` schemas. A module's migrations may only create objects in its own schema — enforced by a CI check on migration files.
+2. **Tenant-first keys.** Every tenant-scoped aggregate's primary key is `(tenant_id, id)`; the leading column is also the RLS predicate column, so isolation is index-supported rather than a table scan.
+3. **No business meaning in surrogate keys.** `id` is `UUIDv7` (ADR-0009); human identity lives in `document_no`/`code`.
+4. **Money is `NUMERIC`** (ADR-0005); **time is `TIMESTAMPTZ` in UTC**; **dates are `DATE`** in the entity's local calendar where a statute cares about the calendar date.
+5. **Reference data is effective-dated** (`valid_from`, `valid_to`), never overwritten, so a historic report can be reproduced exactly.
+6. **Financial rows are append-only.** No `DELETE` grant on ledger and audit schemas for the application role.
+7. **Every table has a documented owner, retention class and RLS status** in the data dictionary (§8).
+
+## 2. Standard column sets
+
+```sql
+-- every tenant-scoped table
+tenant_id      UUID        NOT NULL REFERENCES platform.tenant(id)
+-- every auditable table
+created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+created_by     UUID        NOT NULL,
+updated_at     TIMESTAMPTZ,
+updated_by     UUID,
+version        INTEGER     NOT NULL DEFAULT 1,   -- optimistic locking
+-- every effective-dated configuration table
+valid_from     DATE        NOT NULL,
+valid_to       DATE,                            -- NULL = open-ended
+-- every soft-deletable master-data table (never financial tables)
+deleted_at     TIMESTAMPTZ,
+deleted_by     UUID
+```
+
+`version` is incremented by the repository layer and used with `If-Match` (returns `409` on mismatch).
+
+## 3. Schemas
+
+| Schema | Purpose | Owner module | RLS |
+|---|---|---|---|
+| `platform` | tenant, user, role, permission, session, audit, outbox, jobs, files, sequences, config | L0 platform | yes (except global reference rows) |
+| `ref` | currencies, countries, UoM classes, HS codes, tax categories (shared, non-tenant) | `PA-02`, `PA-03` | no (read-only to all tenants) |
+| `mod_org` | organisation tree, parties, product, price lists, dimensions, calendars | L1 | yes |
+| `mod_fin_gl` | COA, books, periods, vouchers, lines, posting rules, balances | `FIN-01/02/03/28` | yes |
+| `mod_fin_ap`, `mod_fin_ar` | subledgers, open items, aging | `FIN-04/05` | yes |
+| `mod_fin_cash`, `mod_fin_bank` | cash/bank accounts, cheques, statements, reconciliation | `FIN-09/10/11/13` | yes |
+| `mod_fin_tax` | tax codes, rule versions, returns, certificates | `FIN-17/18` | yes |
+| `mod_prc`, `mod_crm`, `mod_inv`, `mod_mfg`, `mod_prj`, `mod_hcm`, `mod_ast`, `mod_rd` | operational modules | L3 | yes |
+| `mod_ana` | projections, semantic definitions | L4 | yes |
+| `loc` | country pack rule data (versioned) | `PA-13` | no (global, versioned) |
+| `audit` | append-only audit log (partitioned) | `PLT-05` | yes (insert-only for app role) |
+
+## 4. The financial spine
+
+### 4.1 Chart of accounts and books
+
+```sql
+CREATE TABLE mod_fin_gl.account (
+  tenant_id        UUID NOT NULL,
+  id               UUID NOT NULL DEFAULT uuid_generate_v7(),
+  company_id       UUID NOT NULL,
+  code             TEXT NOT NULL,                    -- '1101.001'
+  name_i18n_key    TEXT NOT NULL,
+  account_type     TEXT NOT NULL CHECK (account_type IN
+                     ('ASSET','LIABILITY','EQUITY','REVENUE','EXPENSE','STATISTICAL')),
+  normal_balance   TEXT NOT NULL CHECK (normal_balance IN ('DEBIT','CREDIT')),
+  parent_id        UUID,
+  is_postable      BOOLEAN NOT NULL DEFAULT TRUE,
+  currency_restrict TEXT,                            -- NULL = functional currency
+  revaluation_flag BOOLEAN NOT NULL DEFAULT FALSE,
+  valid_from       DATE NOT NULL,
+  valid_to         DATE,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by       UUID NOT NULL,
+  version          INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, company_id, code, valid_from)
+);
+-- a postable account must not have children (checked by trigger on insert/update)
+```
+
+**Books** (`mod_fin_gl.book`) hold `book_type` (`STATUTORY|IFRS|MANAGEMENT|TAX`), `posting_mode` (`PRIMARY|ADJUSTMENT`) and a currency policy. A voucher may target one book natively and be mirrored to parallel books via mapped accounts (`account_mapping(book_from, book_to, account_id, mapped_account_id)`).
+
+### 4.2 Vouchers and lines (partitioned)
+
+```sql
+CREATE TABLE mod_fin_gl.journal_voucher (
+  tenant_id       UUID NOT NULL,
+  id              UUID NOT NULL DEFAULT uuid_generate_v7(),
+  company_id      UUID NOT NULL,
+  book_id         UUID NOT NULL,
+  document_type   TEXT NOT NULL,              -- JOURNAL, PAYMENT, RECEIPT, CONTRA, ...
+  business_txn    TEXT NOT NULL,              -- SUPPLIER_INVOICE_POSTED, GOODS_RECEIVED, ...
+  document_no     TEXT NOT NULL,
+  sequence_id     UUID NOT NULL,
+  status          TEXT NOT NULL CHECK (status IN
+                    ('DRAFT','SUBMITTED','APPROVED','POSTED','REVERSED','CANCELLED')),
+  posting_date    DATE NOT NULL,
+  document_date   DATE NOT NULL,
+  period_id       UUID NOT NULL,
+  source_module   TEXT NOT NULL,
+  source_doc_id   UUID,
+  source_doc_no   TEXT,
+  currency        CHAR(3) NOT NULL,
+  fx_rate         NUMERIC(20,10) NOT NULL,
+  fx_rate_type    TEXT NOT NULL,
+  group_currency  CHAR(3),
+  group_rate      NUMERIC(20,10),
+  description     TEXT,
+  reversal_of_id  UUID,
+  reversed_by_id  UUID,
+  reversal_reason TEXT,
+  rule_versions   UUID[] NOT NULL DEFAULT '{}',   -- posting rule versions applied
+  posted_at       TIMESTAMPTZ,
+  posted_by       UUID,
+  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_by      UUID NOT NULL,
+  version         INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (tenant_id, id, posting_date)
+) PARTITION BY RANGE (posting_date);
+
+CREATE TABLE mod_fin_gl.journal_line (
+  tenant_id       UUID NOT NULL,
+  id              UUID NOT NULL DEFAULT uuid_generate_v7(),
+  voucher_id      UUID NOT NULL,
+  posting_date    DATE NOT NULL,
+  line_no         INTEGER NOT NULL,
+  account_id      UUID NOT NULL,
+  side            TEXT NOT NULL CHECK (side IN ('DEBIT','CREDIT')),
+  txn_amount      NUMERIC(20,6) NOT NULL CHECK (txn_amount >= 0),
+  func_amount     NUMERIC(20,6) NOT NULL CHECK (func_amount >= 0),
+  group_amount    NUMERIC(20,6) NOT NULL DEFAULT 0,
+  currency        CHAR(3) NOT NULL,
+  base_currency   CHAR(3) NOT NULL,
+  line_type       TEXT NOT NULL,                -- NET, TAX, PAYABLE, COGS, ...
+  party_id        UUID,
+  description     TEXT,
+  clearing_ref    UUID,
+  PRIMARY KEY (tenant_id, id, posting_date),
+  FOREIGN KEY (tenant_id, voucher_id, posting_date)
+      REFERENCES mod_fin_gl.journal_voucher (tenant_id, id, posting_date)
+);
+```
+
+#### Balance invariant (the single most important constraint)
+
+```sql
+CREATE OR REPLACE FUNCTION mod_fin_gl.assert_voucher_balanced() RETURNS trigger AS $$
+DECLARE bad RECORD;
+BEGIN
+  SELECT currency, base_currency,
+         SUM(CASE WHEN side='DEBIT'  THEN txn_amount  ELSE 0 END) AS dr,
+         SUM(CASE WHEN side='CREDIT' THEN txn_amount  ELSE 0 END) AS cr
+    INTO bad
+  FROM mod_fin_gl.journal_line
+  WHERE tenant_id = NEW.tenant_id AND voucher_id = NEW.id
+  GROUP BY currency, base_currency
+  HAVING SUM(CASE WHEN side='DEBIT' THEN txn_amount ELSE 0 END)
+      <> SUM(CASE WHEN side='CREDIT' THEN txn_amount ELSE 0 END)
+  LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'POST-BAL-UNBALANCED voucher %', NEW.id
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- the same check is repeated for func_amount and group_amount per currency
+  RETURN NEW;
+END; $$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER trg_voucher_balanced
+  AFTER INSERT OR UPDATE ON mod_fin_gl.journal_voucher
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION mod_fin_gl.assert_voucher_balanced();
+```
+
+Because the trigger is **deferred**, lines may be inserted in any order inside a transaction and the check fires at commit — so an unbalanced voucher can never become visible, and an N-line voucher costs one check rather than N.
+
+#### Immutability
+
+```sql
+CREATE OR REPLACE FUNCTION mod_fin_gl.block_posted_mutation() RETURNS trigger AS $$
+BEGIN
+  IF OLD.status = 'POSTED' AND (
+       NEW.posting_date <> OLD.posting_date
+    OR NEW.fx_rate      <> OLD.fx_rate
+    OR NEW.document_no  <> OLD.document_no) THEN
+    RAISE EXCEPTION 'POST-IMMUTABLE posted voucher % cannot be modified', OLD.id;
+  END IF;
+  RETURN NEW;
+END; $$ LANGUAGE plpgsql;
+```
+Plus: the application role has `INSERT, SELECT` only on `journal_line` (no `UPDATE`/`DELETE` grants); corrections are new rows.
+
+### 4.3 Posting rules
+
+```sql
+CREATE TABLE mod_fin_gl.posting_rule (
+  tenant_id        UUID NOT NULL,
+  id               UUID NOT NULL DEFAULT uuid_generate_v7(),
+  tenant_scope     TEXT NOT NULL DEFAULT 'tenant',   -- 'tenant' | 'global'
+  company_id       UUID,                             -- NULL = any company
+  book_type        TEXT NOT NULL,
+  module           TEXT NOT NULL,
+  document_type    TEXT NOT NULL,
+  business_txn     TEXT NOT NULL,
+  party_category   TEXT, product_category TEXT, tax_category TEXT,
+  warehouse_id     UUID, cost_element TEXT,
+  dimension_predicates JSONB NOT NULL DEFAULT '[]',
+  variant          INTEGER NOT NULL DEFAULT 1,
+  effective_from   DATE NOT NULL,
+  effective_to     DATE,
+  specificity      INTEGER NOT NULL,
+  is_fallback      BOOLEAN NOT NULL DEFAULT FALSE,
+  approved_by      UUID,
+  approved_at      TIMESTAMPTZ,
+  PRIMARY KEY (tenant_id, id),
+  UNIQUE (tenant_id, company_id, module, document_type, business_txn, variant, effective_from)
+);
+
+CREATE TABLE mod_fin_gl.posting_rule_line (
+  tenant_id     UUID NOT NULL,
+  rule_id       UUID NOT NULL,
+  seq           INTEGER NOT NULL,
+  side          TEXT NOT NULL CHECK (side IN ('DEBIT','CREDIT')),
+  account_role  TEXT NOT NULL,             -- logical role, resolved via account_determination
+  line_type     TEXT NOT NULL,
+  amount_basis  TEXT NOT NULL DEFAULT 'NET',   -- NET | TAX_COMPONENT | PAYABLE | GROSS
+  description   TEXT,
+  condition     JSONB,                      -- e.g. {"tax_component.recoverable": false}
+  PRIMARY KEY (tenant_id, rule_id, seq)
+);
+```
+
+Rules used by a posting are immutable: a trigger forbids changing a `posting_rule_line` or `effective_from` if the rule version appears in any `journal_voucher.rule_versions`. Changes create `variant + 1`.
+
+### 4.4 Dimensions (incl. R&D)
+
+```sql
+CREATE TABLE mod_org.dimension (
+  tenant_id   UUID NOT NULL,
+  id          UUID NOT NULL DEFAULT uuid_generate_v7(),
+  code        TEXT NOT NULL,             -- COST_CENTER, PROJECT, RD_PROJECT, ...
+  name_i18n   TEXT NOT NULL,
+  is_system   BOOLEAN NOT NULL DEFAULT FALSE,
+  is_required_for TEXT[] NOT NULL DEFAULT '{}',
+  is_balancing BOOLEAN NOT NULL DEFAULT FALSE,
+  hierarchy_type TEXT,                    -- FLAT | TREE
+  PRIMARY KEY (tenant_id, id), UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE mod_fin_gl.journal_line_dimension (
+  tenant_id   UUID NOT NULL,
+  line_id     UUID NOT NULL,
+  posting_date DATE NOT NULL,
+  dimension_id UUID NOT NULL,
+  value_id    UUID NOT NULL,
+  PRIMARY KEY (tenant_id, line_id, dimension_id)
+);
+```
+
+`rd_project` is a first-class master whose IDs are used as `value_id` for the `RD_PROJECT` dimension **and** denormalised onto eligible source documents (`rd_project_id` column on AP lines, PR/PO lines, inventory issues, timesheets, expense lines, MOs, asset acquisitions) so eligibility can be validated before posting.
+
+```sql
+CREATE TABLE mod_rd.rd_project (
+  tenant_id    UUID NOT NULL,
+  id           UUID NOT NULL DEFAULT uuid_generate_v7(),
+  company_id   UUID NOT NULL,
+  code         TEXT NOT NULL,                      -- RD-2026-014
+  name         TEXT NOT NULL,
+  classification TEXT NOT NULL CHECK (classification IN
+                 ('CUSTOMER_FUNDED','SELF_OWNED','CO_FUNDED','INTERNAL_TOOLING')),
+  stage        TEXT NOT NULL,                      -- CONCEPT, FEASIBILITY, GATE_1..n, CLOSED
+  state        TEXT NOT NULL CHECK (state IN ('OPEN','ON_HOLD','CLOSED')),
+  accounting_policy_profile TEXT NOT NULL CHECK (accounting_policy_profile IN
+                 ('EXPENSE_AS_INCURRED','CAPITALISE_ON_CRITERIA','CUSTOMER_RECOVERABLE','DEFERRED_UNTIL_GATE')),
+  customer_id  UUID, opportunity_id UUID,
+  budget_amount NUMERIC(20,6), budget_currency CHAR(3),
+  funding_source TEXT,
+  opened_on DATE NOT NULL, closed_on DATE,
+  PRIMARY KEY (tenant_id, id), UNIQUE (tenant_id, company_id, code)
+);
+```
+
+### 4.5 Subledger items (AP/AR pattern)
+
+```sql
+CREATE TABLE mod_fin_ar.subledger_item (
+  tenant_id      UUID NOT NULL,
+  id             UUID NOT NULL DEFAULT uuid_generate_v7(),
+  company_id     UUID NOT NULL,
+  party_id       UUID NOT NULL,
+  document_type  TEXT NOT NULL,
+  document_id    UUID NOT NULL,
+  document_no    TEXT NOT NULL,
+  document_date  DATE NOT NULL,
+  due_date       DATE,
+  currency       CHAR(3) NOT NULL,
+  original_amount NUMERIC(20,6) NOT NULL,
+  open_amount     NUMERIC(20,6) NOT NULL,
+  control_account_id UUID NOT NULL,
+  cleared_by      UUID,          -- the settlement document
+  cleared_at      TIMESTAMPTZ,
+  aging_bucket    TEXT,
+  PRIMARY KEY (tenant_id, id),
+  CHECK (open_amount >= 0 AND open_amount <= original_amount)
+);
+CREATE INDEX ON mod_fin_ar.subledger_item (tenant_id, company_id, party_id, due_date)
+  WHERE open_amount > 0;
+```
+
+Reconciliation query (run nightly and on demand; difference must be exactly zero):
+
+```sql
+SELECT a.id AS control_account,
+       SUM(jl.func_amount) FILTER (WHERE jl.side='DEBIT')
+     - SUM(jl.func_amount) FILTER (WHERE jl.side='CREDIT') AS gl_balance,
+       (SELECT SUM(open_amount) FROM mod_fin_ar.subledger_item s
+         WHERE s.tenant_id=a.tenant_id AND s.control_account_id=a.id) AS subledger
+FROM mod_fin_gl.account a JOIN mod_fin_gl.journal_line jl ON jl.account_id=a.id
+WHERE a.tenant_id=$1 AND a.account_type='ASSET' AND a.code LIKE '1103%'
+GROUP BY a.id;
+```
+
+### 4.6 Inventory valuation (single source of truth for stock value)
+
+```sql
+CREATE TABLE mod_inv.stock_ledger (
+  tenant_id    UUID NOT NULL,
+  id           UUID NOT NULL DEFAULT uuid_generate_v7(),
+  company_id   UUID NOT NULL,
+  product_id   UUID NOT NULL,
+  warehouse_id UUID NOT NULL,
+  movement_date DATE NOT NULL,
+  movement_type TEXT NOT NULL,            -- RECEIPT, ISSUE, TRANSFER, ADJUSTMENT, REVALUATION
+  qty_in       NUMERIC(24,8) NOT NULL DEFAULT 0,
+  qty_out      NUMERIC(24,8) NOT NULL DEFAULT 0,
+  unit_cost    NUMERIC(20,6),
+  value_in     NUMERIC(20,6) NOT NULL DEFAULT 0,
+  value_out    NUMERIC(20,6) NOT NULL DEFAULT 0,
+  balance_qty  NUMERIC(24,8) NOT NULL,
+  balance_value NUMERIC(20,6) NOT NULL,
+  cost_layer_id UUID,                     -- FIFO layers
+  source_module TEXT NOT NULL, source_doc_no TEXT,
+  posted_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, id, movement_date)
+) PARTITION BY RANGE (movement_date);
+```
+`balance_qty`/`balance_value` are maintained under a row lock on `(tenant_id, product_id, warehouse_id)` — the concurrency test (50 parallel issues) proves no negative stock and an exact value.
+
+## 5. Platform tables (abridged)
+
+| Table | Notes |
+|---|---|
+| `platform.tenant` | `id`, `slug`, `isolation_mode`, `plan`, `region`, `status`, `ai_processing_policy` |
+| `platform.user`, `platform.role`, `platform.permission`, `platform.role_permission`, `platform.user_role` | RBAC; permission strings `module.resource.action` |
+| `platform.user_scope` | ABAC data scopes (company/branch/department) |
+| `platform.sod_conflict` | conflicting permission pairs |
+| `platform.session`, `platform.api_credential`, `platform.mfa_factor` | auth |
+| `audit.audit_log` | partitioned monthly, hash-chained (`prev_hash`, `row_hash`) |
+| `platform.outbox`, `platform.event_consumption`, `platform.dead_letter` | eventing |
+| `platform.file_object` | `storage_key` = `t/<tenant_id>/<yyyymm>/<uuid>`, checksum, size, mime, ACL, retention |
+| `platform.numbering_sequence`, `platform.number_allocation` | legal sequences, gap policy, gap report |
+| `platform.job`, `platform.job_run` | scheduling, idempotency keys, locks |
+| `platform.feature_flag`, `platform.entitlement` | runtime gating (never on the posting path) |
+| `platform.config_value` | effective-dated, versioned, with `changed_by`/`approved_by` |
+| `platform.impersonation_log` | actor, subject, reason, window |
+| `loc.rule_pack`, `loc.rule`, `loc.rule_review` | country pack data + verification state |
+
+## 6. Naming and typing conventions
+
+| Element | Convention | Example |
+|---|---|---|
+| Schema | `mod_<module_key>` | `mod_fin_gl` |
+| Table | singular snake_case | `journal_voucher` |
+| PK | `(tenant_id, id)`; `id UUID` v7 | |
+| FK | `<entity>_id` | `voucher_id` |
+| Money | `NUMERIC(20,6)` + `_currency` alongside | `txn_amount`, `currency` |
+| Quantity | `NUMERIC(24,8)` | `qty_in` |
+| Timestamp | `TIMESTAMPTZ`, UTC, `_at` | `posted_at` |
+| Date (business) | `DATE`, `_date` or `_on` | `posting_date`, `opened_on` |
+| Boolean | `is_`, `has_`, `allow_` | `is_postable` |
+| Enum | `TEXT` + `CHECK` (not PG `ENUM`, so values can be added by migration without lock) | `status` |
+| i18n text | `*_i18n_key` referencing the translation catalogue | `name_i18n_key` |
+| Index | `ix_<table>_<cols>`; partial when filtered | `ix_subledger_open` |
+
+**Lint rules enforced in CI:** no `float`/`real`/`double precision` in money columns; every new table in a `mod_*` schema must declare `tenant_id` and an RLS policy; no `SERIAL`; no `TEXT` column named `amount`; no nullable `company_id` on financial tables.
+
+## 7. Partitioning, indexing, performance
+
+| Table | Strategy | Retention |
+|---|---|---|
+| `journal_voucher`, `journal_line` | RANGE by `posting_date` (monthly); HASH sub-partition on `tenant_id` when a tenant exceeds 20M lines | online; archive > 7 years |
+| `audit_log` | RANGE monthly | ≥ 7 years, WORM storage |
+| `stock_ledger` | RANGE monthly | online 3 years, archive after |
+| `outbox` | RANGE weekly, auto-dropped after 30 days | 30 days |
+| `ai_interaction` | RANGE monthly | per tenant policy (default 2 years) |
+
+Indexing rules: every FK indexed; RLS predicate is the leading column; partial indexes for open items (`WHERE open_amount > 0`); covering indexes for the top 20 reporting queries, each justified by an `EXPLAIN` in the migration PR.
+
+## 8. Data dictionary (summary)
+
+The detailed column dictionary is generated per module from the metadata layer (ADR-0012) and published as `docs/generated/DATA_DICTIONARY.md` once models exist. At Phase 0 the spine above is the authoritative dictionary for the tables that every module depends on. Each table carries these attributes in its definition file: `owner_module`, `retention_class` (`FINANCIAL_7Y`, `OPERATIONAL_3Y`, `TRANSIENT_30D`, `PII_ERASABLE`), `rls` (`yes|no`), `pii_fields[]`, `audit_level` (`FULL|SUMMARY|NONE`).
+
+## 9. Migration policy
+
+1. **Expand → deploy → backfill → contract.** No destructive change in one release. Column removal only after the previous release no longer references it.
+2. **Backward compatible at all times**: an old application version must run against the new schema during a rolling deploy.
+3. **Every migration is reversible or has a documented forward-fix**, with the reason recorded in the migration header.
+4. **No destructive migration without a verified backup.** The migration job takes a pre-migration snapshot, records its id, and refuses to proceed if verification fails (master rule).
+5. **Per-tenant wave runner** (cloud): migrations run in waves with canary tenants, halt-on-error, and a per-tenant version table (`platform.tenant_schema_version`). Version skew is visible in the ops console.
+6. **Tested against production-sized data** before promotion; migration timing is recorded and budgeted (< 5 min per tenant, otherwise online-migration technique required).
+7. **Every migration has an owner and a rollback note**; migrations are reviewed like code and never edited after being applied to any environment.
+
+## 10. Backup, recovery, retention
+
+| Aspect | Cloud | On-premise |
+|---|---|---|
+| Database | PITR (WAL archive), daily full, cross-region copy | Nightly `pg_dump`/physical backup, encrypted, verified |
+| Objects | Versioned bucket + lifecycle | Filesystem snapshot + checksum manifest |
+| Restore drill | Monthly automated restore to a scratch environment, RTO/RPO recorded | At install and annually, customer-witnessed |
+| Retention | Financial 7 years (configurable), audit 7 years, transient 30 days | Per contract |
+| Deletion | Tenant termination: export first, then a documented purge with certificate | Same |
+
+## 11. Open design questions
+
+| # | Question | Owner | Default |
+|---|---|---|---|
+| DBQ-1 | Do we adopt `pg_partman` for partition maintenance or generate partitions ahead in migrations? | Data architect | Generate ahead + a scheduled job; no extension dependency |
+| DBQ-2 | Is a group-replication or Patroni HA cluster in scope for Business edition, or single primary + replica? | Owner (cost) | Single primary + replica for v1.0 |
+| DBQ-3 | Which fields require application-level encryption (bank details, salary) vs `pgcrypto` column encryption? | Security architect | Application-level AEAD with a KMS-held key |
+| DBQ-4 | Warehouse technology at P11: Postgres analytics schema vs ClickHouse? | Architect | Decide at P11 with a measured benchmark |

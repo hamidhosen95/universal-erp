@@ -1,0 +1,35 @@
+test_committed_catalogue_matches_generator (test_catalogue.DeterminismTests.test_committed_catalogue_matches_generator)
+modules.json must be reproducible from build_catalogue.py (no drift). ... ok
+test_validation_is_pure (test_catalogue.DeterminismTests.test_validation_is_pure) ... ok
+test_accounting_engine_precedes_every_financial_posting_module (test_catalogue.RealCatalogueInvariants.test_accounting_engine_precedes_every_financial_posting_module) ... ok
+test_catalogue_has_no_errors (test_catalogue.RealCatalogueInvariants.test_catalogue_has_no_errors) ... ok
+test_every_module_has_a_release_phase (test_catalogue.RealCatalogueInvariants.test_every_module_has_a_release_phase) ... ok
+test_exactly_187_baseline_modules (test_catalogue.RealCatalogueInvariants.test_exactly_187_baseline_modules) ... ok
+test_first_release_scope_is_bounded (test_catalogue.RealCatalogueInvariants.test_first_release_scope_is_bounded) ... ok
+test_graph_has_expected_shape (test_catalogue.RealCatalogueInvariants.test_graph_has_expected_shape) ... ok
+test_graph_is_acyclic (test_catalogue.RealCatalogueInvariants.test_graph_is_acyclic) ... ok
+test_industry_packs_are_separate_from_the_187 (test_catalogue.RealCatalogueInvariants.test_industry_packs_are_separate_from_the_187) ... ok
+test_module_ids_are_unique (test_catalogue.RealCatalogueInvariants.test_module_ids_are_unique) ... ok
+test_no_module_depends_on_the_side_layer (test_catalogue.RealCatalogueInvariants.test_no_module_depends_on_the_side_layer) ... ok
+test_priority_one_modules_have_no_missing_prerequisites (test_catalogue.RealCatalogueInvariants.test_priority_one_modules_have_no_missing_prerequisites)
+Any P1 module blocked by a proposed prerequisite must be reported, not hidden. ... ok
+test_rnd_dimension_is_a_first_class_prerequisite (test_catalogue.RealCatalogueInvariants.test_rnd_dimension_is_a_first_class_prerequisite) ... ok
+test_rnd_project_management_is_the_187th_module (test_catalogue.RealCatalogueInvariants.test_rnd_project_management_is_the_187th_module) ... ok
+test_spec_numbers_are_complete_and_unique (test_catalogue.RealCatalogueInvariants.test_spec_numbers_are_complete_and_unique) ... ok
+test_detects_cycle (test_catalogue.ValidatorNegativeTests.test_detects_cycle) ... ok
+test_detects_duplicate_id (test_catalogue.ValidatorNegativeTests.test_detects_duplicate_id) ... ok
+test_detects_invalid_priority (test_catalogue.ValidatorNegativeTests.test_detects_invalid_priority) ... ok
+test_detects_missing_spec_number (test_catalogue.ValidatorNegativeTests.test_detects_missing_spec_number) ... ok
+test_detects_self_dependency (test_catalogue.ValidatorNegativeTests.test_detects_self_dependency) ... ok
+test_detects_side_layer_in_transaction_path (test_catalogue.ValidatorNegativeTests.test_detects_side_layer_in_transaction_path) ... ok
+test_detects_unknown_dependency (test_catalogue.ValidatorNegativeTests.test_detects_unknown_dependency) ... ok
+test_detects_upward_dependency (test_catalogue.ValidatorNegativeTests.test_detects_upward_dependency) ... ok
+test_flags_dependency_on_proposed_prerequisite (test_catalogue.ValidatorNegativeTests.test_flags_dependency_on_proposed_prerequisite) ... ok
+test_warns_on_duplicate_name (test_catalogue.ValidatorNegativeTests.test_warns_on_duplicate_name) ... ok
+test_warns_when_phase_precedes_a_dependency (test_catalogue.ValidatorNegativeTests.test_warns_when_phase_precedes_a_dependency) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 0.675s
+
+OK
+wrote /home/user/universal-erp/catalogue/modules.json (187 modules, 14 proposed, 20 packs)
