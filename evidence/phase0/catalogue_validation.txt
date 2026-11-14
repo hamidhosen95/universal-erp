@@ -1,0 +1,101 @@
+UNIVERSAL ERP - module catalogue validation
+========================================================================
+baseline modules      : 187
+proposed prerequisites: 14
+industry packs        : 20
+dependency edges      : 414 (+68 to proposed prerequisites)
+DAG depth             : 14
+cycles                : 0
+tier distribution     : {'0': 14, '1': 4, '2': 13, '3': 140, '4': 15, 'S': 1}
+phase distribution    : {'P1': 15, 'P2': 13, 'P3': 30, 'P4': 12, 'P5': 21, 'P6': 24, 'P7': 23, 'P8': 5, 'P9': 11, 'P10': 1, 'P11': 23, 'P12': 9, 'P13': 0}
+priority distribution : {'1': 54, '2': 52, '3': 81}
+
+ERRORS   : 0
+WARNINGS : 69
+  [W101] FIN-01 depends on proposed prerequisite PA-02 (not in the 187 baseline)
+  [W101] FIN-02 depends on proposed prerequisite PA-02 (not in the 187 baseline)
+  [W101] FIN-02 depends on proposed prerequisite PA-04 (not in the 187 baseline)
+  [W101] FIN-02 depends on proposed prerequisite PA-05 (not in the 187 baseline)
+  [W101] FIN-04 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] FIN-05 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] FIN-06 depends on proposed prerequisite PA-07 (not in the 187 baseline)
+  [W101] FIN-08 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] FIN-09 depends on proposed prerequisite PA-02 (not in the 187 baseline)
+  [W101] FIN-10 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] FIN-11 depends on proposed prerequisite PA-07 (not in the 187 baseline)
+  [W101] FIN-12 depends on proposed prerequisite PA-02 (not in the 187 baseline)
+  [W101] FIN-13 depends on proposed prerequisite PA-07 (not in the 187 baseline)
+  [W101] FIN-14 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] FIN-17 depends on proposed prerequisite PA-02 (not in the 187 baseline)
+  [W101] FIN-17 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] FIN-17 depends on proposed prerequisite PA-13 (not in the 187 baseline)
+  [W101] FIN-20 depends on proposed prerequisite PA-05 (not in the 187 baseline)
+  [W101] FIN-22 depends on proposed prerequisite PA-04 (not in the 187 baseline)
+  [W101] FIN-23 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] FIN-23 depends on proposed prerequisite PA-08 (not in the 187 baseline)
+  [W101] FIN-24 depends on proposed prerequisite PA-04 (not in the 187 baseline)
+  [W101] FIN-25 depends on proposed prerequisite PA-04 (not in the 187 baseline)
+  [W101] FIN-25 depends on proposed prerequisite PA-06 (not in the 187 baseline)
+  [W101] FIN-27 depends on proposed prerequisite PA-04 (not in the 187 baseline)
+  [W101] FIN-27 depends on proposed prerequisite PA-05 (not in the 187 baseline)
+  [W101] FIN-28 depends on proposed prerequisite PA-05 (not in the 187 baseline)
+  [W101] FIN-30 depends on proposed prerequisite PA-02 (not in the 187 baseline)
+  [W101] FIN-32 depends on proposed prerequisite PA-07 (not in the 187 baseline)
+  [W101] PRC-01 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] PRC-01 depends on proposed prerequisite PA-06 (not in the 187 baseline)
+  [W101] PRC-04 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] PRC-04 depends on proposed prerequisite PA-09 (not in the 187 baseline)
+  [W101] PRC-06 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] PRC-11 depends on proposed prerequisite PA-06 (not in the 187 baseline)
+  [W101] CRM-01 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] CRM-03 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] CRM-05 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] CRM-05 depends on proposed prerequisite PA-02 (not in the 187 baseline)
+  [W101] CRM-05 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] CRM-06 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] INV-01 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] INV-01 depends on proposed prerequisite PA-03 (not in the 187 baseline)
+  [W101] INV-04 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] INV-05 depends on proposed prerequisite PA-09 (not in the 187 baseline)
+  [W101] INV-08 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] INV-19 depends on proposed prerequisite PA-14 (not in the 187 baseline)
+  [W101] INV-20 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] MFG-01 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] MFG-01 depends on proposed prerequisite PA-03 (not in the 187 baseline)
+  [W101] MFG-02 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] MFG-10 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] MFG-10 depends on proposed prerequisite PA-09 (not in the 187 baseline)
+  [W101] MFG-15 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] PRJ-01 depends on proposed prerequisite PA-04 (not in the 187 baseline)
+  [W101] PRJ-03 depends on proposed prerequisite PA-05 (not in the 187 baseline)
+  [W101] PRJ-06 depends on proposed prerequisite PA-04 (not in the 187 baseline)
+  [W101] PRJ-08 depends on proposed prerequisite PA-08 (not in the 187 baseline)
+  [W101] HCM-01 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] HCM-09 depends on proposed prerequisite PA-05 (not in the 187 baseline)
+  [W101] HCM-09 depends on proposed prerequisite PA-13 (not in the 187 baseline)
+  [W101] DGT-01 depends on proposed prerequisite PA-01 (not in the 187 baseline)
+  [W101] DGT-03 depends on proposed prerequisite PA-07 (not in the 187 baseline)
+  [W101] EPM-06 depends on proposed prerequisite PA-07 (not in the 187 baseline)
+  [W101] EPM-09 depends on proposed prerequisite PA-10 (not in the 187 baseline)
+  [W101] ANA-04 depends on proposed prerequisite PA-07 (not in the 187 baseline)
+  [W101] ENG-01 depends on proposed prerequisite PA-04 (not in the 187 baseline)
+  [W101] ENG-01 depends on proposed prerequisite PA-08 (not in the 187 baseline)
+  [W103] identical normalised name 'marketing automation' shared by ['CRM-17', 'DGT-07']
+
+critical path (14 modules): PLT-01 -> PLT-02 -> PLT-04 -> ORG-01 -> FIN-01 -> FIN-02 -> FIN-03 -> FIN-05 -> FIN-14 -> CRM-07 -> CRM-08 -> INV-14 -> INV-16 -> INV-18
+
+modules with the most dependents:
+  INV-01    22 dependents
+  FIN-02    21 dependents
+  PLT-16    19 dependents
+  PLT-01    15 dependents
+  HCM-01    15 dependents
+  ORG-01    13 dependents
+  PLT-11    12 dependents
+  FIN-05    12 dependents
+  PLT-12    10 dependents
+  FIN-04     9 dependents
+  CRM-01     9 dependents
+  PLT-05     8 dependents
+
+RESULT: PASS (0 errors)

@@ -1,37 +1,80 @@
-# UNIVERSAL ERP — Final Specification & Implementation Pack
+# UNIVERSAL ERP
 
-**Version:** 1.1  
-**Date:** 14 November 2026  
-**Product:** UNIVERSAL ERP  
-**Owner operating model:** Non-technical product owner; AI agent/engineering team performs technical work.
+**Multi-industry, multi-country, accounting-first ERP platform.**
+Cloud SaaS · on-premise · hybrid · Bangladesh first localisation · 187 functional modules + 20 industry packs.
 
-## Core specification
+> **Status: Phase 0 complete — design only. Nothing has been built.**
+> No module is production-ready. This repository currently contains the complete Phase 0 design package, a machine-readable module catalogue with a tested validator, and the source specification. Read [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) first — it is the authoritative statement of where the project is.
 
-1. `UNIVERSAL_ERP_MASTER_SPECIFICATION.md` — consolidated master specification.
-2. `UNIVERSAL_ERP_MASTER_SPECIFICATION.docx` — editable Word version.
-3. `00_FINAL_MASTER_PROMPT.md` — copy-paste-ready master development prompt.
-4. `01_PRODUCT_DOCUMENTATION.md` — product vision, scope, architecture, accounting principles, localization, security, AI governance and product editions.
-5. `02_EXPANDED_MODULE_CATALOGUE.md` — 187 planned functional modules and industry/benchmark mapping.
-6. `03_ROADMAP_GOVERNANCE_ACCEPTANCE.md` — staged roadmap, deliverables, definition of done, tests and approval gates.
+---
 
-## Supporting source and implementation documents
+## Start here
 
-7. `04_SOURCE_GAP_ANALYSIS.md` — source gap analysis.
-8. `05_SOURCE_MODULE_CATALOGUE_AND_PHASES.md` — source module catalogue, dependencies and phase guidance.
-9. `06_SOURCE_PROMPT_LIBRARY.md` — reusable prompt snippets.
-10. `07_SOURCE_README.md` — original source-pack readme.
-11. `08_FINAL_ERP_RECOMMENDATION_AND_IMPLEMENTATION_STRATEGY.md` — final recommendation for an independently owned product, platform shortlist, architecture options, delivery sequence and deployment strategy.
-12. `09_PHASE_0_AI_AGENT_EXECUTION_PROMPT.md` — Phase 0 instruction for the AI development agent.
+| If you are… | Read, in this order |
+|---|---|
+| **The product owner** | [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) → [`docs/reviews/PHASE0_GATE.md`](docs/reviews/PHASE0_GATE.md) (the decisions you must make) → [`docs/product/PRD.md`](docs/product/PRD.md) → [`docs/plan/BUDGET.md`](docs/plan/BUDGET.md) |
+| **An engineer or AI agent** | [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) → [`docs/adr/README.md`](docs/adr/README.md) → [`docs/architecture/ARCHITECTURE.md`](docs/architecture/ARCHITECTURE.md) → [`docs/qa/TEST_STRATEGY.md`](docs/qa/TEST_STRATEGY.md) → [`docs/plan/BACKLOG.md`](docs/plan/BACKLOG.md) |
+| **An accountant / statutory reviewer** | [`docs/finance/ACCOUNTING_ENGINE.md`](docs/finance/ACCOUNTING_ENGINE.md) → [`docs/localization/BANGLADESH.md`](docs/localization/BANGLADESH.md) → [`docs/qa/TEST_STRATEGY.md`](docs/qa/TEST_STRATEGY.md) §4 |
+| **A lawyer / investor** | [`docs/adr/ADR-0001-platform-foundation.md`](docs/adr/ADR-0001-platform-foundation.md) → [`docs/legal/LICENSES_AND_IP.md`](docs/legal/LICENSES_AND_IP.md) → [`docs/plan/BUDGET.md`](docs/plan/BUDGET.md) |
 
-## How to use
+## The seven decisions awaiting approval
 
-1. Extract the ZIP into a project folder accessible to your AI coding agent.
-2. Provide the complete master specification and all companion files as project context.
-3. Start with `09_PHASE_0_AI_AGENT_EXECUTION_PROMPT.md`.
-4. Require the agent to read all documentation and produce ADR-0001, licensing inventory, PRD, FRS, SRS, architecture, backlog, budget and first vertical-slice acceptance plan.
-5. Do not begin full application implementation until Phase 0 is reviewed and approved.
-6. Maintain `PROJECT_MEMORY.md`, ADRs, module status, test evidence and release notes in version control.
+Recorded in [`docs/reviews/PHASE0_GATE.md`](docs/reviews/PHASE0_GATE.md) §4 and [`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) §5: platform foundation (ADR-0001), the fourteen missing prerequisite modules, the accounting core and R&D dimension (ADR-0004/0006), the licence policy (ADR-0007), the AI authority model (ADR-0008), the v1.0 scope and budget, and the paid statutory review cycle.
 
-## Important
+**No implementation begins before these are approved.**
 
-This package is a product specification and development instruction pack, not a completed ERP application. The 187 modules describe planned scope, not implemented functionality. The recommendation to evaluate Frappe Framework is subject to ADR-0001 and legal/licensing review; it does not silently replace the original architecture baseline. Production financial, tax, security and legal functions require qualified human review and acceptance testing.
+## Repository map
+
+```
+Source specification (read-only baseline)
+  UNIVERSAL_ERP_MASTER_SPECIFICATION.md / .docx    master specification v1.1
+  00–09_*.md                                       prompt pack, product docs, roadmap, gap analysis, recommendation
+
+Phase 0 design
+  PROJECT_MEMORY.md                current truth: phase, decisions, findings, next task
+  docs/adr/                        13 Architecture Decision Records (binding)
+  docs/product/                    PRD · FRS · SRS
+  docs/architecture/               system · database · security & threat model · deployment · catalogue validation
+  docs/finance/                    accounting engine & posting rules · dimensions & R&D
+  docs/localization/               Bangladesh requirements & review gates · global framework
+  docs/plan/                       backlog · roadmap · budget · team & AI-agent workflow · risk register
+  docs/qa/                         test strategy, 20 invariants, 14-step acceptance journey, evidence protocol
+  docs/legal/                      verified licence inventory · IP risk register
+  docs/reviews/                    specification review · Phase 0 gate
+  docs/governance/                 module status rules
+
+Executable verification of the plan
+  catalogue/build_catalogue.py     compiles the 187-module catalogue to modules.json
+  catalogue/modules.json           187 modules · 414 baseline edges (+68 to proposed) · 14 proposed prerequisites · 20 packs
+  tools/validate_catalogue.py      validates counts, DAG, tiers, side-layer leakage, scheduling
+  tools/generate_status_register.py
+  tools/tests/                     27 tests (16 invariants + 11 negative tests proving detection)
+  evidence/phase0/                 actual test and validation output
+  docs/generated/                  dependency matrix · dependency graph · status register (generated)
+```
+
+## Verify the plan yourself
+
+```bash
+python3 catalogue/build_catalogue.py
+python3 tools/validate_catalogue.py --write-matrix --write-report \
+        --evidence evidence/phase0/catalogue_validation.txt
+python3 -m unittest discover -s tools/tests -v
+python3 tools/generate_status_register.py
+```
+
+Expected: 187 modules, 0 cycles, **0 errors**, 27/27 tests passing. Current output is committed in [`evidence/phase0/`](evidence/phase0/) — including the 69 warnings, which are the documented prerequisite gaps, not tidy-ups.
+
+## Principles this product is built on
+
+1. **Accounting first.** The ledger is the system of record; every operational number reconciles to it or it is wrong.
+2. **Nothing consequential without a human.** AI drafts; humans post, approve and file.
+3. **No invented statutory values.** Every rate, threshold and form is dated, sourced, reviewed — and the software blocks output until it is.
+4. **Fail closed.** A missing rule refuses the transaction rather than guessing.
+5. **Immutability.** Posted history is corrected by reversal, never by edit.
+6. **One codebase, three deployment profiles.**
+7. **Evidence, not claims.** A milestone passes on artefacts.
+
+## Licence
+
+Product source is proprietary and not yet licensed for distribution. Third-party components and their verified licences are listed in [`docs/legal/LICENSES_AND_IP.md`](docs/legal/LICENSES_AND_IP.md). The source specification pack in the repository root is the owner's product baseline and is not an open-source grant.

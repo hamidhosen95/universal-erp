@@ -1,0 +1,129 @@
+# UNIVERSAL ERP — Deployment Architecture (Cloud, On-Premise, Hybrid)
+
+| Field | Value |
+|---|---|
+| Version | 1.0 (Phase 0) · 14 November 2026 |
+| Status | Draft for review |
+| Governed by | ADR-0007 (licence-clean components), ADR-0003 (tenancy), SRS §3.2/3.6 |
+| Principle | **One codebase, three profiles, one release artefact set** |
+
+---
+
+## 1. Profiles at a glance
+
+| | Cloud SaaS | On-premise | Hybrid |
+|---|---|---|---|
+| Who | Starter → Enterprise | Enterprise, regulated, data-residency-bound | Enterprise with central analytics/AI |
+| Hosting | Our cluster, per-region | Customer data centre (VM/bare metal) or private cloud | Customer local + our cloud |
+| Database | Managed PostgreSQL, shared (RLS) or dedicated | Customer-owned PostgreSQL 16+ | Both |
+| Tenancy | `rls`, `schema`, `database` | Usually `database`, single tenant | Local single tenant + cloud aggregation |
+| Updates | Rolling, per-tenant waves | Signed bundle, customer-approved window | Local controlled, cloud continuous |
+| Licensing | Subscription entitlement (online) | Signed offline licence, hardware-bound, grace period | Both |
+| Internet | Required | **Optional** — core ERP fully offline | Required for the cloud side |
+| Support | 24×7 target for Business+ | Business hours + escalation | Split by component |
+
+## 2. Cloud reference architecture
+
+```
+                          ┌──────────── WAF / CDN ────────────┐
+                          │  TLS 1.3, rate limit, bot rules   │
+                          └───────────────┬───────────────────┘
+                     ┌────────────────────▼─────────────────────┐
+                     │  Ingress (Traefik) — mTLS internal       │
+                     └───┬──────────────┬──────────────┬────────┘
+             ┌───────────▼──┐  ┌────────▼───────┐  ┌───▼─────────┐
+             │ web (Next.js)│  │ api (FastAPI)  │  │ worker pool │
+             │  2+ replicas │  │  3+ replicas   │  │  2+ replicas│
+             └──────────────┘  └───────┬────────┘  └──────┬──────┘
+                                       │                  │
+        ┌──────────────┬───────────────┼──────────────────┼───────────────┐
+        │              │               │                  │               │
+ ┌──────▼─────┐ ┌──────▼─────┐  ┌──────▼──────┐  ┌────────▼─────┐ ┌───────▼──────┐
+ │ PostgreSQL │ │  Valkey    │  │ Object store│  │  OpenSearch  │ │  Warehouse   │
+ │ primary+RR │ │  (cache,   │  │ S3-compat   │  │  (optional)  │ │  (P11)       │
+ │ PITR, RLS  │ │  locks)    │  │ versioned   │  │              │ │              │
+ └────────────┘ └────────────┘  └─────────────┘  └──────────────┘ └──────────────┘
+        │
+ ┌──────▼──────────────────────────────────────────────────────────────────────┐
+ │ Observability: Prometheus + OpenTelemetry collector + Loki + dashboards      │
+ │ Alerts → on-call. Business monitors: posting errors, reconciliation, gaps.   │
+ └─────────────────────────────────────────────────────────────────────────────┘
+```
+
+**Environments:** `local` (Compose) → `ci` (ephemeral per PR) → `staging` (production-shaped, anonymised data) → `production` (per region). Promotion is by artefact digest, never by rebuild.
+
+**Release mechanics:** blue/green for `web`/`api`; migrations run expand-first, then deploy, then contract in a later release. Per-tenant migrations run in canary waves (5% → 25% → 100%) with automatic halt on error-rate or reconciliation-difference breach.
+
+## 3. On-premise appliance
+
+### 3.1 Packaging
+- Docker Compose (default, single node) with a pinned, signed image set: `web`, `api`, `worker`, `scheduler`, `postgres`, `valkey`, `object store`, `ingress`, plus an optional observability bundle.
+- Kubernetes/Helm manifests for customers who insist on a cluster (multi-node, HA Postgres external or Patroni).
+- Minimum specification published per edition and per expected document volume; verified by a sizing tool in the installer.
+- Installation is a documented, scriptable procedure (not manual edits), including: OS prerequisites check, secret generation, TLS certificate installation (self-signed or customer-provided), database initialisation, admin bootstrap, licence activation, smoke test, backup schedule, and a signed install report.
+
+### 3.2 Offline operation
+- **No internet dependency** for any core function: authentication, posting, reporting, printing, backup, restore, licence validation, update staging.
+- AI features that require an external provider are disabled unless a customer-configured endpoint is reachable; the UI states this plainly.
+- Licence file: Ed25519-signed, containing tenant name, edition, module entitlements, seat limits, expiry, and a hardware fingerprint (composite hash of machine identity). Grace period 30 days past expiry (configurable), read-only mode after grace, never data lock-out. Clock-tamper detection with a monotonic counter.
+- Update manager: download (or USB import) a signed bundle → verify signature and compatibility → pre-update backup + verification → apply → smoke test → auto-rollback on failure. Every step logged and exportable for support.
+
+### 3.3 Backup and recovery (on-premise)
+Nightly encrypted `pg_dump`-equivalent physical backup plus object-store snapshot with a checksum manifest; retention configurable; restore drill at install and annually, witnessed by the customer, with the record stored in the product. RPO/RTO are contractual and proven by the drill, never asserted.
+
+## 4. Hybrid
+
+Local operational instance (full ERP, offline-capable) plus a cloud side for analytics, consolidated reporting and optional AI.
+
+| Aspect | Design |
+|---|---|
+| Sync scope | Configurable: documents, aggregates, anonymised telemetry — never the whole database by default |
+| Direction | Local → cloud (push) for operational facts; cloud → local for reference/config and analytics results |
+| Transport | mTLS, queued, resumable, batched, idempotent by event id |
+| Conflict policy | Local is authoritative for operational documents; cloud is authoritative for reference data. Conflicts are logged and surfaced, never silently merged |
+| Failure behaviour | Local ERP continues without the cloud; sync queues and drains on reconnection; no blocking |
+| Data residency | A written statement per deployment: what leaves the customer's premises, in what form, and why |
+
+Hybrid is **P13 scope** and is not offered before the sync engine has a documented conflict test suite.
+
+## 5. Licensing and entitlement enforcement
+
+- Cloud: entitlements resolved from the subscription service, cached with a short TTL, enforced server-side; grace period on billing-provider outage; **never** on the posting path (ADR-0002).
+- On-premise: signed licence file; entitlements cached in the database; enforcement at API authorisation and UI, not in the database.
+- Entitlement changes never delete data and never block read-only access to existing data. A lapsed licence degrades to read-only, it does not hold the customer's books hostage — this is both an ethical and a commercial decision.
+
+## 6. CI/CD pipeline
+
+| Stage | Checks | Blocking |
+|---|---|---|
+| Pre-commit | Lint (ruff, mypy strict on domain), format, secret scan, conventional commit | Yes (local hook) |
+| PR: build | Type check, unit tests, contract diff (ADR-0011), architecture boundary check, migration lint, licence scan | Yes |
+| PR: integration | PostgreSQL service, module integration tests, invariant suite, tenant isolation suite | Yes |
+| PR: security | SAST, dependency audit, container scan | Yes (critical/high) |
+| Nightly | Full E2E (Playwright), load test sample, restore drill sample, AI eval suite (when enabled) | Yes for release |
+| Release candidate | Full E2E, load test, migration up/down on production-sized data, SBOM, signed images, evidence bundle | Yes |
+| Deploy staging | Smoke + reconciliation monitor for 24 h | Yes |
+| Deploy production | Canary tenant wave → monitor → full | Yes |
+
+Deployment is only ever from a tagged artefact with an evidence bundle present; a release with missing evidence fails a pipeline job rather than relying on discipline.
+
+## 7. Observability and operations
+
+**Monitors that matter** (business-level, alongside technical golden signals): posting error rate by code; reconciliation difference count (must be 0); sequence gap count; outbox lag; failed jobs in DLQ; blocked statutory outputs; licence days-to-expiry; backup age; restore-drill age; per-tenant storage and AI usage.
+
+**Runbooks required before v1.0** (each with steps, verification and rollback): install, upgrade, rollback, backup/restore, tenant provisioning, tenant suspension, licence renewal, incident response, data-export request, certificate rotation, migration wave halt, reconciliation breach, sequence gap investigation.
+
+## 8. Deployment acceptance criteria (v1.0)
+
+1. A person who did not write the software installs cloud and on-premise from the release artefacts following the runbook, unaided, within the documented time.
+2. On-premise install completes with **no internet access**, including licence activation.
+3. Upgrade from the previous release succeeds and a forced failure rolls back cleanly, leaving data intact.
+4. Backup restore reproduces the trial balance exactly (hash comparison of statements).
+5. Multi-arch images (amd64/arm64) build and pass smoke tests.
+6. Load test meets SRS §3.1 budgets; results committed.
+7. Monitoring shows all business monitors green for 24 hours on staging.
+8. Signed install report and restore-drill record are produced automatically by the product.
+
+## 9. Cost model notes
+
+Cloud: cost per tenant is dominated by database size and AI/report compute; the RLS model keeps small tenants marginal-cost-low, which is what makes the Starter edition viable. On-premise: the licence price must cover the support burden of version skew; the release policy (N-2 supported) is a commercial decision recorded in `docs/plan/BUDGET.md`.

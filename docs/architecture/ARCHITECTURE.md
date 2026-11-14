@@ -1,0 +1,229 @@
+# UNIVERSAL ERP — System Architecture
+
+| Field | Value |
+|---|---|
+| Version | 1.0 (Phase 0) · 14 November 2026 |
+| Status | Draft for approval |
+| Governed by | ADR-0001 (stack), ADR-0002 (monolith & boundaries), ADR-0003 (tenancy), ADR-0004 (accounting core), ADR-0011 (contracts), ADR-0012 (document layer) |
+| Audience | Engineers, AI agents, technical reviewers, security reviewers |
+
+---
+
+## 1. Architectural summary
+
+A **modular monolith** in a monorepo, with **mechanically enforced module boundaries**, one PostgreSQL system of record, an API-first contract, and a metadata layer that generates the boring 60% of documents while all consequential logic stays hand-written and tested.
+
+The architecture is optimised for three properties in this order: **financial correctness**, **tenant isolation**, and **long-term changeability** — and only then for throughput. This ordering is deliberate: an ERP that is fast but wrong is worthless, and an ERP that cannot be changed cannot survive 187 modules.
+
+### 1.1 Logical layers
+
+```
+L6 Access          web app · public API · integrations · AI tools · (mobile, portals later)
+L5 Intelligence    BI semantic layer · dashboards · report builder · AI assistants (read/draft only)
+L4 Derived         industry packs · EPM/GRC · analytics marts               (read-only consumers)
+L3 Operational     procurement · sales/CRM · inventory · manufacturing · projects · HR · assets
+L2 Core engines    accounting/posting · tax determination · valuation · pricing · workflow ·
+                   allocation · revenue recognition · consolidation · numbering · reporting output
+L1 Master data     organisation · parties · products · UoM · currency/FX · dimensions · calendars
+L0 Platform        tenancy · identity · RBAC/ABAC · audit · config/flags · i18n · files ·
+                   notifications · jobs · search · observability · API gateway concerns
+```
+
+Dependencies point **downward only**. L3 modules may call L2 engines; L2 may call L1/L0; nothing calls upward; industry packs (L4) consume L3 through published services and never fork them. This is the same tier model encoded in `catalogue/modules.json` and enforced in CI.
+
+### 1.2 Deployment units
+
+| Unit | Contents | Scaling |
+|---|---|---|
+| `web` | Next.js (server components for shell, client for interactive grids) | Horizontal, stateless |
+| `api` | FastAPI application, all modules, synchronous request path | Horizontal, stateless; transaction-scoped DB pooling |
+| `worker` | Outbox relay, scheduled jobs, imports, report rendering, notifications, valuation runs | Horizontal; job locks prevent double-execution |
+| `scheduler` | Cron/interval dispatch only (singleton, leader-elected) | 1 active + standby |
+| `db` | PostgreSQL 16+ primary + replica(s) | Vertical + read replicas |
+| `cache` | Valkey | Horizontal |
+| `objects` | S3-compatible (SeaweedFS/Ceph/managed) | Horizontal |
+| `search` | OpenSearch (optional in v1.0; Postgres FTS fallback) | Horizontal |
+| `warehouse` | PostgreSQL analytics schema or ClickHouse (P11) | Independent |
+
+Extraction into separate services is permitted only for report rendering, OCR/document AI, bulk import and notification fan-out, each with its own ADR (ADR-0002 §4).
+
+## 2. Repository structure
+
+```
+universal-erp/
+├─ backend/
+│  ├─ app/
+│  │  ├─ platform/            # L0: tenancy, identity, authz, audit, numbering, i18n, files,
+│  │  │                       #     notifications, jobs, search, config, events, db, security
+│  │  │  ├─ tenancy/  auth/  rbac/  audit/  numbering/  i18n/  files/  notify/  jobs/
+│  │  │  ├─ search/  config/  events/  db/  money/  errors/  observability/
+│  │  ├─ modules/
+│  │  │  ├─ fin_coa/ fin_gl/ fin_ap/ fin_ar/ fin_cash/ fin_bank/ fin_tax/ fin_close/ ...
+│  │  │  ├─ org/ party/ product/ uom/ currency/ dimensions/ calendar/ pricing/
+│  │  │  ├─ prc/ crm/ inv/ mfg/ prj/ hcm/ ast/ rd/ ...
+│  │  │  │   ├─ api/          # routers: HTTP only, no business logic
+│  │  │  │   ├─ app/          # use cases / orchestration
+│  │  │  │   ├─ domain/       # entities, value objects, policies (pure)
+│  │  │  │   ├─ infra/        # repositories, mappers
+│  │  │  │   ├─ documents/    # *.doc.yaml (ADR-0012)
+│  │  │  │   ├─ events/       # published/consumed event schemas
+│  │  │  │   ├─ migrations/   # Alembic fragments owned by this module
+│  │  │  │   └─ tests/
+│  │  ├─ contracts/           # openapi.v1.json, event schemas (generated, committed)
+│  │  ├─ localization/bd/     # country pack data (ADR-0013)
+│  │  └─ industry/            # industry pack overlays
+│  ├─ alembic/                # composed migration head (module fragments + ordering)
+│  └─ tests/                  # cross-module, invariant, concurrency, security suites
+├─ frontend/                  # Next.js app; generated API client; feature folders per module
+├─ catalogue/                 # modules.json + generator (source of truth for scope)
+├─ tools/                     # validators, generators, CI helpers
+├─ docs/                      # PRD, FRS, SRS, architecture, ADRs, finance, legal, plan, qa
+├─ deploy/                    # compose (dev/on-prem), helm, ansible/tofu, runbooks
+├─ evidence/                  # phase gate evidence (test output, drill records)
+└─ PROJECT_MEMORY.md
+```
+
+**Why the module folder mirrors the catalogue ID:** an agent or reviewer can locate any capability from its catalogue entry in one step, and the CI boundary checker maps 1:1 to a filesystem rule. `fin_gl` owns schema `mod_fin_gl`; no other module may create objects there.
+
+## 3. Request lifecycle (write path)
+
+```
+1  Browser → HTTPS → web (Next.js) → generated client → API
+2  Gateway: TLS, rate limit, auth token validation, request id
+3  API: resolve session → tenant context (SET LOCAL app.tenant_id) → permission check (RBAC+ABAC)
+4  Router → use case (application layer) → domain policy validation
+5  Repository reads/writes within one transaction (RLS applies to every statement)
+6  If the use case has a financial effect → AccountingService.post() (ADR-0004) in the SAME transaction
+7  Domain events written to outbox table (same transaction)
+8  Commit; deferred constraint verifies balance invariants
+9  Response 201/200 with document no, version, ETag; audit record already persisted
+```
+
+Properties:
+- **One transaction per business action.** The document, its ledger effect and its events either all exist or none do. No saga is needed inside the monolith.
+- **Tenant context is set before any query** and is derived from the authenticated session only.
+- **The audit record is written in the same transaction** and then hash-chained asynchronously; a mutation without its audit record cannot commit.
+- **Optimistic concurrency** via `version` column + `If-Match`; conflict returns `409` with the current state.
+
+## 4. Eventing
+
+- **Transactional outbox**: `platform.outbox(event_id, tenant_id, type, version, aggregate_id, payload, occurred_at, published_at)`. Relay publishes in order per aggregate key.
+- **Consumers are idempotent**, tracking `(consumer, event_id)` in `platform.event_consumption`.
+- **At-least-once** delivery; ordering guaranteed per aggregate, not globally.
+- **Schema evolution**: event payloads are versioned; consumers declare the minimum version they understand; producers never repurpose a field.
+- **Dead letter** table with replay tooling and a console view, because silent event loss is a financial risk (e.g. a missed inventory valuation event).
+- **Events are integration contracts, not the source of truth**: the journal and the subledgers remain authoritative.
+
+## 5. Cross-cutting engine bindings
+
+The 187-module catalogue is a *functional* catalogue; the specification's cross-cutting engines are realised inside specific modules. This binding is normative for implementers:
+
+| Engine (spec §10) | Realised in | Notes |
+|---|---|---|
+| Accounting / posting | `FIN-02` (+ ADR-0004) | single write path to the ledger |
+| Tax determination | `FIN-17` + country pack (`PA-13`) | rules are data, effective-dated |
+| Currency & FX | `PA-02` | rate types, snapshots, revaluation inputs |
+| UoM & conversion | `PA-03` | per-UoM precision |
+| Pricing | `CRM-05` | used by sales, purchase, project billing |
+| Numbering | `PLT-09` | legal sequence integrity |
+| Workflow | `PLT-16` | used by every approval path |
+| Notification | `PLT-12` | templated, localised, logged |
+| Search | `PLT-14` | permission-filtered |
+| Reporting & output | `PA-07` + `ANA-04` | operational prints vs BI |
+| Scheduling | `PLT-13` | idempotent, locked jobs |
+| Audit | `PLT-05` | append-only, hash-chained |
+| Allocation | `PA-08` | cost distribution |
+| Data quality / validation | `PA-09` | declarative rules shared by UI and API |
+
+A module that needs an engine it does not depend on is a design defect; CI's dependency check will reject the import.
+
+## 6. Domain model and core ERD
+
+Only the spine is shown; operational tables follow the same patterns (tenant-scoped, effective-dated where configuration, append-only where financial).
+
+```mermaid
+erDiagram
+    TENANT ||--o{ COMPANY : owns
+    COMPANY ||--o{ BRANCH : has
+    COMPANY ||--|{ BOOK : posts_to
+    COMPANY ||--|| CHART_OF_ACCOUNTS : uses
+    CHART_OF_ACCOUNTS ||--o{ ACCOUNT : contains
+    ACCOUNT ||--o{ JOURNAL_LINE : posted_to
+    COMPANY ||--o{ FISCAL_CALENDAR : has
+    FISCAL_CALENDAR ||--o{ POSTING_PERIOD : contains
+    JOURNAL_VOUCHER ||--|{ JOURNAL_LINE : has
+    JOURNAL_VOUCHER ||--o{ JOURNAL_LINE : ""
+    JOURNAL_VOUCHER ||--|| POSTING_PERIOD : posted_in
+    JOURNAL_VOUCHER ||--o{ DOCUMENT_LINK : source_of
+    JOURNAL_LINE ||--o{ DIMENSION_VALUE : carries
+    POSTING_RULE ||--o{ POSTING_RULE_LINE : defines
+    POSTING_RULE }o--|| COMPANY : applies_to
+    PARTY ||--o{ SUBLEDGER_ITEM : has
+    SUBLEDGER_ITEM }o--|| ACCOUNT : control_account
+    JOURNAL_LINE ||--o{ SUBLEDGER_ITEM : settles
+    RULE_PACK_VERSION ||--o{ TAX_RULE : contains
+    RD_PROJECT ||--o{ DIMENSION_VALUE : is
+```
+
+Key aggregate boundaries: `journal_voucher` + its lines are one aggregate (invariant: balance). `subledger_item` is owned by AP/AR/inventory/tax modules respectively, never by the ledger. `posting_rule` versions are immutable once used.
+
+Full table catalogue and column-level dictionary: `DATABASE_DESIGN.md`.
+
+## 7. Frontend architecture
+
+- **Next.js App Router**, server components for shell/navigation/auth-guarded layout, client components for grids and forms.
+- **Generated API client** (ADR-0011) + **TanStack Query** for caching/mutations; **TanStack Table** for server-driven grids; **React Hook Form + Zod** for forms generated from document metadata (ADR-0012).
+- **Money as strings** end to end; formatting via `Intl.NumberFormat` with the currency's scale.
+- **i18n**: `next-intl`, translation keys checked in CI against the English catalogue (missing key = build failure).
+- **Design system**: Tailwind + shadcn/ui primitives with an accessibility pass per component; Bengali typography tested (line-height, numerals, truncation).
+- **Authorisation is never UI-only**: the UI hides what a user cannot do, but every action is re-authorised server-side.
+
+## 8. API and integration strategy
+
+**Public API is the only API.** Internal calls use Python service interfaces, not HTTP. External surfaces:
+
+| Surface | Protocol | Auth | Notes |
+|---|---|---|---|
+| Web app | REST `/api/v1` | OIDC session | same endpoints as integrations |
+| Integrations | REST + webhooks | OAuth2 client credentials, scoped | scopes map to permission sets |
+| Bank files | SFTP/manual upload | file-level signature | generated from templates |
+| Statutory gateways | adapter, human-triggered | credential vault | never autonomous (ADR-0008) |
+| Reporting extracts | read-only API/replica | scoped token | for BI tools |
+| AI tools | internal tool-calling over the public API | delegated user token | permission-identical to the user |
+
+**Integration principles:** idempotent ingestion, versioned payloads, per-connector health checks, DLQ with replay, credentials in the vault, no direct database access for any integration, and a connector registry with enablement per tenant.
+
+## 9. Data and analytics architecture
+
+- **OLTP**: normalised PostgreSQL, RLS, partitioned ledger/audit tables.
+- **Projections** (in-database, refreshed by events): `gl_balance`, `ar_aging`, `ap_aging`, `stock_value`, `project_cost` — these serve grids and statements.
+- **Warehouse** (P11): logical replication → analytics schema → dbt models → semantic layer with one definition per metric. Reports never run against `journal_line` directly at scale.
+- **Metric governance**: every KPI exists once in the semantic layer with an owner and a definition; a duplicate definition is a defect (spec Appendix B).
+- **Retention**: transactional data retained per contract and statute (≥ 7 years for financial records in the target market), with archival partitions and legal hold.
+
+## 10. Observability and operations
+
+- Structured JSON logs with `tenant_id`, `company_id`, `correlation_id`, `actor`, `module`, `duration_ms`.
+- OpenTelemetry traces spanning web → api → db → worker; exemplars link traces to metrics.
+- Golden-signal dashboards per deployment unit; SLOs: availability, p95 latency, posting error rate, outbox lag, reconciliation difference count.
+- Alerts route to an on-call runbook; every alert has a runbook entry (no alert without a remediation path).
+- **Business-level monitors** (the ones that actually matter): unbalanced-voucher attempts, reconciliation differences, sequence gaps, failed postings by error code, blocked statutory outputs, job DLQ depth.
+
+## 11. Security architecture summary
+
+Detailed in `MULTI_TENANCY_AND_SECURITY.md`. Summary: RLS isolation, OIDC + MFA, RBAC+ABAC with field-level rules, SoD matrix, hash-chained audit, encryption in transit and at rest, secret manager, no secrets in code, dependency and container scanning, penetration test before GA, AI permission parity, and an explicit threat model with mitigations and residual risks.
+
+## 12. Non-goals of this architecture
+
+Microservices for their own sake; event sourcing as the system of record; a plug-in marketplace executing third-party code in-process; real-time multi-master replication between on-premise and cloud (hybrid is one-way sync of defined scopes, designed in P13); running the ledger on a document-oriented or wide-column store.
+
+## 13. Architecture risks and mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| The metadata/document layer over-generates and hides business logic | Wrong postings | Consequential documents must be hand-written (ADR-0012 §3); CI check forbids ledger writes from generated code |
+| RLS performance regression on very large tenant tables | Latency | Tenant-first PKs, monthly partitions, projection tables, load tests at 100M lines |
+| Posting engine becomes a god-service | Coupling | Engine is event-driven and rule-bound; modules never pass accounts; 62-rule catalogue keeps behaviour in data |
+| Multi-currency rounding defects | Ledger imbalance | ADR-0005 golden files + property tests + DB balance trigger per currency |
+| Agent-generated code drifts from contracts | Integration breakage | Contract diff gate (ADR-0011), boundary tests, invariant suite (ADR-0010) |
+| Boundary erosion under delivery pressure | Unmaintainable monolith | CI enforcement before the third module exists (backlog P1-ARCH-01) |

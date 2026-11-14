@@ -1,0 +1,395 @@
+# UNIVERSAL ERP — Accounting Engine & Posting-Rule Design
+
+**Status:** Phase 0 design, ready for accounting review · **Version:** 1.0 · **Date:** 14 November 2026
+**Implements:** Master Specification §6, §7, §10, §16, §27.3, Addendum 2 · **Governed by:** ADR-0004, ADR-0005, ADR-0006, ADR-0009
+
+> **No statutory rate appears anywhere in this document.** Where an example needs tax arithmetic the rate is written **`r`** and the amount is expressed as arithmetic on `r`. VAT, supplementary duty, AIT/ATV, withholding-tax rates, thresholds and form numbers are supplied *exclusively* by the Bangladesh country pack (ADR-0013) after professional verification, and are marked `UNVERIFIED` until reviewed. Amounts shown are illustrative arithmetic, not a statement of Bangladeshi law.
+
+---
+
+## 1. Why this document comes first
+
+Every module in the product — procurement, sales, inventory, manufacturing, payroll, projects, R&D — is a producer of accounting facts. If the posting path is not fixed before those modules are written, each one invents its own journals and the subledgers stop reconciling. The design below is therefore the contract that the whole product codes against.
+
+Three properties are non-negotiable and are enforced physically, not by convention:
+
+1. **No unbalanced journal can exist in a committed state.** Enforced by a deferred constraint trigger; the application cannot bypass it.
+2. **Posted history is immutable.** Updates and deletes on posted vouchers raise at the database level; corrections are linked reversals.
+3. **Every amount is traceable to a source document, and every source document to its ledger impact** — in both directions, at any time.
+
+## 2. Domain model
+
+```
+Book (statutory|IFRS|management|tax) ──┐
+ChartOfAccounts ──► Account (hierarchical, typed, effective-dated)
+                                       │
+Company ──► FiscalCalendar ──► PostingPeriod ◄── PeriodState (soft/hard close, locked, archived)
+   │
+   ├──► JournalVoucher ──► JournalLine ──► DimensionValue[] (company, branch, cost centre,
+   │        │                              profit centre, project, R&D project, N user dims)
+   │        ├── source_document (polymorphic: module + document_id + document_no)
+   │        ├── reversal_of_id / reversed_by_id
+   │        └── posting_run_id (batch identity for reversibility of a whole run)
+   │
+   ├──► PostingRule (versioned, effective-dated, precedence-scored)
+   └──► Sequence (legal numbering, gap policy)
+```
+
+### 2.1 Core tables (abridged DDL intent)
+
+| Table | Purpose | Key invariants |
+|---|---|---|
+| `account` | Chart of accounts node | `account_type ∈ (ASSET, LIABILITY, EQUITY, REVENUE, EXPENSE, STATISTICAL)`; parent cannot be a leaf of a different type; effective-dated |
+| `book` | Parallel books | One statutory book per company; IFRS/management/tax optional; `posting_mode ∈ (PRIMARY, ADJUSTMENT)` |
+| `posting_period` | Period per company per module | No two open periods overlap for the same (company, module) |
+| `posting_rule` | Account determination | Versioned, effective-dated, specificity-scored, never changed in place |
+| `journal_voucher` | Voucher header | `status ∈ (DRAFT, SUBMITTED, APPROVED, POSTED, REVERSED, CANCELLED)`; `posted_at` immutable |
+| `journal_line` | Ledger line | `txn_amount`, `func_amount`, `group_amount` all `NUMERIC(20,6)`; exactly one of debit/credit non-zero; `SUM(debit)=SUM(credit)` per currency per voucher |
+| `dimension_value` | Analytic assignment | FK to dimension; no free text |
+| `subledger_item` | Open items (AP/AR/asset/tax/payroll/project) | Balance derived from the same events as the GL |
+| `reconciliation_snapshot` | Nightly + on-demand subledger↔GL proof | `difference = 0` required to render green |
+
+### 2.2 Why `journal_line` is normalised rather than document-shaped
+
+A document-shaped ledger (amounts living on the invoice) cannot answer "trial balance by dimension and period" without scanning every document table. The ledger is therefore a narrow, append-only, partitioned fact table — the one place in the product where denormalisation is refused. Reporting performance comes from partitions and materialised projections (§13), not from widening the ledger.
+
+## 3. The posting pipeline
+
+Only `AccountingService.post()` writes to the ledger (ADR-0004). Every module submits a **business event**, never accounts.
+
+```
+                 ┌─────────────────────────────────────────────────────────────┐
+PostingRequest ──►│ 1 Authorise   actor, tenant, company, module licence, SoD  │
+(business event, │ 2 Validate    document status, amounts, currencies, dates   │
+ source doc,     │ 3 Resolve     posting rules → candidate accounts           │
+ lines, dims)    │ 4 Build       balanced lines per book, per currency layer  │
+                 │ 5 Round       currency scale, line/tax/document policy     │
+                 │ 6 Period      per-company AND per-module period state      │
+                 │ 7 Number      sequence allocation (row lock)               │
+                 │ 8 Persist     voucher + lines + dimensions + outbox event  │
+                 │ 9 Commit      deferred constraint verifies balance         │
+                 └─────────────────────────────────────────────────────────────┘
+                                     │
+                     on any failure ──┴──► typed error, entire transaction rolled back
+```
+
+Stage rules:
+
+| Stage | Failure behaviour | Error code family |
+|---|---|---|
+| Authorise | Deny; no partial state | `AUTH-*` |
+| Validate | Reject with field-level errors | `POST-VAL-*` |
+| Resolve | **Fail closed** — an unresolved account is an error, never a fallback to a suspense account (fallbacks must be configured explicitly) | `POST-RULE-*` |
+| Build | Fail if any line lacks a company or an eligible dimension | `POST-DIM-*` |
+| Round | Fail if rounding residual cannot be absorbed by the configured rounding account | `POST-RND-*` |
+| Period | Fail closed on closed/locked period | `POST-PERIOD-*` |
+| Number | Deadlock-safe retry ×3, then fail | `POST-SEQ-*` |
+| Persist/Commit | Trigger raises on imbalance | `POST-BAL-*` |
+
+### 3.1 Simulation mode (the feature that makes the engine usable)
+
+`POST /api/v1/accounting/simulate` runs stages 1–5 and returns the exact lines that *would* be created, with the rule that matched each line and the rule's version. It is used by:
+
+- the posting-rule designer (live preview while editing a rule),
+- the document UI ("show me the entries"),
+- the automated rule test suite (every rule must have at least one simulation fixture),
+- AI assistants (ADR-0008: the Finance Assistant *may* simulate, and may *not* post).
+
+## 4. Posting-rule engine
+
+### 4.1 Rule shape
+
+```yaml
+posting_rule:
+  id: PR-BD-PUR-VAT-STD
+  version: 3
+  effective_from: 2026-07-01
+  effective_to: null
+  company: "*"                     # or a specific company id
+  book: STATUTORY
+  module: PRC
+  document_type: PURCHASE_BILL
+  business_transaction: SUPPLIER_INVOICE_POSTED
+  party_category: SUPPLIER_LOCAL_VAT_REGISTERED
+  product_category: TRADED_GOODS
+  tax_category: VAT_STANDARD_INPUT
+  warehouse: "*"
+  cost_element: "*"
+  dimension_predicates: []          # optional narrowing, e.g. rd_classification = CUSTOMER_FUNDED
+  specificity: 62                   # computed on save; see 4.2
+  lines:
+    - seq: 10
+      side: DEBIT
+      account_ref: INVENTORY_OR_EXPENSE     # logical account role, not a number
+      line_type: NET
+      description: "Goods received — {document_no} / {supplier_name}"
+    - seq: 20
+      side: DEBIT
+      account_ref: INPUT_VAT_RECOVERABLE
+      line_type: TAX
+      amount_basis: TAX_COMPONENT
+    - seq: 30
+      side: DEBIT
+      account_ref: INPUT_VAT_NON_RECOVERABLE
+      line_type: TAX
+      when: tax_component.recoverable == false
+    - seq: 40
+      side: CREDIT
+      account_ref: SUPPLIER_CONTROL
+      line_type: PAYABLE
+      due_date_basis: payment_term
+```
+
+**`account_ref` is a logical role, resolved to a real account by the company's account-determination map**, which is itself data (`account_determination(company, book, role, account_id)`). This is the mechanism that lets a Bangladesh trading company, a garment exporter and a hospital all use the same rule while posting to different charts of accounts. No account number may appear in application code; a CI grep fails the build on a literal chart-of-account code inside a module.
+
+### 4.2 Resolution algorithm and precedence
+
+Candidates are all rules matching `(company, book, module, document_type, business_transaction)` that are effective on the **document date** (not today's date).
+
+1. Filter by every non-`*` predicate; a rule with a predicate the transaction cannot satisfy is excluded.
+2. Rank by **specificity score** — `10 × (number of matched specific predicates)` + `5 × (is company-specific)` + `2 × (is warehouse-specific)`, computed on save and stored, so ranking is deterministic and visible in the UI.
+3. Break ties deterministically by `(effective_from DESC, version DESC, id ASC)`.
+4. If the winner produces an unresolvable account, **fail** with `POST-RULE-ACCOUNT-UNRESOLVED`. Do not fall through to a lower-specificity rule silently: a fall-through is how wrong accounts get posted for years.
+5. An explicit `fallback_rule` may be nominated per document type. It is a configuration act, audited, and appears in the rule-coverage report.
+
+### 4.3 Rule governance
+
+- Rules are **never edited in place**; a change creates a new version with a new `effective_from` and closes the previous version (`effective_to = new_from − 1 day`). Historical documents keep the rule version that was effective on their date, and the voucher stores `posting_rule_version_ids[]` for audit.
+- Every rule version requires approval by a role with `finance.posting_rules.approve` and is covered by at least one simulation fixture in CI.
+- A **rule-coverage report** lists every `(company, book, document_type, business_transaction, party_category, product_category, tax_category)` combination present in live data and flags any without a matching rule *before* it occurs — a "would have failed" report from shadow simulation.
+
+## 5. Three-currency mechanics
+
+Every line stores four amount pairs:
+
+| Field group | Meaning | Source |
+|---|---|---|
+| `txn_amount` + `txn_currency` | What the document said | source document |
+| `fx_rate`, `fx_rate_type`, `fx_rate_date` | Transaction → functional | rate table snapshot at document date (ADR-0005) |
+| `func_amount` | Company functional currency (BDT for BD entities) | `txn × rate`, rounded by currency policy |
+| `group_amount` + `group_rate` | Group reporting currency | functional → group rate at posting or translation policy |
+
+Rules:
+
+- The **balance constraint applies to all three layers separately**. A voucher may balance in BDT and be off by 0.01 in USD; that is a defect, and the engine resolves it with a configured FX rounding-difference line at build time, never by tolerance.
+- Rate snapshots are copied into the line; changing a rate table later never changes posted history.
+- Realised FX on settlement and unrealised FX revaluation read only from stored values. Revaluation produces a reversing-dated pair (revaluation + auto-reversal) in the open period.
+
+## 6. Worked postings (Bangladesh trading & distribution vertical slice)
+
+Notation: `V` = net value, `r` = tax rate resolved from a *verified* country-pack rule, `T = round(V × r)`.
+
+### 6.1 Goods receipt (GRN) — no invoice yet
+
+| # | Account role | Debit | Credit | Notes |
+|---|---|---|---:|---|
+| 10 | `INVENTORY_GOODS_RECEIVED_NOT_INVOICED` (GR/IR clearing) | V | | Stock enters the ledger at receipt |
+| 20 | `SUPPLIER_CONTROL` (provisional) | | V | Offset until invoiced |
+
+At goods receipt, **no input VAT is recognised** (the tax point has not occurred). Stock value and quantity enter the inventory subledger in the same transaction.
+
+### 6.2 Supplier bill for that receipt (3-way matched)
+
+| # | Account role | Debit | Credit |
+|---|---|---|---:|
+| 10 | `GR_IR_CLEARING` | V | |
+| 20 | `INPUT_VAT_RECOVERABLE` | T | |
+| 30 | `INPUT_VAT_NON_RECOVERABLE` (when the input is not recoverable) | T′ | |
+| 40 | `SUPPLIER_CONTROL` | | V + T |
+
+Price variance against the PO, if within tolerance, posts to `PURCHASE_PRICE_VARIANCE`; beyond tolerance the bill is blocked (matching workflow, `PRC-10`).
+
+### 6.3 Sales invoice (delivery-based, VAT on invoice)
+
+| # | Account role | Debit | Credit |
+|---|---|---|---:|
+| 10 | `TRADE_RECEIVABLE` | V + T | |
+| 20 | `REVENUE_TRADED_GOODS` | | V |
+| 30 | `OUTPUT_VAT_PAYABLE` (or `SD_PAYABLE`) | | T |
+
+### 6.4 Cost of goods sold at delivery (perpetual, moving average)
+
+| # | Account role | Debit | Credit |
+|---|---|---|---:|
+| 10 | `COGS_TRADED_GOODS` | C | |
+| 20 | `INVENTORY_FINISHED_GOODS` | | C |
+
+`C` is produced by the valuation engine (ADR-0004 §7) and must equal the stock-value-ledger movement to the paisa; the nightly reconciliation proves it.
+
+### 6.5 Customer receipt and bank reconciliation
+
+| # | Account role | Debit | Credit |
+|---|---|---|---:|
+| 10 | `BANK_MAIN` | amount | |
+| 20 | `TRADE_RECEIVABLE` | | amount |
+| 30 | `FX_REALISED_GAIN_LOSS` | diff | diff |
+
+The clearing of the receivable is an **open-item match**, not a balance adjustment: `subledger_item.cleared_by`. Partial, residual and write-off clears are distinct operations with distinct approval rules.
+
+### 6.6 Post-dated cheque received (PDC) — required for Bangladesh retail/trade reality
+
+| Step | Entry |
+|---|---|
+| Receive PDC | Dr `CHEQUES_IN_HAND_PDC` / Cr `TRADE_RECEIVABLE` |
+| Deposit on due date | Dr `CHEQUES_UNDER_COLLECTION` / Cr `CHEQUES_IN_HAND_PDC` |
+| Cleared | Dr `BANK_MAIN` / Cr `CHEQUES_UNDER_COLLECTION` |
+| Bounced | Dr `TRADE_RECEIVABLE` (+ `BANK_CHARGES`) / Cr `CHEQUES_UNDER_COLLECTION`; re-presentation creates a new cycle with a link to the original |
+
+Each state change is a document in the flow graph (ADR-0009), so the history of a bounced cheque is auditable end-to-end.
+
+### 6.7 Landed cost on import
+
+Landed cost components (freight, insurance, customs duty, AIT/ATV at import, clearing) are allocated by a configured driver (value / weight / volume / quantity / custom) and posted as an increment to stock value, not as period expense:
+
+| # | Account role | Debit | Credit |
+|---|---|---|---:|
+| 10 | `INVENTORY_LANDED_COST_CLEARING` | total landed | |
+| 20 | `CUSTOMS_DUTY_PAYABLE` / `AIT_PREPAID` / `ATV_PREPAID` / `CLEARING_EXPENSE` | | components |
+
+Then revaluation of the affected stock layers, with the valuation ledger updated in the same transaction. No statutory rate is embedded: HS-code duty, AIT and ATV come from the country pack rule set keyed by HS code and effective date.
+
+### 6.8 Payroll posting
+
+| # | Account role | Debit | Credit |
+|---|---|---|---:|
+| 10 | `SALARY_EXPENSE` (split by cost centre / department / R&D project) | gross | |
+| 20 | `PAYROLL_PAYABLE` | | net |
+| 30 | `PAYROLL_TAX_PAYABLE` | | tax |
+| 40 | `PF_EMPLOYEE_PAYABLE` / `PF_EMPLOYER_EXPENSE` | | contributions |
+| 50 | `WPPF_PAYABLE` (where applicable) | | computed |
+
+Payroll must never double-count: the timesheet/cost-allocation path and the payroll path are mutually exclusive by configuration, tested explicitly (`ENG` acceptance criterion "no duplicate payroll expense").
+
+### 6.9 R&D cost capture (dimension in action)
+
+A supplier invoice for prototype material, charged to `rd_project_id = RD-2026-014`:
+
+| # | Account role | Debit | Credit | Dimensions |
+|---|---|---|---:|---|
+| 10 | `RD_MATERIAL_EXPENSE` *(or `RD_CIP` if the approved policy profile is capitalise-on-criteria)* | V | | `rd_project_id`, `cost_center`, `company` |
+| 20 | `INPUT_VAT_RECOVERABLE` | T | | `rd_project_id` |
+| 30 | `SUPPLIER_CONTROL` | | V + T | `rd_project_id` |
+
+The engine does **not decide** whether to capitalise: it applies the project's approved `accounting_policy_profile` (ADR-0006). Changing that profile requires approval and is audited; the voucher records which profile was applied.
+
+### 6.10 Depreciation run
+
+| # | Account role | Debit | Credit |
+|---|---|---|---:|
+| 10 | `DEPRECIATION_EXPENSE` (by asset class / cost centre) | D | |
+| 20 | `ACCUMULATED_DEPRECIATION` (contra-asset) | | D |
+
+The run is a `posting_run` with an id; the whole run is reversible as one unit (reversal links preserved), which is what makes a re-run after a correction safe.
+
+### 6.11 Revenue recognition (IFRS 15) — deferred revenue release
+
+| # | Account role | Debit | Credit |
+|---|---|---|---:|
+| 10 | `CONTRACT_LIABILITY` | R | |
+| 20 | `REVENUE_SERVICES` | | R |
+
+`R` comes from the recognition schedule generated at contract inception (straight-line / daily / milestone / PoC), produced by the revenue-recognition engine (`FIN-27`), never typed by a user.
+
+## 7. Subledger and reconciliation design
+
+Each subledger owns its open items and a control account mapping. A nightly job (and an on-demand action with an audit record) computes:
+
+```
+control_balance(account, period)  vs  SUM(subledger_item.open_amount)  → difference must be 0.000000
+```
+
+| Subledger | Control account role | Reconciliation frequency | Blocks close? |
+|---|---|---|---|
+| AP | `SUPPLIER_CONTROL` | nightly + on demand | Yes |
+| AR | `TRADE_RECEIVABLE` | nightly + on demand | Yes |
+| Inventory | `INVENTORY_*` | after every valuation run | Yes |
+| Fixed assets | `ASSET_COST` / `ACCUM_DEPRECIATION` | per depreciation run | Yes |
+| Tax | `INPUT/OUTPUT_VAT` | per period | Yes |
+| Payroll | `PAYROLL_PAYABLE` and statutory liabilities | per payroll run | Yes |
+| Projects / R&D | project cost aggregates vs `project_id`/`rd_project_id` GL lines | nightly | Yes |
+
+A period cannot be hard-closed while any difference is non-zero (`POST-CLOSE-RECON`). The reconciliation view is drill-through: clicking a difference lists the contributing items with their source documents.
+
+## 8. Period control and close
+
+**Period states:** `OPEN → SOFT_CLOSED → HARD_CLOSED → LOCKED → ARCHIVED`, per company **and** per module, plus special periods (13th–16th) for audit adjustments per the specification.
+
+| Transition | Who | What it blocks | Reversible? |
+|---|---|---|---|
+| OPEN → SOFT_CLOSED | Finance manager | Ordinary postings; allows adjustments with a reason | Yes, with approval |
+| SOFT → HARD_CLOSED | Financial controller | All postings except `prior_period_posting` permission | Only by an authorised reopen (audited, reason required) |
+| HARD → LOCKED | CFO | Everything; statutory snapshot taken | No (reopen is a new period adjustment) |
+| → ARCHIVED | System, after retention window | — | No |
+
+**Close checklist** (`FIN-28`) is a template-driven, blocking checklist: bank reconciliations approved, subledger reconciliations zero, unposted documents triaged, accruals/prepayments run, FX revaluation posted, inventory valuation finalised, tax computed and reconciled to the VAT return, intercompany matched, depreciation run complete, R&D project costs reviewed, journal entries approved. Each item stores who signed it off and when; the checklist is the audit evidence.
+
+**Year-end:** P&L settlement to retained earnings, opening balances for the new year, comparative restatement handling, deferred-tax worksheet, and a report of every prior-period adjustment with its approval.
+
+## 9. Dimensions
+
+Mandatory on every line: `company_id`. Optional but validated: `branch_id`, `cost_center_id`, `profit_center_id`, `project_id`, `rd_project_id`, and up to N user-defined dimension values.
+
+- Dimension definitions are data (`dimension`, `dimension_value`, `dimension_hierarchy`), effective-dated.
+- Each dimension declares `required_for` (document types), `balancing` (must balance within the value, e.g. intercompany), and `hierarchy` (for roll-up reporting).
+- Values must be eligible for the company and the document date; a wrong company/value pair is a posting error.
+- Free-text analytic tags are prohibited (spec Addendum 2); the only free text on a line is the description.
+
+## 10. Seed rule catalogue for the vertical slice
+
+The P2–P4 slice needs the rules below (each with simulation fixtures and an owner):
+
+| Rule family | Business transactions | Approx. rules |
+|---|---|---:|
+| Purchase | requisition (memo), PO commitment, GRN, GR/IR, supplier bill, price variance, purchase return, debit note | 14 |
+| Sales | quotation (memo), order commitment, delivery, invoice, sales return, credit note, advance received | 12 |
+| Cash & bank | receipt, payment, contra, bank charge, interest, PDC cycle (4 states), bounced cheque | 11 |
+| Inventory | receipt, issue, transfer, adjustment (+/−), revaluation, landed cost, stock count variance | 9 |
+| Tax | input/output VAT, SD, non-recoverable, AIT/ATV at import, withholding on supplier payment | 8 |
+| Period-end | accrual, prepayment, depreciation, FX revaluation, reclassification, closing entry | 8 |
+| **Total** | | **62** |
+
+Delivering a rule family is not "a configuration task" in the plan: each rule is designed, approved by an accountant, given a fixture, and tested. Estimate: ~1.5 days per rule including review.
+
+## 11. Immutability and correction
+
+- Posted voucher: `UPDATE`/`DELETE` blocked by trigger, except `reversed_by_id` and `reversed_at`.
+- Reversal is a first-class operation: creates a mirror voucher with `reversal_of_id` set, same dimensions, negated amounts, a reason code, an actor, and the original's source document link. Both remain visible forever.
+- Correction of a *source document* (e.g. an invoice) never edits the posted voucher: it creates a credit note or a reversal + new invoice, preserving the document-flow chain.
+- A "delete" in the UI is always either a delete of an unposted draft or a reversal of a posted document; there is no third behaviour.
+
+## 12. Error and exception handling
+
+Every rejection is typed, stable and translated: `POST-BAL-UNBALANCED`, `POST-PERIOD-CLOSED`, `POST-RULE-ACCOUNT-UNRESOLVED`, `POST-DIM-INELIGIBLE`, `POST-FX-RATE-MISSING`, `POST-RATE-UNVERIFIED`, `RD-PROJECT-CLOSED`, `SEQ-GAP-DETECTED`, `RECON-DIFFERENCE`. Clients and AI tools switch on the code, never the message. Each code maps to a documented remedy in the operations runbook.
+
+## 13. Performance and scale
+
+| Concern | Design | Target (to be proven by load test) |
+|---|---|---|
+| Posting throughput | Single transaction per document; sequence row lock only for the numbering step | ≥ 200 vouchers/s sustained; p95 posting latency < 120 ms |
+| Ledger size | `journal_line` partitioned by `RANGE (posting_date)` monthly, sub-partitioned by `HASH (tenant_id)` for large tenants | 100M lines/tenant with p95 TB query < 2 s |
+| Trial balance | Materialised `gl_balance` projection by (account, period, dimension) refreshed on posting via outbox | p95 < 400 ms |
+| Statements | Read from projections, never from `journal_line` scans | P&L/BS render < 1.5 s |
+| Reporting isolation | Analytics replica fed by logical replication; heavy reports routed there | No analytical query on the OLTP primary |
+
+## 14. Test obligations (evidence-producing)
+
+1. **Balance invariant** — property test: 10,000 random documents, every voucher balanced in all three currencies; DB trigger proven to fire when the service is bypassed.
+2. **Immutability** — direct SQL `UPDATE`/`DELETE` on posted rows must raise.
+3. **Rule resolution** — for each of the 62 seed rules: a fixture, a specificity test and an "ambiguous tie breaks deterministically" test.
+4. **Reversal** — reversal of a reversal, reversal across periods, reversal of a depreciation run; balances return exactly.
+5. **Period control** — backdated posting into soft-closed (allowed with reason), hard-closed (blocked), locked (blocked), prior-period permission (allowed, audited).
+6. **Reconciliation** — inject a deliberate subledger drift, prove the check fails and close is blocked.
+7. **Currency** — 3-currency triangles, rate missing, rate override approval, revaluation and auto-reversal.
+8. **Golden files** — trial balance, P&L, balance sheet, cash flow for a scripted month of trading, expected values prepared independently by an accountant.
+9. **Concurrency** — 50 parallel postings on one sequence: no gaps, no duplicates; 50 parallel stock issues on one item: no negative stock, valuation exact.
+10. **Cross-tenant** — posting with a foreign `company_id` fails at RLS, not at validation.
+
+## 15. Open questions for the accounting reviewer
+
+| # | Question | Why it matters | Default if unanswered |
+|---|---|---|---|
+| AQ-1 | Confirm the statutory COA template shape for a Bangladeshi trading company (account ranges, required schedules). | Determines the BD COA template and statement mapping. | Use a generic IFRS-aligned template, flagged `UNVERIFIED`. |
+| AQ-2 | Input VAT recoverability rules for the target customer segment (partial exemption?). | Drives the non-recoverable line and the VAT return reconciliation. | Default to full recoverability, configurable per tax code. |
+| AQ-3 | Rounding convention used in Bangladeshi VAT invoices (line vs document). | Golden files and statutory form totals. | Document-level rounding, per-line stored. |
+| AQ-4 | Whether the target segment requires AIT/ATV at import as prepaid tax asset accounts or expense. | Affects landed cost and the tax reconciliation. | Prepaid tax asset, released per the pack's rule. |
+| AQ-5 | WPPF applicability thresholds for the pilot customer. | Payroll posting and statutory liability. | Not enabled until verified. |
