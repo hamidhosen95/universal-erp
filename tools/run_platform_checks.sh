@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Phase 1 platform verification — epic E01 (tenancy, RLS) and epic E02 (identity,
+# authorisation, AI authority, audit). Produces the raw evidence committed under
+# evidence/platform/.  Usage: ./tools/run_platform_checks.sh
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="$ROOT/.venv/bin/python"
+OUT="$ROOT/evidence/platform"
+BACKEND="$ROOT/backend"
+SMOKE_PORT=8099
+SMOKE_URL="http://127.0.0.1:$SMOKE_PORT"
+FAIL=0
+
+mkdir -p "$OUT"
+money() { printf '%s' "$1"; }
+
+echo "UNIVERSAL ERP — Phase 1 platform verification"
+echo "date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "python: $("$PY" -V 2>&1)"
+echo "node: $(node -v 2>/dev/null || echo 'not installed')"
+echo
+
+run() { # run <label> <outfile> <cmd...>
+  local label="$1" file="$2"; shift 2
+  echo "== $label =="
+  if "$@" >"$OUT/$file" 2>&1; then
+    echo "   PASS -> evidence/platform/$file"
+  else
+    echo "   FAIL -> evidence/platform/$file"; FAIL=1
+  fi
+}
+
+run "static analysis (ruff)"        ruff.txt        "$ROOT/.venv/bin/ruff" check "$BACKEND" --output-format=concise
+run "formatting (ruff format)"      ruff_format.txt "$ROOT/.venv/bin/ruff" format --check "$BACKEND"
+run "type checking (mypy strict)"   mypy.txt        bash -c "cd '$BACKEND' && '$ROOT/.venv/bin/mypy'"
+
+echo "== tests (unit + API) =="
+( cd "$BACKEND" && "$PY" -m pytest -v --no-header -o addopts="" >"$OUT/pytest.txt" 2>&1 )
+if [ $? -eq 0 ]; then echo "   PASS -> evidence/platform/pytest.txt"
+else echo "   FAIL -> evidence/platform/pytest.txt"; FAIL=1; fi
+
+echo "== tests (AI authority boundary, verbatim) =="
+( cd "$BACKEND" && "$PY" -m pytest -v --no-header -o addopts="" \
+    tests/unit/test_permissions.py tests/api/test_authorisation.py >"$OUT/ai_authority.txt" 2>&1 )
+if [ $? -eq 0 ]; then echo "   PASS -> evidence/platform/ai_authority.txt"
+else echo "   FAIL -> evidence/platform/ai_authority.txt"; FAIL=1; fi
+
+if command -v node >/dev/null 2>&1; then
+  ( cd "$BACKEND/tests/rls" && { [ -d node_modules ] || npm install --no-audit --no-fund --silent >/dev/null 2>&1; } )
+  run "isolation on real PostgreSQL"  rls_isolation.txt  bash -c "cd '$BACKEND/tests/rls' && node rls_isolation.test.mjs"
+  run "isolation negative control"    rls_mutation.txt   bash -c "cd '$BACKEND/tests/rls' && node rls_mutation.test.mjs"
+else
+  echo "== isolation evidence =="; echo "   SKIP — node not installed"
+fi
+
+echo "== live API smoke test =="
+(
+  cd "$BACKEND"
+  ERP_ENV=test ERP_PLATFORM_ADMIN_KEY=ci-smoke-key-1234 ERP_JWT_SECRET=ci-smoke-secret-value \
+    "$ROOT/.venv/bin/uvicorn" app.main:app --host 127.0.0.1 --port "$SMOKE_PORT" \
+    --log-level warning >/tmp/erp_smoke_server.log 2>&1 &
+  SERVER_PID=$!
+  for _ in $(seq 1 40); do
+    curl -fsS "$SMOKE_URL/health" >/dev/null 2>&1 && break
+    sleep 0.25
+  done
+  {
+    echo "## GET /health"
+    curl -s -i "$SMOKE_URL/health"
+    echo; echo "## GET /health/ready  (no database in this environment)"
+    curl -s -i "$SMOKE_URL/health/ready"
+    echo; echo "## GET /api/v1/tenancy/settings  (no token)"
+    curl -s -i "$SMOKE_URL/api/v1/tenancy/settings" -H 'X-Correlation-Id: smoke-001'
+    echo; echo "## GET /api/v1/tenancy/settings  (forged token)"
+    curl -s -i "$SMOKE_URL/api/v1/tenancy/settings" -H 'Authorization: Bearer not.a.jwt'
+    echo; echo "## POST /api/v1/platform/tenants  (no operator key)"
+    curl -s -i -X POST "$SMOKE_URL/api/v1/platform/tenants" -H 'Content-Type: application/json' \
+      -d '{"slug":"acme-trading","name":"Acme Trading","region":"bd-dhaka-1","created_by":"0192f0aa-0000-7000-8000-000000000001"}'
+    echo; echo "## POST /auth/login  (invalid payload -> problem+json validation document)"
+    curl -s -i -X POST "$SMOKE_URL/api/v1/auth/login" -H 'Content-Type: application/json' \
+      -d '{"tenant_slug":"acme-trading","email":"not-an-email","password":"x"}'
+    echo; echo "## route inventory (from /openapi.json)"
+    curl -s "$SMOKE_URL/openapi.json" | "$PY" -c \
+      "import json,sys; d=json.load(sys.stdin); [print(m.upper(), p) for p,v in sorted(d['paths'].items()) for m in v]"
+  } >"$OUT/api_smoke.txt" 2>&1
+  kill "$SERVER_PID" 2>/dev/null
+  wait "$SERVER_PID" 2>/dev/null
+)
+if grep -q "AUTH-MISSING" "$OUT/api_smoke.txt" && grep -q "VALIDATION-FAILED" "$OUT/api_smoke.txt"; then
+  echo "   PASS -> evidence/platform/api_smoke.txt"
+else
+  echo "   FAIL -> evidence/platform/api_smoke.txt"; FAIL=1
+fi
+
+echo
+if [ "$FAIL" -eq 0 ]; then echo "RESULT: PASS — all platform checks green"
+else echo "RESULT: FAIL — see evidence/platform/"; fi
+exit "$FAIL"

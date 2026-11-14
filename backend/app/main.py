@@ -1,0 +1,67 @@
+"""ASGI application factory (ADR-0002: one deployable, many bounded contexts)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+
+from app import __version__
+from app.platform.api.health import router as health_router
+from app.platform.audit.api import router as audit_router
+from app.platform.config import get_settings
+from app.platform.db.engine import dispose_engines, init_engines
+from app.platform.errors import (
+    AppError,
+    app_error_handler,
+    correlation_id,
+    unhandled_error_handler,
+    validation_error_handler,
+)
+from app.platform.identity.api import router as identity_router
+from app.platform.tenancy.api import router as tenancy_router
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    init_engines(get_settings())
+    try:
+        yield
+    finally:
+        dispose_engines()
+
+
+def create_app() -> FastAPI:
+    settings = get_settings()
+    app = FastAPI(
+        title="UNIVERSAL ERP API",
+        version=__version__,
+        description=(
+            "Accounting-first ERP platform. Phase 1: tenancy, identity, authorisation "
+            "and audit. No ERP business function is implemented yet."
+        ),
+        lifespan=lifespan,
+        docs_url="/docs" if not settings.is_production else None,
+        redoc_url=None,
+    )
+
+    @app.middleware("http")
+    async def _correlation(request: Request, call_next):  # type: ignore[no-untyped-def]
+        request.state.correlation_id = correlation_id(request)
+        response = await call_next(request)
+        response.headers["X-Correlation-Id"] = request.state.correlation_id
+        return response
+
+    app.add_exception_handler(AppError, app_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(Exception, unhandled_error_handler)
+    app.include_router(health_router)
+    app.include_router(tenancy_router, prefix=settings.api_prefix)
+    app.include_router(identity_router, prefix=settings.api_prefix)
+    app.include_router(audit_router, prefix=settings.api_prefix)
+    return app
+
+
+app = create_app()

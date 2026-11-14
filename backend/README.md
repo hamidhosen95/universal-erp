@@ -1,0 +1,118 @@
+# UNIVERSAL ERP — platform backend
+
+Phase 1: **E01** tenancy and row-level-security isolation, **E02** identity,
+authorisation, the AI-authority boundary and the audit trail.
+
+This is platform plumbing. **No ERP business function exists yet** and nothing here is
+`PRODUCTION_READY`.
+
+## What it does
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `GET /health` | none | liveness |
+| `GET /health/ready` | none | readiness — database reachable, platform schema present |
+| `POST /api/v1/auth/login` | credentials | exchange email + password for tokens |
+| `POST /api/v1/auth/refresh` | refresh token | rotate a single-use refresh token |
+| `POST /api/v1/auth/logout` | refresh token | revoke a refresh token |
+| `POST /api/v1/auth/change-password` | token | change password, end other sessions |
+| `GET /api/v1/auth/me` | token | the authenticated caller |
+| `GET /api/v1/tenancy/settings` | token + `tenancy.tenant.read` | tenant settings, read under RLS |
+| `PATCH /api/v1/tenancy/settings/{key}` | token + `tenancy.settings.write` (human only) | change a setting, audited |
+| `GET/POST /api/v1/identity/users` | token + `identity.user.read/manage` | users, roles, AI service identities |
+| `POST /api/v1/identity/users/{id}/roles` | token + `identity.user.manage` | grant a role |
+| `DELETE /api/v1/identity/users/{id}/roles/{code}` | token + `identity.user.manage` | revoke a role |
+| `GET /api/v1/identity/roles`, `/permissions` | token + `identity.role.read` | role and permission catalogue |
+| `GET /api/v1/audit/events` | token + `audit.event.read` | the tenant's audit trail |
+| `POST/GET /api/v1/platform/tenants` | platform admin key | provision and list tenants |
+| `POST /api/v1/platform/tenants/{id}/bootstrap-owner` | platform admin key | first owner + one-time password |
+| `POST /api/v1/platform/tenants/{id}/suspend|activate|terminate` | platform admin key | tenant lifecycle |
+
+Interactive docs: run the app and open `/docs` (disabled when `ERP_ENV` is `staging`/`prod`).
+
+## Run it
+
+```bash
+python3 -m venv .venv                                  # from the repository root
+.venv/bin/pip install -r backend/requirements-dev.txt
+cd backend
+ERP_PLATFORM_ADMIN_KEY=local-dev-key ERP_JWT_SECRET=local-dev-secret \
+  ../.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+```
+
+A PostgreSQL server is required for anything that touches data. With no database the app
+starts and reports `{"status": "unavailable"}` at `/health/ready` — it does not pretend
+to be ready.
+
+## Configuration
+
+Environment only, prefix `ERP_`. Defaults are development values and the settings object
+**refuses to start in staging/prod** with development secrets in place.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `ERP_ENV` | `dev` | `dev` \| `test` \| `staging` \| `prod` |
+| `ERP_DATABASE_URL` | localhost/`app_rw` | runtime role — subject to RLS |
+| `ERP_DATABASE_ADMIN_URL` | localhost/`app_ddl` | DDL/provisioning role — BYPASSRLS |
+| `ERP_PLATFORM_ADMIN_KEY` | dev value | operator key (min 8 chars) |
+| `ERP_JWT_SECRET` | dev value | token signing key (min 16 chars) |
+| `ERP_ACCESS_TOKEN_TTL_SECONDS` | `900` | short-lived access tokens |
+| `ERP_REFRESH_TOKEN_TTL_SECONDS` | `43200` | refresh window |
+| `ERP_LOGIN_MAX_ATTEMPTS` | `5` | failed logins before a temporary lock |
+
+## Layout
+
+```
+app/platform/config.py           settings, two database identities, environment guardrails
+app/platform/ids.py              UUIDv7 (RFC 9562), monotonic within a millisecond
+app/platform/errors.py           RFC 9457 problem+json, stable error codes
+app/platform/db/                 engines, tenant context, canonical-SQL migrations
+app/platform/tenancy/            tenant registry, settings, lifecycle
+app/platform/identity/           passwords, tokens, permission catalogue, users, roles
+app/platform/audit/              append-only audit trail
+app/platform/api/deps.py         authentication and authorisation guards (one place)
+sql/                             canonical schema, roles, RLS policies, triggers, seeds
+migrations/                      Alembic revisions over that SQL
+tests/unit|api|integration       pytest suites (integration needs a live PostgreSQL)
+tests/rls/                       isolation evidence harness (node + PGlite = real PostgreSQL)
+```
+
+## How authorisation works
+
+1. A route declares `Depends(require_permission("identity.user.manage"))`.
+2. The guard verifies the bearer token, then **re-reads the tenant, the user, the roles and
+   the permissions from the database** — a revoked role takes effect on the next request.
+3. If the caller is an AI actor and the permission is human-only, the request is refused
+   with `AUTH-AI-DENIED` before it reaches the service.
+4. The database holds the same rule: a trigger refuses to grant a human-only permission to
+   an AI identity, so the boundary survives an application bug.
+
+## Changing the schema
+
+1. Edit or add a file in `backend/sql/` (idempotent).
+2. Add an Alembic revision naming the file.
+3. Update the ORM mapping; `tests/unit/test_schema_model_drift.py` fails if they disagree.
+4. Every new tenant table needs `ENABLE` **and** `FORCE ROW LEVEL SECURITY` plus a policy —
+   the same test enforces it.
+
+## Verifying
+
+```bash
+cd backend
+../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
+../.venv/bin/mypy
+../.venv/bin/python -m pytest                     # 98 passed, 7 skipped without a database
+cd tests/rls && npm install && npm test           # isolation + negative control
+```
+
+Or everything at once from the repository root: `./tools/run_platform_checks.sh`.
+
+## Honest status
+
+* **Proven:** tenant isolation (fail-closed, real engine), the AI authority boundary
+  (three layers, including the database), audit immutability, token verification,
+  password hashing, the error contract, strict typing, lint and the live HTTP surface.
+* **Not proven here:** the 7 live-PostgreSQL integration tests (no server in this
+  environment; CI runs them against PostgreSQL 16 with the runtime role).
+* **Not implemented:** every ERP business function, SSO/OIDC federation, MFA, email
+  delivery, the ops console, and per-tenant encryption keys.

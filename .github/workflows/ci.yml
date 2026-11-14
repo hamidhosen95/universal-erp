@@ -1,0 +1,108 @@
+name: CI
+
+# Gates from ADR-0010. Nothing merges to main unless static analysis, unit/API tests,
+# the isolation evidence suites and the live-PostgreSQL integration suite are green.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  static-and-unit:
+    name: Static analysis + unit/API tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-dev.txt
+      - name: Ruff (lint)
+        working-directory: backend
+        run: ruff check . --output-format=concise
+      - name: Ruff (format)
+        working-directory: backend
+        run: ruff format --check .
+      - name: Mypy (strict)
+        working-directory: backend
+        run: mypy
+      - name: Pytest (unit + API; integration tests skip without a database)
+        working-directory: backend
+        run: python -m pytest -v
+
+  isolation-evidence:
+    name: Isolation + AI authority on real PostgreSQL
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install evidence harness
+        working-directory: backend/tests/rls
+        run: npm install --no-audit --no-fund
+      - name: Isolation suite (canonical DDL, fail-closed proof)
+        working-directory: backend/tests/rls
+        run: node rls_isolation.test.mjs
+      - name: Negative control (harness must detect a leak)
+        working-directory: backend/tests/rls
+        run: node rls_mutation.test.mjs
+
+  postgres-integration:
+    name: Integration tests on PostgreSQL 16
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: universal_erp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      # superuser: migrations and provisioning
+      ERP_TEST_DATABASE_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/universal_erp
+      # runtime role: subject to RLS (the fixture grants it LOGIN on the scratch database)
+      ERP_TEST_DATABASE_URL: postgresql+psycopg://app_rw:app_rw@localhost:5432/universal_erp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-dev.txt
+      - name: Apply migrations (Alembic over the canonical SQL)
+        working-directory: backend
+        env:
+          ERP_DATABASE_ADMIN_URL: ${{ env.ERP_TEST_DATABASE_ADMIN_URL }}
+        run: |
+          alembic upgrade head
+          # The runtime role needs a password-authenticated login on this scratch database.
+          python - <<'PY'
+          from sqlalchemy import create_engine
+          engine = create_engine("${{ env.ERP_TEST_DATABASE_ADMIN_URL }}")
+          with engine.begin() as conn:
+              conn.exec_driver_sql("ALTER ROLE app_rw LOGIN PASSWORD 'app_rw'")
+          PY
+      - name: Integration tests
+        working-directory: backend
+        run: python -m pytest tests/integration -v

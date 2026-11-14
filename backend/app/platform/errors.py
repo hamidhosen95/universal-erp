@@ -1,0 +1,185 @@
+"""Error contract (ADR-0011 §5): RFC 9457 problem+json with a stable machine code.
+
+Clients, integrations and AI tools switch on `code`; they must never parse
+`detail`. Every code here is part of the public contract.
+"""
+
+from __future__ import annotations
+
+import uuid
+from enum import StrEnum
+from typing import Any
+
+from fastapi import Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict
+
+PROBLEM_JSON = "application/problem+json"
+
+
+class ErrorCode(StrEnum):
+    """Stable error codes. Adding one is a contract change (ADR-0011)."""
+
+    # --- authentication ---------------------------------------------------
+    AUTH_MISSING = "AUTH-MISSING"
+    AUTH_INVALID = "AUTH-INVALID"
+    AUTH_TOKEN_EXPIRED = "AUTH-TOKEN-EXPIRED"
+    AUTH_TOKEN_INVALID = "AUTH-TOKEN-INVALID"
+    AUTH_CREDENTIALS_INVALID = "AUTH-CREDENTIALS-INVALID"
+    AUTH_ACCOUNT_LOCKED = "AUTH-ACCOUNT-LOCKED"
+    AUTH_AI_DENIED = "AUTH-AI-DENIED"
+    # --- authorisation ----------------------------------------------------
+    AUTH_FORBIDDEN = "AUTH-FORBIDDEN"
+    ROLE_UNKNOWN = "ROLE-UNKNOWN"
+    # --- tenancy ----------------------------------------------------------
+    TENANT_REQUIRED = "TENANT-REQUIRED"
+    TENANT_UNKNOWN = "TENANT-UNKNOWN"
+    TENANT_HEADER_FORBIDDEN = "TENANT-HEADER-FORBIDDEN"
+    TENANT_NOT_ACTIVE = "TENANT-NOT-ACTIVE"
+    # --- validation -------------------------------------------------------
+    VALIDATION_FAILED = "VALIDATION-FAILED"
+    SLUG_INVALID = "SLUG-INVALID"
+    EMAIL_INVALID = "EMAIL-INVALID"
+    # --- lifecycle / conflicts -------------------------------------------
+    TENANT_SLUG_TAKEN = "TENANT-SLUG-TAKEN"
+    TENANT_ISOLATION_MODE_INVALID = "TENANT-ISOLATION-MODE-INVALID"
+    TENANT_TRANSITION_INVALID = "TENANT-TRANSITION-INVALID"
+    USER_UNKNOWN = "USER-UNKNOWN"
+    USER_EMAIL_TAKEN = "USER-EMAIL-TAKEN"
+    NOT_FOUND = "NOT-FOUND"
+    CONFLICT = "CONFLICT"
+    RATE_LIMITED = "RATE-LIMITED"
+    INTERNAL = "INTERNAL"
+
+
+_STATUS_BY_CODE: dict[ErrorCode, int] = {
+    ErrorCode.AUTH_MISSING: 401,
+    ErrorCode.AUTH_INVALID: 401,
+    ErrorCode.AUTH_TOKEN_EXPIRED: 401,
+    ErrorCode.AUTH_TOKEN_INVALID: 401,
+    ErrorCode.AUTH_CREDENTIALS_INVALID: 401,
+    ErrorCode.AUTH_ACCOUNT_LOCKED: 423,
+    ErrorCode.AUTH_AI_DENIED: 403,
+    ErrorCode.AUTH_FORBIDDEN: 403,
+    ErrorCode.ROLE_UNKNOWN: 422,
+    ErrorCode.TENANT_REQUIRED: 400,
+    ErrorCode.TENANT_UNKNOWN: 404,
+    ErrorCode.TENANT_HEADER_FORBIDDEN: 400,
+    ErrorCode.TENANT_NOT_ACTIVE: 403,
+    ErrorCode.VALIDATION_FAILED: 422,
+    ErrorCode.SLUG_INVALID: 422,
+    ErrorCode.EMAIL_INVALID: 422,
+    ErrorCode.TENANT_SLUG_TAKEN: 409,
+    ErrorCode.TENANT_ISOLATION_MODE_INVALID: 422,
+    ErrorCode.TENANT_TRANSITION_INVALID: 409,
+    ErrorCode.USER_UNKNOWN: 404,
+    ErrorCode.USER_EMAIL_TAKEN: 409,
+    ErrorCode.NOT_FOUND: 404,
+    ErrorCode.CONFLICT: 409,
+    ErrorCode.RATE_LIMITED: 429,
+    ErrorCode.INTERNAL: 500,
+}
+
+
+class Problem(BaseModel):
+    """RFC 9457 problem document."""
+
+    model_config = ConfigDict(extra="allow")
+
+    type: str = "about:blank"
+    title: str
+    status: int
+    detail: str | None = None
+    instance: str | None = None
+    code: str
+    correlation_id: str
+    errors: list[dict[str, Any]] | None = None
+
+
+class AppError(Exception):
+    """A deliberately raised, contract-bearing error."""
+
+    def __init__(
+        self,
+        code: ErrorCode,
+        detail: str,
+        *,
+        status: int | None = None,
+        title: str | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        self.code = code
+        self.detail = detail
+        self.status = status or _STATUS_BY_CODE.get(code, 500)
+        self.title = title or code.name.replace("_", " ").title()
+        self.extra = extra or {}
+        super().__init__(f"{code}: {detail}")
+
+
+def _problem_response(problem: Problem) -> JSONResponse:
+    return JSONResponse(
+        status_code=problem.status,
+        media_type=PROBLEM_JSON,
+        content=problem.model_dump(exclude_none=True),
+    )
+
+
+def correlation_id(request: Request) -> str:
+    """The correlation id for this request.
+
+    Order of preference: the value the middleware already established, then the
+    caller-supplied header, then a fresh id. The middleware echoes whatever this
+    returns as an ``X-Correlation-Id`` response header, so an error body and the
+    response header always agree.
+    """
+    existing = getattr(request.state, "correlation_id", None)
+    if existing:
+        return str(existing)
+    value = request.headers.get("X-Correlation-Id") or str(uuid.uuid4())
+    request.state.correlation_id = value
+    return value
+
+
+async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+    problem = Problem(
+        type=f"https://errors.universal-erp.example/{exc.code}",
+        title=exc.title,
+        status=exc.status,
+        detail=exc.detail,
+        instance=str(request.url.path),
+        code=str(exc.code),
+        correlation_id=correlation_id(request),
+        errors=[exc.extra] if exc.extra else None,
+    )
+    return _problem_response(problem)
+
+
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    problem = Problem(
+        type=f"https://errors.universal-erp.example/{ErrorCode.VALIDATION_FAILED}",
+        title="Request validation failed",
+        status=422,
+        detail="One or more fields are invalid.",
+        instance=str(request.url.path),
+        code=str(ErrorCode.VALIDATION_FAILED),
+        correlation_id=correlation_id(request),
+        errors=[
+            {"loc": list(e.get("loc", [])), "msg": e.get("msg", ""), "type": e.get("type", "")}
+            for e in exc.errors()
+        ],
+    )
+    return _problem_response(problem)
+
+
+async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    # Never leak internals to the client; the correlation id ties it to the log line.
+    problem = Problem(
+        title="Internal error",
+        status=500,
+        detail="An unexpected error occurred. Quote the correlation id when contacting support.",
+        instance=str(request.url.path),
+        code=str(ErrorCode.INTERNAL),
+        correlation_id=correlation_id(request),
+    )
+    return _problem_response(problem)
