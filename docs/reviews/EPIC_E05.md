@@ -26,7 +26,7 @@
 | Reconciliation | `GET /finance/ar/reconciliation`, `ar.reconcile()` | Subledger open total versus the control account's ledger balance, computed two different ways. A difference is a **refusal** (`FIN-AR-UNRECONCILED`), and the aging report will not print while it stands |
 | Aging report | `GET /finance/ar/aging`, `ar.age()` | Per-party buckets by **due date**, with the tenant's own edges; an item not yet due sits in the first bucket rather than in a negative one |
 | API | 14 new routes (52 finance routes in total) | parties (list/create/amend), control (read/declare), buckets (read/set), documents (create/replace/list/read/post), allocations, aging, reconciliation |
-| Guard rails | 15 new `FIN-*` codes (82 in total) | `FIN-PARTY-*`, `FIN-AR-CONTROL-*`, `FIN-AR-DOCUMENT-*`, `FIN-AR-LINE-INVALID`, `FIN-AR-IMMUTABLE`, `FIN-AR-OVER-ALLOCATED`, `FIN-AR-ALLOCATION-INVALID`, `FIN-AR-AGING-INVALID`, `FIN-AR-UNRECONCILED` |
+| Guard rails | 14 new `FIN-*` codes (79 in total) | `FIN-PARTY-*`, `FIN-AR-CONTROL-*`, `FIN-AR-DOCUMENT-*`, `FIN-AR-LINE-INVALID`, `FIN-AR-IMMUTABLE`, `FIN-AR-OVER-ALLOCATED`, `FIN-AR-ALLOCATION-INVALID`, `FIN-AR-AGING-INVALID`, `FIN-AR-UNRECONCILED` |
 | Permissions | 7 new (`finance.party.read/manage`, `finance.ar.read/draft/post/settle/manage`) | Drafting is delegable; posting a document, settling it with money and declaring the control account are human-only (ADR-0008) |
 
 ## 2. What is working
@@ -92,7 +92,7 @@
 | Tenant isolation, unchanged (`rls_isolation.test.mjs`) | **46 assertions passed** |
 | Migration chain on an empty database | **`0001 → 0007`**, six tables RLS-enabled **and forced**, one policy each, no `DELETE` on party/document/allocation, 10 guard triggers |
 | Downgrade guard | `alembic downgrade 0006` refuses without `ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1` |
-| ruff / ruff format / mypy strict | clean, 65 files formatted, **39 modules** type-checked |
+| ruff / ruff format / mypy strict | clean, 72 files formatted, **39 modules** type-checked |
 | Live API smoke | **75 routes** (52 under `/api/v1/finance`) |
 
 Nothing failed at the end of the run. What failed **during** the build is in §8; the interesting
@@ -148,7 +148,7 @@ scope and the email provider.
 | AR documents + posting + open items | 1 week | 1.25 week (the posting-through-the-engine seam and `update_document` took longer than planned) |
 | Settlements + allocations | 0.5 week | 0.5 week |
 | Aging + reconciliation + close step | 0.5 week | 0.5 week (no close step was added — see D-40) |
-| Evidence, docs, review record | 0.5 week | 0.75 week (five harnesses, 97 new tests) |
+| Evidence, docs, review record | 0.5 week | 0.75 week (five new harnesses, 91 new tests) |
 | **Total** | **2.5–3 weeks ≈ $18k** | **≈ 3.5 weeks ≈ $21k** |
 
 Programme total remains **≈ $580k / 14 months** for v1.0. The overrun is the honest cost of the
