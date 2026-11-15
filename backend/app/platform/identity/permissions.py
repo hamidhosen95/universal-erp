@@ -40,6 +40,12 @@ class Permission(StrEnum):
     AR_POST = "finance.ar.post"
     AR_SETTLE = "finance.ar.settle"
     AR_MANAGE = "finance.ar.manage"
+    # --- payables (epic E06) ---------------------------------------------
+    AP_READ = "finance.ap.read"
+    AP_DRAFT = "finance.ap.draft"
+    AP_POST = "finance.ap.post"
+    AP_PAY = "finance.ap.pay"
+    AP_MANAGE = "finance.ap.manage"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -65,6 +71,12 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         Permission.AR_POST,
         Permission.AR_SETTLE,
         Permission.AR_MANAGE,
+        # ADR-0008 for payables: a machine may read a photographed bill into a draft — that is the
+        # one genuinely valuable AI task in AP — and may never post it, pay it, or create the
+        # supplier it is paid to.
+        Permission.AP_POST,
+        Permission.AP_PAY,
+        Permission.AP_MANAGE,
     }
 )
 

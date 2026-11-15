@@ -5,12 +5,16 @@ authorisation, the AI-authority boundary and the audit trail, **E04** the accoun
 chart of accounts, one posting engine, an immutable ledger, fiscal periods and the R&D
 dimension — **E04b** statements, period close and opening balances, **E04c** the statement of
 changes in equity, the indirect cash-flow statement, comparatives and drill-down, **E04d**
-the notes, schedules and the complete statement package, and **E05** parties and receivables —
+the notes, schedules and the complete statement package, **E05** parties and receivables —
 invoices that post through that same engine, receipts that settle them, an aging report and a
-reconciliation that refuses when the subledger and the ledger disagree.
+reconciliation that refuses when the subledger and the ledger disagree — and **E06** payables:
+supplier bills, payments (with optional withholding), supplier credits, duplicate detection and the
+same aging/reconciliation pair, built so that **one trigger function implements each invariant for
+both sides** rather than two copies of it.
 
 **No operational module exists yet** (no sales orders, purchase, inventory or payroll; receivables
-is a finance subledger, not a sales module) and nothing
+and payables are finance subledgers, not sales or purchase modules, and there is no three-way
+matching — a bill is typed in, not matched to an order) and nothing
 here is `PRODUCTION_READY`. The statements are produced from a tenant's own mapping and
 classification, but no mapping, caption or cash-flow category has been validated by an
 accountant, so no statutory value is claimed.
@@ -54,6 +58,7 @@ accountant, so no statutory value is claimed.
 | `POST /api/v1/finance/periods/{id}/close-run` | token + `finance.period.close` (human only) | close a period through the recorded checklist |
 | `POST /api/v1/finance/closing-entries` | token + `finance.period.close` (human only) | close **one period's** result into retained earnings (the entry names the period) |
 | `POST /api/v1/finance/imports/opening`, `POST …/imports/{id}/post` | token + `finance.entry.draft`, then `finance.entry.post` (human only) | stage an opening-balance batch, then post it |
+| `/api/v1/finance/ar/*` and `/api/v1/finance/ap/*` (28 routes) | token + `finance.ar.*` / `finance.ap.*`; post, settle/pay and control-account declaration are human-only | parties, invoices/bills, allocations, aging and the reconciliation that refuses |
 
 Interactive docs: run the app and open `/docs` (disabled when `ERP_ENV` is `staging`/`prod`).
 
@@ -133,15 +138,15 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 cd backend
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/mypy
-../.venv/bin/python -m pytest                     # 314 passed, 110 skipped without a database
-cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes/receivables invariants and six negative controls
+../.venv/bin/python -m pytest                     # 359 passed, 142 skipped without a database (501 with one)
+cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes/receivables/payables/parity invariants and their negative controls
 ```
 
 The integration suite needs a live PostgreSQL. Without Docker, use the bundled one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt
-./tools/run_pg_integration_checks.sh              # 112 tests on real PostgreSQL 16
+./tools/run_pg_integration_checks.sh              # 144 tests on real PostgreSQL 16
 ```
 
 Or everything at once from the repository root: `./tools/run_platform_checks.sh`.
@@ -177,7 +182,20 @@ Or everything at once from the repository root: `./tools/run_platform_checks.sh`
   and the aging report **refuses itself** (`FIN-AR-UNRECONCILED`) when the subledger and the
   ledger disagree. 41 invariants and 22 negative-control assertions on a real engine, 35
   integration tests on native PostgreSQL.
-* **Proven here:** the 112 integration tests run on real PostgreSQL 16.2 through
+* **Proven for payables (E06):** a supplier bill posts one balanced journal through the same engine
+  and appears in the trial balance and the balance sheet as a liability; partial, final and
+  over-allocation form a chain whose third payment is refused; a payment to the wrong supplier, a
+  draft target, a payment without the account the money left, and a foreign currency are all
+  refused; a payment may withhold tax and still settles the bill gross; the same supplier reference
+  cannot be posted twice while a draft may share it; and `/ap/aging` **refuses itself**
+  (`FIN-AP-UNRECONCILED`) when the subledger and the ledger disagree. The interesting proof is the
+  parity harness: each AR trigger and its AP counterpart resolve to the **same `pg_proc` oid** and
+  the side arrives as `TG_ARGV[0]`, so the six E05 per-side bodies are gone rather than merely
+  unused. 35 invariants, 16 negative-control assertions (4 controls) and 21 parity assertions
+  against a real engine, 32 integration tests on native PostgreSQL. What is **not** proven: that
+  the payment should have been made (no three-way matching, D-44) or that one person should not be
+  able to make it alone (no payment approval, D-49).
+* **Proven here:** the 144 integration tests run on real PostgreSQL 16.2 through
   `tools/run_pg_integration_checks.sh`, connected as the runtime role so RLS applies.
 * **Not implemented:** every operational module (sales, purchase, inventory, manufacturing,
   payroll), the **content** of the notes and the statutory note list (the mechanism exists, the

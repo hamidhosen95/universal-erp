@@ -479,6 +479,34 @@ while the customer owes, negative while a credit note is unapplied) instead of i
 This supersedes the sketch in §4.5, whose reconciliation joined `code LIKE '1103%'`; the
 reconciliation now uses `fin.ar_control`.
 
+### 4.12 As implemented in E06 (`backend/sql/91_finance_ap.sql`)
+
+Payables add **three tables and no renames**. The control account and the aging edges are not
+duplicated on the payable side: a payable is a `SUPPLIER` row of `fin.ar_control` — the row E05
+created and left unused — and both sides age with the tenant's one set of edges in `fin.ar_aging`.
+Both new tables are tenant-scoped, RLS-enabled **and** forced, with one policy each.
+
+| Table | Key | Holds | Guards |
+|---|---|---|---|
+| `fin.ap_document` | `id`; unique `(tenant_id, document_type, document_no)`; partial unique `(tenant_id, party_id, supplier_reference)` `WHERE status = 'POSTED' AND supplier_reference IS NOT NULL` | `BILL`/`CREDIT_NOTE`, supplier, dates, currency, control account, tax account, `subtotal`/`tax_amount`/`total_amount`, **signed** `open_amount` (negative while owed), status, `entry_id`, `supplier_reference` | `assert_subledger_document_postable('AP')` (declared `SUPPLIER` control account, supplier, active, tenant currency, lines sum to the subtotal, reference present when posting), `guard_subledger_document_immutable('AP')` (posted = frozen **including the reference**; `open_amount` is the only field that moves), `touch_versioned` |
+| `fin.ap_line` | `(document_id, line_no)` | Expense or asset account, description, amount | `assert_subledger_line_valid('AP')` (same tenant, active, postable, `EXPENSE` or `ASSET` — never income), draft-only |
+| `fin.ap_allocation` | `id` | Document, optional source credit note, supplier, kind, date, amount, journal, `withholding_amount` + `withholding_account_id`, reference | `assert_subledger_allocation_valid('AP')` (posted target, same supplier, no overshoot, journal required except for a set-off, withholding `< amount` and impossible on a write-off), `apply_subledger_allocation('AP')` (recomputes the bill's open amount), `guard_subledger_allocation_immutable('AP')`; `INSERT, SELECT` only |
+
+**One implementation, two sides.** The six `fin.*_subledger_*` trigger functions are shared: each is
+attached to the AR table and the AP table and learns which side it is looking at from
+`TG_ARGV[0]` (`EXECUTE FUNCTION fin.assert_subledger_document_postable('AP')`), because a
+`RETURNS trigger` function cannot have declared arguments. A shared body may not name a column that
+only one side's table has — not even in an untaken branch — so payables-only fields are read as
+`to_jsonb(NEW) ->> 'supplier_reference'`. The six per-side E05 bodies (`guard_ar_*`, `assert_ar_*`,
+`apply_ar_*`) are dropped in the same migration, and `tests/rls/rls_subledger_parity.test.mjs`
+asserts that each AR trigger and its AP counterpart resolve to the **same `pg_proc` oid**. The one
+invariant therefore has two error names — `FIN-AR-*` on the receivable trigger, `FIN-AP-*` on the
+payable one — and that is deliberate: a caller must be able to tell which side refused.
+
+The two `fin.ar_control` guards stay AR-specific in name but validate **both** rows, including the
+payable one (`party_type = 'SUPPLIER'` must be a postable, active `LIABILITY` account, distinct from
+the receivable account, and immovable once posted bills exist).
+
 
 ## 5. Platform tables (abridged)
 

@@ -352,6 +352,92 @@ class ArAging(Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
 
 
+class ApDocument(Base):
+    """A supplier bill or a supplier credit note (epic E06).
+
+    The mirror of `ArDocument`, with two differences that are facts rather than style: the
+    document carries the supplier's own invoice number (`supplier_reference`), which is what makes
+    duplicate detection possible, and its open amount is **negative** — a payable is a credit, and
+    storing it in ledger sign keeps the reconciliation a plain comparison.
+    """
+
+    __tablename__ = "ap_document"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    document_no: Mapped[str] = mapped_column(String)
+    document_type: Mapped[str] = mapped_column(String)
+    party_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.party.id"))
+    document_date: Mapped[datetime.date] = mapped_column(Date)
+    due_date: Mapped[datetime.date] = mapped_column(Date)
+    supplier_reference: Mapped[str | None] = mapped_column(String, nullable=True)
+    currency: Mapped[str] = mapped_column(String(3))
+    control_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.account.id"))
+    tax_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.account.id"), nullable=True
+    )
+    subtotal: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    tax_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    total_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    open_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    status: Mapped[str] = mapped_column(String, default="DRAFT")
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"), nullable=True
+    )
+    memo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    posted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    posted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ApLine(Base):
+    """One expense or asset line of a payable document."""
+
+    __tablename__ = "ap_line"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.ap_document.id"))
+    line_no: Mapped[int] = mapped_column(Integer)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.account.id"))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+
+
+class ApAllocation(Base):
+    """A payment, write-off or supplier credit applied to a payable document."""
+
+    __tablename__ = "ap_allocation"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.ap_document.id"))
+    source_document_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.ap_document.id"), nullable=True
+    )
+    party_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.party.id"))
+    kind: Mapped[str] = mapped_column(String)
+    allocated_on: Mapped[datetime.date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    reference: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"), nullable=True
+    )
+    withholding_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    withholding_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.account.id"), nullable=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
 class ArDocument(Base):
     """An invoice, credit note or debit note: a document that posts one journal and opens one item."""
 

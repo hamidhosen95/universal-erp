@@ -1,0 +1,135 @@
+## migration chain on an empty database (alembic upgrade head)
+date: 2026-11-15T08:35:16Z
+
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## upgrade output (0001 -> 0008 on an empty database)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001, 0001 — tenancy foundation
+INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, 0002 — identity, roles, permissions and the audit trail (epic E02)
+INFO  [alembic.runtime.migration] Running upgrade 0002 -> 0003, 0003 — accounting core: chart of accounts, ledger, periods, R&D dimension (epic E04)
+INFO  [alembic.runtime.migration] Running upgrade 0003 -> 0004, 0004 — statements, period close and opening balances (epic E04b)
+INFO  [alembic.runtime.migration] Running upgrade 0004 -> 0005, 0005 — equity, cash flow, comparatives and drill-down (epic E04c)
+INFO  [alembic.runtime.migration] Running upgrade 0005 -> 0006, 0006 — notes, schedules and the statement package (epic E04d)
+INFO  [alembic.runtime.migration] Running upgrade 0006 -> 0007, 0007 — parties and receivables (epic E05)
+INFO  [alembic.runtime.migration] Running upgrade 0007 -> 0008, 0008 — payables, and one implementation of the subledger invariants (epic E06)
+exit status: 0
+
+## revision history
+ version_num
+------------
+ 0008       
+(1 row)
+
+## payables tables: RLS enabled + forced and policy count
+ table_name    | rls_enabled | rls_forced | policies
+---------------+-------------+------------+---------
+ ap_allocation | True        | True       | 1       
+ ap_document   | True        | True       | 1       
+ ap_line       | True        | True       | 1       
+ ar_aging      | True        | True       | 1       
+ ar_control    | True        | True       | 1       
+ party         | True        | True       | 1       
+(6 rows)
+
+## grants to the runtime role
+ table_name    | privileges                 
+---------------+----------------------------
+ ap_allocation | INSERT,SELECT              
+ ap_document   | INSERT,SELECT,UPDATE       
+ ap_line       | DELETE,INSERT,SELECT       
+ ar_aging      | DELETE,INSERT,SELECT,UPDATE
+ ar_control    | DELETE,INSERT,SELECT,UPDATE
+ party         | INSERT,SELECT,UPDATE       
+(6 rows)
+
+## payables guards (one body per invariant, shared with receivables)
+ table         | trigger                     | function                            
+---------------+-----------------------------+-------------------------------------
+ ap_allocation | trg_ap_allocation_apply     | apply_subledger_allocation          
+ ap_allocation | trg_ap_allocation_immutable | guard_subledger_allocation_immutable
+ ap_allocation | trg_ap_allocation_valid     | assert_subledger_allocation_valid   
+ ap_document   | trg_ap_document_immutable   | guard_subledger_document_immutable  
+ ap_document   | trg_ap_document_postable    | assert_subledger_document_postable  
+ ap_document   | trg_ap_document_touch       | touch_versioned                     
+ ap_line       | trg_ap_line_valid           | assert_subledger_line_valid         
+ ar_control    | trg_ar_control_distinct     | assert_ar_control_distinct          
+ ar_control    | trg_ar_control_valid        | assert_ar_control_valid             
+(9 rows)
+
+## the shared guard bodies and how many triggers each backs
+ function                             | ar_triggers | ap_triggers
+--------------------------------------+-------------+------------
+ apply_subledger_allocation           | 1           | 1          
+ assert_subledger_allocation_valid    | 1           | 1          
+ assert_subledger_document_postable   | 1           | 1          
+ assert_subledger_line_valid          | 1           | 1          
+ guard_subledger_allocation_immutable | 1           | 1          
+ guard_subledger_document_immutable   | 1           | 1          
+(6 rows)
+
+## the six per-side E05 document bodies are gone (the control guards are AR-specific and stay)
+ remaining_per_side_document_bodies
+-----------------------------------
+ 0                                 
+(1 row)
+
+## the AR-specific control guards that remain (not shared with payables)
+ function                  
+---------------------------
+ assert_ar_control_distinct
+ assert_ar_control_valid   
+(2 rows)
+
+## payables constraints
+ table_name        | conname                                   | definition                                                                                                                                                   
+-------------------+-------------------------------------------+--------------------------------------------------------------------------------------------------------------------------------------------------------------
+ fin.ap_allocation | ap_allocation_amount_chk                  | CHECK ((amount > (0)::numeric))                                                                                                                              
+ fin.ap_allocation | ap_allocation_document_id_fkey            | FOREIGN KEY (document_id) REFERENCES fin.ap_document(id) ON DELETE RESTRICT                                                                                  
+ fin.ap_allocation | ap_allocation_entry_chk                   | CHECK (((kind = 'CREDIT_NOTE'::text) = (entry_id IS NULL)))                                                                                                  
+ fin.ap_allocation | ap_allocation_entry_id_fkey               | FOREIGN KEY (entry_id) REFERENCES fin.journal_entry(id) ON DELETE RESTRICT                                                                                   
+ fin.ap_allocation | ap_allocation_kind_chk                    | CHECK ((kind = ANY (ARRAY['PAYMENT'::text, 'CREDIT_NOTE'::text, 'WRITE_OFF'::text])))                                                                        
+ fin.ap_allocation | ap_allocation_party_id_fkey               | FOREIGN KEY (party_id) REFERENCES fin.party(id) ON DELETE RESTRICT                                                                                           
+ fin.ap_allocation | ap_allocation_pkey                        | PRIMARY KEY (id)                                                                                                                                             
+ fin.ap_allocation | ap_allocation_reference_chk               | CHECK (((reference IS NULL) OR (length(btrim(reference)) <= 120)))                                                                                           
+ fin.ap_allocation | ap_allocation_source_chk                  | CHECK (((kind = 'CREDIT_NOTE'::text) = (source_document_id IS NOT NULL)))                                                                                    
+ fin.ap_allocation | ap_allocation_source_document_id_fkey     | FOREIGN KEY (source_document_id) REFERENCES fin.ap_document(id) ON DELETE RESTRICT                                                                           
+ fin.ap_allocation | ap_allocation_withholding_account_id_fkey | FOREIGN KEY (withholding_account_id) REFERENCES fin.account(id) ON DELETE RESTRICT                                                                           
+ fin.ap_allocation | ap_allocation_withholding_chk             | CHECK (((withholding_amount >= (0)::numeric) AND (withholding_amount < amount) AND ((withholding_amount = (0)::numeric) = (withholding_account_id IS NULL))))
+ fin.ap_document   | ap_document_amounts_chk                   | CHECK (((subtotal >= (0)::numeric) AND (tax_amount >= (0)::numeric) AND (total_amount = (subtotal + tax_amount))))                                           
+ fin.ap_document   | ap_document_control_account_id_fkey       | FOREIGN KEY (control_account_id) REFERENCES fin.account(id) ON DELETE RESTRICT                                                                               
+ fin.ap_document   | ap_document_currency_chk                  | CHECK ((currency ~ '^[A-Z]{3}$'::text))                                                                                                                      
+ fin.ap_document   | ap_document_dates_chk                     | CHECK ((due_date >= document_date))                                                                                                                          
+ fin.ap_document   | ap_document_draft_zero_chk                | CHECK (((status = 'POSTED'::text) OR (open_amount = (0)::numeric)))                                                                                          
+ fin.ap_document   | ap_document_entry_id_fkey                 | FOREIGN KEY (entry_id) REFERENCES fin.journal_entry(id) ON DELETE RESTRICT                                                                                   
+ fin.ap_document   | ap_document_no_chk                        | CHECK (((length(btrim(document_no)) >= 1) AND (length(btrim(document_no)) <= 40)))                                                                           
+ fin.ap_document   | ap_document_no_uniq                       | UNIQUE (tenant_id, document_type, document_no)                                                                                                               
+ fin.ap_document   | ap_document_open_chk                      | CHECK ((abs(open_amount) <= total_amount))                                                                                                                   
+ fin.ap_document   | ap_document_party_id_fkey                 | FOREIGN KEY (party_id) REFERENCES fin.party(id) ON DELETE RESTRICT                                                                                           
+ fin.ap_document   | ap_document_pkey                          | PRIMARY KEY (id)                                                                                                                                             
+ fin.ap_document   | ap_document_posted_chk                    | CHECK (((status = 'POSTED'::text) <= ((posted_at IS NOT NULL) AND (entry_id IS NOT NULL))))                                                                  
+ fin.ap_document   | ap_document_reference_chk                 | CHECK (((supplier_reference IS NULL) OR ((length(btrim(supplier_reference)) >= 1) AND (length(btrim(supplier_reference)) <= 60))))                           
+ fin.ap_document   | ap_document_status_chk                    | CHECK ((status = ANY (ARRAY['DRAFT'::text, 'POSTED'::text])))                                                                                                
+ fin.ap_document   | ap_document_tax_account_chk               | CHECK (((tax_amount = (0)::numeric) OR (tax_account_id IS NOT NULL)))                                                                                        
+ fin.ap_document   | ap_document_tax_account_id_fkey           | FOREIGN KEY (tax_account_id) REFERENCES fin.account(id) ON DELETE RESTRICT                                                                                   
+ fin.ap_document   | ap_document_tenant_id_fkey                | FOREIGN KEY (tenant_id) REFERENCES platform.tenant(id) ON DELETE RESTRICT                                                                                    
+ fin.ap_document   | ap_document_type_chk                      | CHECK ((document_type = ANY (ARRAY['BILL'::text, 'CREDIT_NOTE'::text])))                                                                                     
+ fin.ap_line       | ap_line_account_id_fkey                   | FOREIGN KEY (account_id) REFERENCES fin.account(id) ON DELETE RESTRICT                                                                                       
+ fin.ap_line       | ap_line_amount_chk                        | CHECK ((amount > (0)::numeric))                                                                                                                              
+ fin.ap_line       | ap_line_document_id_fkey                  | FOREIGN KEY (document_id) REFERENCES fin.ap_document(id) ON DELETE RESTRICT                                                                                  
+ fin.ap_line       | ap_line_no_positive_chk                   | CHECK ((line_no >= 1))                                                                                                                                       
+ fin.ap_line       | ap_line_no_uniq                           | UNIQUE (document_id, line_no)                                                                                                                                
+ fin.ap_line       | ap_line_pkey                              | PRIMARY KEY (id)                                                                                                                                             
+(36 rows)
+
+## downgrade guard (0008 refuses without ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1)
+    step.migration_fn(**kw)
+  File "/home/user/universal-erp/backend/migrations/versions/0008_payables.py", line 58, in downgrade
+    raise RuntimeError(
+RuntimeError: Downgrade 0008 destroys the payable subledger (bills, payments, supplier credits). Set ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1 and take a verified backup first.
+exit status: 1
+
+## re-upgrade still works after the refused downgrade
+version after the refused downgrade: 0008

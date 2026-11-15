@@ -1,0 +1,26 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  the documents guard is one function for both sides  [guard_subledger_document_immutable 17497 / guard_subledger_document_immutable 17497]
+PASS  the documents trigger passes its side as an argument  [ar="AR" ap="AP"]
+PASS  the document postability guard is one function for both sides  [assert_subledger_document_postable 17498 / assert_subledger_document_postable 17498]
+PASS  the document postability trigger passes its side as an argument  [ar="AR" ap="AP"]
+PASS  the lines guard is one function for both sides  [assert_subledger_line_valid 17499 / assert_subledger_line_valid 17499]
+PASS  the lines trigger passes its side as an argument  [ar="AR" ap="AP"]
+PASS  the allocations guard is one function for both sides  [assert_subledger_allocation_valid 17500 / assert_subledger_allocation_valid 17500]
+PASS  the allocations trigger passes its side as an argument  [ar="AR" ap="AP"]
+PASS  the open-amount derivation guard is one function for both sides  [apply_subledger_allocation 17502 / apply_subledger_allocation 17502]
+PASS  the open-amount derivation trigger passes its side as an argument  [ar="AR" ap="AP"]
+PASS  the allocation immutability guard is one function for both sides  [guard_subledger_allocation_immutable 17503 / guard_subledger_allocation_immutable 17503]
+PASS  the allocation immutability trigger passes its side as an argument  [ar="AR" ap="AP"]
+PASS  the six per-side guard bodies are gone, not merely unused  [[]]
+PASS  AR: a line may not post to the other side's account type  [FIN-AR-LINE-INVALID: a line must post to a INCOME account, not EXPENSE]
+PASS  AR: a posted document cannot be restated  [FIN-AR-IMMUTABLE: a posted document cannot be changed; issue a credit note instead]
+PASS  AR: an allocation may not exceed the open amount  [FIN-AR-OVER-ALLOCATED: 1000.0000 exceeds the open amount 100.0000 of document a589036f-350e-4f2d-956d-c354e8cee7ca]
+PASS  AR: an allocation cannot be updated  [permission denied for table ar_allocation]
+PASS  AP: a line may not post to the other side's account type  [FIN-AP-LINE-INVALID: a line must post to a EXPENSE or ASSET account, not INCOME]
+PASS  AP: a posted document cannot be restated  [FIN-AP-IMMUTABLE: a posted document cannot be changed; issue a credit note instead]
+PASS  AP: an allocation may not exceed the open amount  [FIN-AP-OVER-ALLOCATED: 1000.0000 exceeds the open amount 100.0000 of document d15c3b58-861c-49e3-993a-d83abad7be87]
+PASS  AP: an allocation cannot be updated  [permission denied for table ap_allocation]
+
+RESULT: PASS (one implementation, two sides)

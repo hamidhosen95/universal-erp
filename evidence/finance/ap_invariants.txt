@@ -1,0 +1,40 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  the payable subledger defines three tables  [tables=ap_allocation,ap_document,ap_line]
+PASS  RLS enabled on fin.ap_allocation
+PASS  RLS forced on fin.ap_allocation
+PASS  RLS enabled on fin.ap_document
+PASS  RLS forced on fin.ap_document
+PASS  RLS enabled on fin.ap_line
+PASS  RLS forced on fin.ap_line
+PASS  a policy exists for every payable table  [policies=3]
+PASS  no DELETE privilege on a bill or an allocation  [[]]
+PASS  a payment is insert-only for the runtime role  [INSERT,SELECT]
+PASS  without tenant context the payable subledger is empty  [rows=0]
+PASS  a bill for another tenant is refused by the policy  [FIN-PARTY-UNKNOWN: party d45f44b2-7f79-4f0e-95ea-9af6c0eddaa1 does not belong to this tenant]
+PASS  posting a bill opens it negative, in ledger sign  [open=-1000.0000]
+PASS  the payable subledger equals the control account in the ledger  [sub=-1000.0000 ledger=-1000.0000]
+PASS  a bill cannot be posted without the supplier reference  [FIN-AP-DOCUMENT-INVALID: a bill cannot be posted without the supplier's own invoice number; duplicate detection needs it]
+PASS  a bill may not name an account that is not the declared payable  [FIN-AP-CONTROL-INVALID: document names account 163158cc-7531-4634-8d1d-a6a257064382, the declared control account is 40506218-9d32-4b9e-a8a8-644774fe6fcf]
+PASS  a bill line may not post to income  [FIN-AP-LINE-INVALID: a line must post to a EXPENSE or ASSET account, not INCOME]
+PASS  a posted bill cannot be restated  [FIN-AP-IMMUTABLE: a posted document cannot be changed; issue a credit note instead]
+PASS  a posted bill's supplier reference cannot be changed  [FIN-AP-IMMUTABLE: the supplier reference of a posted bill cannot be changed]
+PASS  no bill may be deleted  [permission denied for table ap_document]
+PASS  a customer cannot carry a bill  [FIN-PARTY-INVALID: a CUSTOMER cannot carry a fin-ap document]
+PASS  a foreign-currency bill is refused rather than translated  [FIN-CURRENCY-MISMATCH: this tenant keeps its books in BDT, not EUR]
+PASS  posting a second bill with the same supplier reference is refused  [duplicate key value violates unique constraint "ap_document_supplier_ref_uniq"]
+PASS  a draft may hold a reference that is already posted — posting it is what fails  [the draft above was accepted and refused at the point of posting]
+PASS  a payment moves the open amount towards zero from the negative side  [open=-600.0000]
+PASS  after a payment the subledger still equals the ledger  [sub=-600.0000 ledger=-600.0000]
+PASS  a payment cannot exceed the open amount of the bill  [FIN-AP-OVER-ALLOCATED: 600.0001 exceeds the open amount 600.0000 of document 28e5d9b5-3050-451d-abf1-4cd1e5dea9db]
+PASS  a payment must name the journal that records it  [FIN-AP-ALLOCATION-INVALID: a PAYMENT allocation must name the journal that records it]
+PASS  an allocation cannot be updated  [permission denied for table ap_allocation]
+PASS  a supplier credit opens positive  [open=100.0000]
+PASS  a set-off moves the bill towards zero without a journal  [open=-500.0000]
+PASS  the credit note is consumed to zero  [open=0.0000]
+PASS  after a set-off the subledger still equals the ledger  [sub=-500.0000 ledger=-500.0000]
+PASS  a payable control account must be a liability  [FIN-AP-CONTROL-INVALID: a SUPPLIER control account must be a LIABILITY account, not ASSET]
+PASS  one aging edge set serves both sides  [edges=[0,31,61,91]]
+
+RESULT: PASS (the payables guards hold)

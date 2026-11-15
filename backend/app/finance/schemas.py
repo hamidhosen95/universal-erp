@@ -616,6 +616,8 @@ class StatementPackageOut(BaseModel):
 PartyType = Literal["CUSTOMER", "SUPPLIER"]
 DocumentType = Literal["INVOICE", "CREDIT_NOTE", "DEBIT_NOTE"]
 AllocationKind = Literal["RECEIPT", "CREDIT_NOTE", "WRITE_OFF"]
+ApDocumentType = Literal["BILL", "CREDIT_NOTE"]
+ApAllocationKind = Literal["PAYMENT", "CREDIT_NOTE", "WRITE_OFF"]
 
 PARTY_CODE = r"^[A-Z0-9][A-Z0-9-]{1,19}$"
 CURRENCY = r"^[A-Z]{3}$"
@@ -859,3 +861,164 @@ class ArReconciliationOut(BaseModel):
     document_count: int
     open_document_count: int
     reconciled: bool
+
+
+# ======================================================== payables (epic E06)
+# The contracts mirror the receivables ones — a bill is an invoice read the other way — with the
+# three differences that are not cosmetic: the supplier's own invoice number, a payment's
+# withholding split, and the duplicate-bill query.
+
+
+class ApDocumentCreate(BaseModel):
+    """A supplier bill or supplier credit note. Totals are computed, never supplied."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_no: Annotated[str, Field(min_length=1, max_length=40)]
+    document_type: ApDocumentType = "BILL"
+    party_code: Annotated[str, Field(pattern=PARTY_CODE)]
+    document_date: datetime.date
+    due_date: datetime.date | None = None
+    supplier_reference: Annotated[str, Field(min_length=1, max_length=60)] | None = None
+    currency: Annotated[str, Field(pattern=CURRENCY)] | None = None
+    lines: Annotated[list[ArLineIn], Field(min_length=1, max_length=200)]
+    tax_amount: Annotated[Decimal, Field(ge=0, max_digits=20, decimal_places=4)] = Decimal("0")
+    tax_account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")] | None = None
+    memo: Annotated[str, Field(max_length=2000)] | None = None
+    post: bool = False
+
+    @field_validator("document_no")
+    @classmethod
+    def _trim(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("supplier_reference")
+    @classmethod
+    def _trim_reference(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
+
+    @field_validator("party_code", mode="before")
+    @classmethod
+    def _upper_party(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _check(self) -> ApDocumentCreate:
+        if self.due_date is not None and self.due_date < self.document_date:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than document_date")
+        if self.tax_amount > 0 and self.tax_account_code is None:
+            raise AppError(
+                ErrorCode.FIN_AP_DOCUMENT_INVALID,
+                "a tax amount needs a tax account; the product computes no rate and debits no"
+                " account it was not told about",
+            )
+        if self.tax_amount == 0 and self.tax_account_code is not None:
+            raise AppError(
+                ErrorCode.FIN_AP_DOCUMENT_INVALID,
+                "a tax account without a tax amount would post a zero line",
+            )
+        return self
+
+
+class ApDocumentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    document_no: str
+    document_type: str
+    party_code: str
+    party_name: str
+    document_date: datetime.date
+    due_date: datetime.date
+    supplier_reference: str | None
+    currency: str
+    subtotal: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+    open_amount: Decimal
+    amount_due: Decimal = Decimal("0")
+    status: str
+    entry_id: uuid.UUID | None
+    memo: str | None
+    lines: list[ArLineRead] = []
+    allocations: list[ApAllocationRead] = []
+
+
+class ApAllocationCreate(BaseModel):
+    """Paying a bill, writing it off, or applying a supplier credit to it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: uuid.UUID
+    kind: ApAllocationKind = "PAYMENT"
+    amount: Annotated[Decimal, Field(gt=0, max_digits=20, decimal_places=4)]
+    allocated_on: datetime.date
+    reference: Annotated[str, Field(max_length=120)] | None = None
+    bank_account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")] | None = None
+    write_off_account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")] | None = None
+    source_document_id: uuid.UUID | None = None
+    # Withholding tax: the bill is settled for `amount`, the supplier receives `amount - withheld`
+    # and the withheld part is owed to the state (owner decision AP-3).
+    withholding_amount: Annotated[Decimal, Field(ge=0, max_digits=20, decimal_places=4)] = Decimal("0")
+    withholding_account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")] | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> ApAllocationCreate:
+        if self.kind == "PAYMENT" and self.bank_account_code is None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "a payment must name the account the money left")
+        if self.kind == "WRITE_OFF" and self.write_off_account_code is None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "a write-off must name the account it is charged to")
+        if self.kind == "CREDIT_NOTE" and self.source_document_id is None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "a credit-note allocation must name the credit note")
+        if self.withholding_amount >= self.amount:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "the tax withheld must be less than the amount settled; the bill is settled gross",
+            )
+        if (self.withholding_amount > 0) != (self.withholding_account_code is not None):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "a withholding amount and the account it is owed to are named together",
+            )
+        if self.withholding_amount > 0 and self.kind != "PAYMENT":
+            raise AppError(ErrorCode.VALIDATION_FAILED, "only a payment can withhold tax")
+        return self
+
+
+class ApReconciliationOut(BaseModel):
+    """The payable subledger and the ledger, computed two ways. A difference is not a warning."""
+
+    party_type: str
+    control_account_code: str
+    subledger_open: Decimal
+    ledger_balance: Decimal
+    difference: Decimal
+    document_count: int
+    open_document_count: int
+    reconciled: bool
+
+
+class ApAllocationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: str
+    document_no: str
+    amount: Decimal
+    allocated_on: datetime.date
+    reference: str | None
+    entry_id: uuid.UUID | None
+    withholding_amount: Decimal = Decimal("0")
+
+
+class ApDuplicateOut(BaseModel):
+    """One reason to look twice before paying: the same bill, possibly twice."""
+
+    document_id: uuid.UUID
+    document_no: str
+    party_code: str
+    supplier_reference: str | None
+    document_date: datetime.date
+    total_amount: Decimal
+    status: str
+    exact: bool

@@ -1,0 +1,47 @@
+# payables (epic E06)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 32 items
+
+tests/integration/test_ap_documents.py::test_a_bill_posts_one_balanced_journal_through_the_engine PASSED [  3%]
+tests/integration/test_ap_documents.py::test_the_bill_then_reaches_the_statements PASSED [  6%]
+tests/integration/test_ap_documents.py::test_the_due_date_comes_from_the_suppliers_terms PASSED [  9%]
+tests/integration/test_ap_documents.py::test_a_customer_cannot_carry_a_bill PASSED [ 12%]
+tests/integration/test_ap_documents.py::test_a_bill_needs_a_declared_payable_control_account PASSED [ 15%]
+tests/integration/test_ap_documents.py::test_a_control_account_must_be_a_liability PASSED [ 18%]
+tests/integration/test_ap_documents.py::test_a_posted_bill_cannot_be_edited PASSED [ 21%]
+tests/integration/test_ap_documents.py::test_a_posted_bill_cannot_be_posted_twice PASSED [ 25%]
+tests/integration/test_ap_documents.py::test_the_database_refuses_a_restated_bill_with_the_service_bypassed PASSED [ 28%]
+tests/integration/test_ap_documents.py::test_a_bill_line_must_not_post_to_income PASSED [ 31%]
+tests/integration/test_ap_documents.py::test_a_draft_can_be_replaced_and_then_posted PASSED [ 34%]
+tests/integration/test_ap_documents.py::test_the_same_supplier_reference_cannot_be_posted_twice PASSED [ 37%]
+tests/integration/test_ap_documents.py::test_a_draft_may_share_a_reference_but_the_duplicate_query_finds_it PASSED [ 40%]
+tests/integration/test_ap_documents.py::test_the_same_amount_inside_a_month_is_reported_but_not_blocked PASSED [ 43%]
+tests/integration/test_ap_documents.py::test_a_bill_cannot_be_posted_without_the_supplier_reference PASSED [ 46%]
+tests/integration/test_ap_documents.py::test_a_payment_settles_part_of_a_bill PASSED [ 50%]
+tests/integration/test_ap_documents.py::test_two_payments_settle_a_bill_and_the_third_is_refused PASSED [ 53%]
+tests/integration/test_ap_documents.py::test_over_allocation_is_refused_on_the_first_payment_too PASSED [ 56%]
+tests/integration/test_ap_documents.py::test_a_payment_against_another_partys_bill_is_refused_by_the_database PASSED [ 59%]
+tests/integration/test_ap_documents.py::test_a_payment_must_name_an_account_the_money_left PASSED [ 62%]
+tests/integration/test_ap_documents.py::test_a_draft_bill_cannot_be_paid PASSED [ 65%]
+tests/integration/test_ap_documents.py::test_a_payment_can_withhold_tax_and_still_settles_the_bill_gross PASSED [ 68%]
+tests/integration/test_ap_documents.py::test_withholding_must_be_less_than_the_payment PASSED [ 71%]
+tests/integration/test_ap_documents.py::test_a_write_off_cannot_withhold PASSED [ 75%]
+tests/integration/test_ap_documents.py::test_a_supplier_credit_opens_positive_and_settles_without_a_journal PASSED [ 78%]
+tests/integration/test_ap_documents.py::test_a_supplier_credit_cannot_be_applied_to_another_supplier PASSED [ 81%]
+tests/integration/test_ap_documents.py::test_the_subledger_reconciles_with_the_ledger_after_payment PASSED [ 84%]
+tests/integration/test_ap_documents.py::test_a_manual_posting_to_the_control_account_refuses_the_aging_report PASSED [ 87%]
+tests/integration/test_ap_documents.py::test_aging_ages_a_payable_by_its_due_date PASSED [ 90%]
+tests/integration/test_ap_documents.py::test_aging_refuses_when_the_tenant_has_no_buckets PASSED [ 93%]
+tests/integration/test_ap_documents.py::test_a_foreign_currency_bill_is_refused_rather_than_translated PASSED [ 96%]
+tests/integration/test_ap_documents.py::test_a_bill_for_another_tenants_supplier_is_refused PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 32 passed, 1 warning in 4.58s =========================

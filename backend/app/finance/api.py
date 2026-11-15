@@ -13,11 +13,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
+from app.finance import ap as ap_api
 from app.finance import ar as ar_api
 from app.finance import notes as notes_api
 from app.finance import reporting, service
 from app.finance.schemas import (
     AccountCreate,
+    ApAllocationCreate,
+    ApAllocationRead,
+    ApDocumentCreate,
+    ApDocumentRead,
+    ApDuplicateOut,
+    ApReconciliationOut,
     AgingBucketOut,
     AgingRead,
     AgingReportOut,
@@ -866,3 +873,197 @@ def ar_reconciliation(
 ) -> ArReconciliationOut:
     assert principal.tenant_id is not None
     return ar_api.reconciliation(principal.tenant_id)
+
+
+# =================================================================== payables (E06)
+@router.get("/ap/control", response_model=ArControlRead, summary="The declared payable control account")
+def get_ap_control(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+) -> ArControlRead:
+    assert principal.tenant_id is not None
+    return ap_api.get_control(principal.tenant_id)
+
+
+@router.put(
+    "/ap/control",
+    response_model=ArControlRead,
+    summary="Declare the payable control account (human-only, never inferred)",
+)
+def set_ap_control(
+    cmd: ArControlSet,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_MANAGE))],
+) -> ArControlRead:
+    assert principal.tenant_id is not None
+    return ap_api.set_control(
+        principal.tenant_id,
+        account_code=cmd.account_code,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+
+
+@router.get("/ap/buckets", response_model=AgingRead, summary="Aging buckets used for payables")
+def get_ap_buckets(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+) -> AgingRead:
+    assert principal.tenant_id is not None
+    buckets = ap_api.get_aging(principal.tenant_id)
+    return AgingRead(edges=[b.from_days for b in buckets], buckets=buckets)
+
+
+@router.put(
+    "/ap/buckets",
+    response_model=list[AgingBucketOut],
+    summary="Set aging bucket edges (human-only; one set per tenant, both sides age alike)",
+)
+def set_ap_buckets(
+    cmd: AgingSet,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_MANAGE))],
+) -> list[AgingBucketOut]:
+    assert principal.tenant_id is not None
+    return ar_api.set_aging(
+        principal.tenant_id, cmd.edges, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.get("/ap/suppliers", response_model=list[PartyRead], summary="Suppliers")
+def list_suppliers(
+    principal: Annotated[Principal, Depends(require_permission(Permission.PARTY_READ))],
+    active_only: bool = False,
+) -> list[PartyRead]:
+    assert principal.tenant_id is not None
+    return [
+        PartyRead.model_validate(row, from_attributes=True)
+        for row in ap_api.list_suppliers(principal.tenant_id, active_only=active_only)
+    ]
+
+
+@router.post(
+    "/ap/documents",
+    response_model=ApDocumentRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a supplier bill or supplier credit note",
+)
+def create_ap_document(
+    cmd: ApDocumentCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_DRAFT))],
+) -> ApDocumentRead:
+    assert principal.tenant_id is not None
+    ensure_permission(principal, Permission.AP_POST if cmd.post else Permission.AP_DRAFT, request)
+    return ap_api.create_document(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.get("/ap/documents", response_model=list[ApDocumentRead], summary="Payable documents")
+def list_ap_documents(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+    party_code: str | None = None,
+    document_status: Annotated[str | None, Query(alias="status", pattern="^(DRAFT|POSTED)$")] = None,
+) -> list[ApDocumentRead]:
+    assert principal.tenant_id is not None
+    return ap_api.list_documents(principal.tenant_id, party_code=party_code, status=document_status)
+
+
+@router.put(
+    "/ap/documents/{document_id}",
+    response_model=ApDocumentRead,
+    summary="Replace the contents of a draft bill",
+)
+def update_ap_document(
+    document_id: uuid.UUID,
+    cmd: ApDocumentCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_DRAFT))],
+) -> ApDocumentRead:
+    assert principal.tenant_id is not None
+    ensure_permission(principal, Permission.AP_POST if cmd.post else Permission.AP_DRAFT, request)
+    return ap_api.update_document(
+        principal.tenant_id, document_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.get("/ap/documents/{document_id}", response_model=ApDocumentRead, summary="One bill")
+def read_ap_document(
+    document_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+) -> ApDocumentRead:
+    assert principal.tenant_id is not None
+    return ap_api.get_document(principal.tenant_id, document_id)
+
+
+@router.post(
+    "/ap/documents/{document_id}/post",
+    response_model=ApDocumentRead,
+    summary="Post a bill to the ledger (human-only)",
+)
+def post_ap_document(
+    document_id: uuid.UUID,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_POST))],
+) -> ApDocumentRead:
+    assert principal.tenant_id is not None
+    return ap_api.post_document(
+        principal.tenant_id, document_id, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.post(
+    "/ap/allocations",
+    response_model=ApAllocationRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Pay a bill, write it off, or apply a supplier credit (human-only)",
+)
+def create_ap_allocation(
+    cmd: ApAllocationCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_PAY))],
+) -> ApAllocationRead:
+    assert principal.tenant_id is not None
+    return ap_api.allocate(principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request))
+
+
+@router.get("/ap/aging", response_model=AgingReportOut, summary="Payables aging (refuses on mismatch)")
+def ap_aging(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+    as_of: datetime.date | None = None,
+) -> AgingReportOut:
+    assert principal.tenant_id is not None
+    return ap_api.aging_report(principal.tenant_id, as_of or datetime.date.today())
+
+
+@router.get(
+    "/ap/reconciliation",
+    response_model=ApReconciliationOut,
+    summary="Payable subledger against the ledger",
+)
+def ap_reconciliation(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+) -> ApReconciliationOut:
+    assert principal.tenant_id is not None
+    return ap_api.reconciliation(principal.tenant_id)
+
+
+@router.get(
+    "/ap/duplicates",
+    response_model=list[ApDuplicateOut],
+    summary="Bills that look like the one in front of you (check before paying)",
+)
+def ap_duplicates(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+    party_code: Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{1,19}$")],
+    supplier_reference: str | None = None,
+    amount: Annotated[float | None, Query(ge=0)] = None,
+    document_date: datetime.date | None = None,
+) -> list[ApDuplicateOut]:
+    assert principal.tenant_id is not None
+    return ap_api.duplicates(
+        principal.tenant_id,
+        party_code=party_code,
+        supplier_reference=supplier_reference,
+        amount=None if amount is None else __import__("decimal").Decimal(str(amount)),
+        document_date=document_date,
+    )
