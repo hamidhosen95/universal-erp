@@ -3,7 +3,8 @@
 **Multi-industry, multi-country, accounting-first ERP platform.**
 Cloud SaaS · on-premise · hybrid · Bangladesh first localisation · 187 functional modules + 20 industry packs.
 
-> **Status: Phase 0 complete · Phase 1 platform implemented (tenant isolation, identity, AI authority, audit).**
+> **Status: Phase 0 complete · Phase 1 platform implemented (tenant isolation, identity, AI authority,
+> audit, and the approval kernel that makes one human unable to authorise their own payment).**
 > **No ERP business function exists yet and no module is production-ready** (0 of 187). The
 > repository holds the complete Phase 0 design package, the machine-readable module catalogue
 > with its validator, the source specification, and working platform software that provisions
@@ -49,16 +50,16 @@ Phase 0 design
   docs/plan/                       backlog · roadmap · budget · team & AI-agent workflow · risk register
   docs/qa/                         test strategy, 20 invariants, 14-step acceptance journey, evidence protocol
   docs/legal/                      verified licence inventory · IP risk register
-  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d/E05/E06 records · the next epic's scope gate
+  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d/E05/E06/E07 records · the next epic's scope gate
   docs/governance/                 module status rules
 
-Phase 1 platform (E01 + E02) and the accounting core (E04 + E04b + E04c + E04d + E05 + E06)
+Phase 1 platform (E01 + E02 + E07) and the accounting core (E04 + E04b + E04c + E04d + E05 + E06)
   backend/README.md                how to run it, how authorisation works, what is proven
-  backend/app/platform/            config · ids · errors · db · tenancy · identity · audit
+  backend/app/platform/            config · ids · errors · db · tenancy · identity · audit · approval
   backend/app/finance/             chart of accounts · posting engine · statements · equity/cash flow · notes · close · imports · parties, receivables & payables
   backend/sql/                     canonical schema (platform + fin), roles, RLS policies, triggers, seeds
   backend/migrations/              Alembic revisions applying that SQL
-  backend/tests/                   501 tests: unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes/receivables/payables/parity harnesses
+  backend/tests/                   567 tests: unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes/receivables/payables/approval/parity harnesses
   evidence/platform/               actual Phase 1 test output
   evidence/finance/                actual accounting test output and negative controls
 

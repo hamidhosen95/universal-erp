@@ -7,10 +7,17 @@ dimension — **E04b** statements, period close and opening balances, **E04c** t
 changes in equity, the indirect cash-flow statement, comparatives and drill-down, **E04d**
 the notes, schedules and the complete statement package, **E05** parties and receivables —
 invoices that post through that same engine, receipts that settle them, an aging report and a
-reconciliation that refuses when the subledger and the ledger disagree — and **E06** payables:
+reconciliation that refuses when the subledger and the ledger disagree — **E06** payables:
 supplier bills, payments (with optional withholding), supplier credits, duplicate detection and the
 same aging/reconciliation pair, built so that **one trigger function implements each invariant for
-both sides** rather than two copies of it.
+both sides** rather than two copies of it — and **E07** the approval kernel: a tenant declares a
+threshold, and above it **a maker can never be the checker**, refused by the database with the
+service bypassed.
+
+The approval kernel is **slice 1** of `PLT-16`: one request, one decision, tenant-wide thresholds.
+There is no organisation model, so there is no routing by company, branch or cost centre, no
+delegation and no escalation — and the product ships **zero** policies, because a control limit is
+the tenant's decision, not ours.
 
 **No operational module exists yet** (no sales orders, purchase, inventory or payroll; receivables
 and payables are finance subledgers, not sales or purchase modules, and there is no three-way
@@ -59,6 +66,10 @@ accountant, so no statutory value is claimed.
 | `POST /api/v1/finance/closing-entries` | token + `finance.period.close` (human only) | close **one period's** result into retained earnings (the entry names the period) |
 | `POST /api/v1/finance/imports/opening`, `POST …/imports/{id}/post` | token + `finance.entry.draft`, then `finance.entry.post` (human only) | stage an opening-balance batch, then post it |
 | `/api/v1/finance/ar/*` and `/api/v1/finance/ap/*` (28 routes) | token + `finance.ar.*` / `finance.ap.*`; post, settle/pay and control-account declaration are human-only | parties, invoices/bills, allocations, aging and the reconciliation that refuses |
+| `/api/v1/platform/approval-policies` | token + `platform.approval.read` / `.manage` (human only) | read and declare a threshold (effective-dated, audited) |
+| `POST/GET /api/v1/platform/approval-requests`, `/pending`, `/{id}` | token + `platform.approval.request` / `.read` | ask for approval, read the queue (only what the caller may decide), read one request |
+| `POST …/approval-requests/{id}/{approve,reject,cancel}` | token + `platform.approval.decide` (human only); cancel is the requester's | the one decision — refusal of the maker, of an AI actor and of a second decision is enforced in the database |
+| `GET /api/v1/platform/approval-gate` | token + `platform.approval.read` | preview: would this action need approval, and does one exist? |
 
 Interactive docs: run the app and open `/docs` (disabled when `ERP_ENV` is `staging`/`prod`).
 
@@ -102,6 +113,7 @@ app/platform/db/                 engines, tenant context, canonical-SQL migratio
 app/platform/tenancy/            tenant registry, settings, lifecycle
 app/platform/identity/           passwords, tokens, permission catalogue, users, roles
 app/platform/audit/              append-only audit trail
+app/platform/approval/           the gate: policy, request, decision — maker≠checker enforced in the database
 app/finance/                     posting engine, chart of accounts, periods, R&D dimension
 app/finance/reporting.py         statement mapping, P&L, balance sheet, equity, cash flow, drill-down, close, imports
 app/platform/api/deps.py         authentication and authorisation guards (one place)
@@ -120,6 +132,11 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
    with `AUTH-AI-DENIED` before it reaches the service.
 4. The database holds the same rule: a trigger refuses to grant a human-only permission to
    an AI identity, so the boundary survives an application bug.
+5. A consequential action then asks a second question: `require_approval()` reads the tenant's
+   policy and, if one is in force above the amount, refuses `409 APPROVAL-REQUIRED` until a
+   **different human** holds `platform.approval.decide` and has said yes. That refusal is also a
+   trigger: `approval_request` refuses a decision whose `decided_by` is the requester, and refuses
+   any decision when no actor is in the transaction scope.
 
 ## Changing the schema
 
@@ -138,15 +155,15 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 cd backend
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/mypy
-../.venv/bin/python -m pytest                     # 359 passed, 142 skipped without a database (501 with one)
-cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes/receivables/payables/parity invariants and their negative controls
+../.venv/bin/python -m pytest                     # 396 passed, 171 skipped without a database (567 with one)
+cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes/receivables/payables/approval invariants and their negative controls
 ```
 
 The integration suite needs a live PostgreSQL. Without Docker, use the bundled one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt
-./tools/run_pg_integration_checks.sh              # 144 tests on real PostgreSQL 16
+./tools/run_pg_integration_checks.sh              # 171 tests on real PostgreSQL 16
 ```
 
 Or everything at once from the repository root: `./tools/run_platform_checks.sh`.

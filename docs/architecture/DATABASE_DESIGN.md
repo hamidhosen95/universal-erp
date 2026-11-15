@@ -514,7 +514,9 @@ the receivable account, and immovable once posted bills exist).
 |---|---|
 | `platform.tenant` | `id`, `slug`, `isolation_mode`, `plan`, `region`, `status`, `ai_processing_policy` |
 | `platform.user`, `platform.role`, `platform.permission`, `platform.role_permission`, `platform.user_role` | RBAC; permission strings `module.resource.action` |
-| `platform.user_scope` | ABAC data scopes (company/branch/department) |
+| `platform.approval_policy` | **implemented (`0009`, E07)** — which `action_kind` needs approval above which amount, in which currency, which permission the checker must hold, from which date; `requires_second_human`; one live row per `(tenant, kind, currency, effective_from)` |
+| `platform.approval_request` | **implemented (`0009`, E07)** — one row per ask: kind, `subject_table` + `subject_id`, amount and currency **as asked**, requester, `REQUESTED`/`APPROVED`/`REJECTED`/`CANCELLED`, decider, decided-at, reason; insert-only for the runtime role except the decision, no `DELETE` |
+| `platform.user_scope` | ABAC data scopes (company/branch/department) — **does not exist**; see the note under this table |
 | `platform.sod_conflict` | conflicting permission pairs |
 | `platform.session`, `platform.api_credential`, `platform.mfa_factor` | auth |
 | `audit.audit_log` | partitioned monthly, hash-chained (`prev_hash`, `row_hash`) |
@@ -526,6 +528,16 @@ the receivable account, and immovable once posted bills exist).
 | `platform.config_value` | effective-dated, versioned, with `changed_by`/`approved_by` |
 | `platform.impersonation_log` | actor, subject, reason, window |
 | `loc.rule_pack`, `loc.rule`, `loc.rule_review` | country pack data + verification state |
+
+**Which of these exist today.** This table is the design target, not an inventory. In the schema
+(`backend/sql/`) the platform tables that exist are `tenant`, `tenant_setting`, `permission`,
+`role`, `role_permission`, `app_user`, `user_role`, `refresh_token`, `audit_event`,
+`approval_policy` and `approval_request`. `user_scope`, `sod_conflict`, `session`,
+`api_credential`, `mfa_factor`, `outbox`, `event_consumption`, `dead_letter`, `file_object`,
+`numbering_sequence`, `number_allocation`, `job`, `job_run`, `feature_flag`, `entitlement`,
+`config_value`, `impersonation_log` and the `loc` schema do **not** exist. Approval policies are
+therefore tenant-wide (defect D-51): without `user_scope` there is no way to say *where* a person
+may approve.
 
 ## 6. Naming and typing conventions
 

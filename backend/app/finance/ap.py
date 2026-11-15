@@ -66,6 +66,8 @@ from app.finance.subledger import (
     buckets_from_edges,
     reconcile,
 )
+from app.platform.approval import service as approval
+from app.platform.approval.schemas import ActionKind
 from app.platform.audit import service as audit
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
@@ -505,11 +507,20 @@ def post_document(
     actor: Principal,
     correlation_id: str | None = None,
 ) -> ApDocumentRead:
-    """Post a draft bill: the human step in ADR-0008."""
-    with tenant_session(tenant_id) as session:
+    """Post a draft bill: the human step in ADR-0008, and the approval gate when a tenant asks for one."""
+    with tenant_session(tenant_id, actor) as session:
         document = _read_document(session, tenant_id, document_id)
         if document.status != "DRAFT":
             raise AppError(ErrorCode.FIN_AP_IMMUTABLE, "this bill is already posted")
+        # E07: a tenant may require a second human before a bill is booked. No policy, no change.
+        approval.require_approval(
+            session,
+            tenant_id=tenant_id,
+            action_kind=ActionKind.AP_BILL_POST.value,
+            subject_id=document.id,
+            amount=document.total_amount,
+            currency=document.currency,
+        )
         party = session.get(Party, document.party_id)
         assert party is not None
         _post_in_session(session, tenant_id, document, party, actor, correlation_id)
@@ -771,8 +782,19 @@ def allocate(
     correlation_id: str | None = None,
 ) -> ApAllocationRead:
     """Settle a bill with a payment, a write-off, or a supplier credit note."""
-    with tenant_session(tenant_id) as session:
+    with tenant_session(tenant_id, actor) as session:
         document = _read_document(session, tenant_id, cmd.document_id)
+        # E07: the threshold is evaluated on the obligation being settled, not on the instalment, so
+        # splitting a payment cannot slip a large bill under a limit. No policy, no change.
+        if cmd.kind == "PAYMENT":
+            approval.require_approval(
+                session,
+                tenant_id=tenant_id,
+                action_kind=ActionKind.AP_PAYMENT.value,
+                subject_id=document.id,
+                amount=document.total_amount,
+                currency=document.currency,
+            )
         entry_id: uuid.UUID | None = None
 
         if cmd.kind != "CREDIT_NOTE":

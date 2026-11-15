@@ -1,4 +1,4 @@
-# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports), E04c (equity, cash flow, drill-down), E04d (notes, schedules, package) and E05 (parties, receivables, aging, reconciliation)
+# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports), E04c (equity, cash flow, drill-down), E04d (notes, schedules, package), E05 (parties, receivables, aging, reconciliation), E06 (payables, subledger parity) and E07 (the approval kernel)
 
 Everything in this directory is **raw captured output**. Nothing is written by hand; each file
 is the complete stdout of the command named in the table below, captured on 14 November 2026.
@@ -24,6 +24,11 @@ is the complete stdout of the command named in the table below, captured on 14 N
 | `ar_negative_controls.txt` | `node rls_ar_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **22 assertions, 5 controls** — each receivables guard is proven load-bearing |
 | `integration_ar_documents.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **35 passed** |
 | `migration_0007.txt` | `alembic upgrade head` on an empty database | PostgreSQL **16.2** | **0001 → 0007**, six tables RLS-forced, no `DELETE` on party/document/allocation, 10 guard triggers, downgrade refused |
+| `approval_invariants.txt` | `node rls_approval.test.mjs` | PostgreSQL **18.6** (PGlite) | **33 assertions, all PASS** — RLS forced on both tables, no `DELETE`, the column-scoped decision grant, and the maker≠checker refusal with no service present |
+| `approval_control.txt` | `node rls_approval_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **20 assertions, all PASS** — the migration ships zero policies, `0` is a legal threshold, one threshold per action/currency/date, a retired policy keeps its row |
+| `pytest_approval.txt` | `pytest tests/unit/test_approval_maths.py tests/api/test_approval_authorisation.py` | none (no database) | **37 passed** — threshold boundaries, effective dating, the four states, and the permission split (an approval is not a posting permission) |
+| `integration_approval_flow.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **29 passed** — request → approve → pay, rejection leaving the bill untouched, a grown bill, the journal and period-close gates, and the audit rows |
+| `migration_0009.txt` | `alembic upgrade head` on an empty database, then both downgrade paths | PostgreSQL **16.2** | **0001 → 0009**, both tables RLS-forced, no `DELETE`, 4 permissions (2 human-only), downgrade refused without the flag and clean with it |
 
 ## What is proven, and how
 
@@ -59,6 +64,10 @@ The exact PASS line is in the files above.
 | **A note explains one statement's caption** | `fin.assert_note_section_valid` refuses cross-tenant, cross-statement, computed-line, duplicate-schedule and retired-note links | `notes_invariants.txt` (five refusals); control A |
 | **A schedule cannot be emptied** | `fin.guard_note_sections` | `notes_invariants.txt`; control B |
 | **A printed note is history** | `fin.note` has no `DELETE` grant; withdrawal is `is_active = false` | `notes_invariants.txt::a note can never be deleted outright`; `…::test_a_note_is_retired_not_deleted` |
+| **A maker is never the checker** | `platform.assert_approval_decision_valid` on `approval_request`: `decided_by` may not equal `requested_by`, must equal the transaction's actor, must be `HUMAN`, and must hold the policy's permission | `approval_invariants.txt` — *a maker cannot decide their own request*, *a decision cannot be recorded in somebody else's name*, *an AI identity cannot decide*; `integration_approval_flow.txt::test_the_database_refuses_a_self_approval_with_the_service_bypassed` |
+| **The threshold is the tenant's** | nothing ships in code: `0009` inserts no policy, and every gate outcome is `None` until a tenant writes a row | `approval_control.txt` — *the schema ships no default threshold*, *zero is a legal threshold*, *the same action, currency and date cannot carry two thresholds* |
+| **A decision is final and an approval covers one amount** | terminal-state refusal in the same trigger; the frozen-field guard; the gate comparing the subject's current total with the request's amount | `approval_invariants.txt` — *a decision is final*, *the runtime role cannot even name the amount column once asked*; `integration_approval_flow.txt::test_a_bill_that_grows_after_approval_needs_a_new_approval` |
+| **Approval is not authority** | a separate permission on every posting route, and a separate code | `pytest_approval.txt::test_an_approval_does_not_grant_the_posting_permission` |
 | **An incomplete set says so** | `NotesCoverageOut` names the captions with a balance and no note; the package reports `complete` | `integration_notes_and_package.txt::test_coverage_says_which_captions_are_still_unexplained`, `…::test_the_package_reports_an_incomplete_set_instead_of_hiding_it` |
 
 ## Negative controls — why the guards matter
@@ -87,7 +96,7 @@ Without this file, "the ledger is immutable" would describe a test rather than t
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -r backend/requirements-dev.txt
-./tools/run_platform_checks.sh          # writes the PGlite + unit/API artefacts above
+./tools/run_platform_checks.sh          # writes the PGlite + unit/API artefacts above (incl. the approval pair)
 .venv/bin/pip install -r backend/requirements-local-pg.txt
 ./tools/run_pg_integration_checks.sh    # starts PostgreSQL 16.2 locally, needs no Docker
 ```

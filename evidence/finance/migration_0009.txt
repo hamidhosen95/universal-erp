@@ -1,0 +1,142 @@
+## migration chain on an empty database (alembic upgrade head)
+date: 2026-11-15T09:28:06Z
+
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## upgrade output (0001 -> 0009 on an empty database)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001, 0001 — tenancy foundation
+INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, 0002 — identity, roles, permissions and the audit trail (epic E02)
+INFO  [alembic.runtime.migration] Running upgrade 0002 -> 0003, 0003 — accounting core: chart of accounts, ledger, periods, R&D dimension (epic E04)
+INFO  [alembic.runtime.migration] Running upgrade 0003 -> 0004, 0004 — statements, period close and opening balances (epic E04b)
+INFO  [alembic.runtime.migration] Running upgrade 0004 -> 0005, 0005 — equity, cash flow, comparatives and drill-down (epic E04c)
+INFO  [alembic.runtime.migration] Running upgrade 0005 -> 0006, 0006 — notes, schedules and the statement package (epic E04d)
+INFO  [alembic.runtime.migration] Running upgrade 0006 -> 0007, 0007 — parties and receivables (epic E05)
+INFO  [alembic.runtime.migration] Running upgrade 0007 -> 0008, 0008 — payables, and one implementation of the subledger invariants (epic E06)
+INFO  [alembic.runtime.migration] Running upgrade 0008 -> 0009, 0009 — the approval kernel: maker-checker for consequential actions (epic E07)
+exit status: 0
+
+## revision history
+version_num
+-----------
+0009
+(1 row)
+
+## approval tables: RLS enabled + forced and policy count
+table_name       | rls_enabled | rls_forced | policies
+-----------------+-------------+------------+---------
+approval_policy  | True        | True       | 1
+approval_request | True        | True       | 1
+(2 rows)
+
+## grants to the runtime role
+table_name       | privileges
+-----------------+---------------------
+approval_policy  | INSERT,SELECT,UPDATE
+approval_request | INSERT,SELECT
+(2 rows)
+
+## the request UPDATE is column-scoped to the decision
+column_name
+---------------
+decided_at
+decided_by
+decision_reason
+status
+version
+(5 rows)
+
+## approval guards
+table            | trigger                     | function
+-----------------+-----------------------------+-------------------------------
+approval_policy  | trg_approval_policy_valid   | assert_approval_policy_valid
+approval_request | trg_approval_decision_valid | assert_approval_decision_valid
+approval_request | trg_approval_request_valid  | assert_approval_request_valid
+(3 rows)
+
+## the four approval permissions (human_only matters)
+code                      | human_only
+--------------------------+-----------
+platform.approval.decide  | True
+platform.approval.manage  | True
+platform.approval.read    | False
+platform.approval.request | False
+(4 rows)
+
+## permission catalogue
+permissions | human_only
+------------+-----------
+34          | 20
+(1 row)
+
+## approval constraints
+table_name                | conname                                  | definition
+--------------------------+------------------------------------------+--------------------------------------------------------------------------------------------------------------------------
+platform.approval_policy  | approval_policy_action_chk               | CHECK ((action_kind = ANY (ARRAY['AP_PAYMENT'::text, 'AP_BILL_POST'::text, 'JOURNAL_POST'::text, 'PERIOD_CLOSE'::text])))
+platform.approval_policy  | approval_policy_approver_permission_fkey | FOREIGN KEY (approver_permission) REFERENCES platform.permission(code) ON DELETE RESTRICT
+platform.approval_policy  | approval_policy_currency_chk             | CHECK ((currency ~ '^[A-Z]{3}$'::text))
+platform.approval_policy  | approval_policy_pkey                     | PRIMARY KEY (id)
+platform.approval_policy  | approval_policy_tenant_id_fkey           | FOREIGN KEY (tenant_id) REFERENCES platform.tenant(id) ON DELETE RESTRICT
+platform.approval_policy  | approval_policy_threshold_chk            | CHECK ((threshold_amount >= (0)::numeric))
+platform.approval_request | approval_request_action_chk              | CHECK ((action_kind = ANY (ARRAY['AP_PAYMENT'::text, 'AP_BILL_POST'::text, 'JOURNAL_POST'::text, 'PERIOD_CLOSE'::text])))
+platform.approval_request | approval_request_amount_chk              | CHECK ((amount >= (0)::numeric))
+platform.approval_request | approval_request_currency_chk            | CHECK ((currency ~ '^[A-Z]{3}$'::text))
+platform.approval_request | approval_request_decided_by_fkey         | FOREIGN KEY (decided_by) REFERENCES platform.app_user(id) ON DELETE RESTRICT
+platform.approval_request | approval_request_decision_chk            | CHECK (((status = 'REQUESTED'::text) = ((decided_by IS NULL) AND (decided_at IS NULL))))
+platform.approval_request | approval_request_pkey                    | PRIMARY KEY (id)
+platform.approval_request | approval_request_reason_chk              | CHECK (((status <> 'REJECTED'::text) OR ((decision_reason IS NOT NULL) AND (length(btrim(decision_reason)) > 0))))
+platform.approval_request | approval_request_requested_by_fkey       | FOREIGN KEY (requested_by) REFERENCES platform.app_user(id) ON DELETE RESTRICT
+platform.approval_request | approval_request_status_chk              | CHECK ((status = ANY (ARRAY['REQUESTED'::text, 'APPROVED'::text, 'REJECTED'::text, 'CANCELLED'::text])))
+platform.approval_request | approval_request_subject_chk             | CHECK ((subject_table = ANY (ARRAY['fin.ap_document'::text, 'fin.journal_entry'::text, 'fin.fiscal_period'::text])))
+platform.approval_request | approval_request_tenant_id_fkey          | FOREIGN KEY (tenant_id) REFERENCES platform.tenant(id) ON DELETE RESTRICT
+(17 rows)
+
+## indexes
+tablename        | indexname
+-----------------+-----------------------------
+approval_policy  | approval_policy_live_uniq
+approval_policy  | approval_policy_lookup_idx
+approval_policy  | approval_policy_pkey
+approval_request | approval_request_open_uniq
+approval_request | approval_request_pkey
+approval_request | approval_request_queue_idx
+approval_request | approval_request_subject_idx
+(7 rows)
+
+## downgrade without the escape flag is refused
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+RuntimeError: Downgrade 0009 destroys the approval record (every request and every decision). Set ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1 and take a verified backup first.
+exit status: 1
+
+## the tables are still there after the refused downgrade
+approval_tables
+---------------
+2
+(1 row)
+
+## downgrade with ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0009 -> 0008, 0009 — the approval kernel: maker-checker for consequential actions (epic E07)
+exit status: 0
+
+## the tables, functions and permissions are gone
+tables | functions | permissions
+-------+-----------+------------
+0      | 0         | 0
+(1 row)
+
+## permission catalogue after the destructive downgrade
+permissions | human_only
+------------+-----------
+30          | 18
+(1 row)
+
+## revision history after the destructive downgrade
+version_num
+-----------
+0008
+(1 row)
+

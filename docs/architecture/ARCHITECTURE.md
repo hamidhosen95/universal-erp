@@ -126,7 +126,7 @@ The 187-module catalogue is a *functional* catalogue; the specification's cross-
 | UoM & conversion | `PA-03` | per-UoM precision |
 | Pricing | `CRM-05` | used by sales, purchase, project billing |
 | Numbering | `PLT-09` | legal sequence integrity |
-| Workflow | `PLT-16` | used by every approval path |
+| Workflow | `PLT-16` — **slice 1 implemented (`0009`, E07)** | the approval *kernel* only: one request, one decision, maker≠checker enforced by trigger, tenant-wide effective-dated thresholds. No designer, routing, delegation, escalation or simulation; those need `ORG-01` and `PA-06` |
 | Notification | `PLT-12` | templated, localised, logged |
 | Search | `PLT-14` | permission-filtered |
 | Reporting & output | `PA-07` + `ANA-04` | operational prints vs BI |
@@ -136,6 +136,11 @@ The 187-module catalogue is a *functional* catalogue; the specification's cross-
 | Data quality / validation | `PA-09` | declarative rules shared by UI and API |
 
 A module that needs an engine it does not depend on is a design defect; CI's dependency check will reject the import.
+
+The approval kernel is the one engine with a **transaction-contract** obligation: it reads the acting
+user from `app.actor_id`, which `tenant_session()` sets alongside `app.tenant_id` (ADR-0017). A
+session that writes an approval request or a decision without an actor is refused, so a future
+engine that opens its own session must pass the principal through.
 
 ## 6. Domain model and core ERD
 

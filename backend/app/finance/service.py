@@ -17,6 +17,8 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.platform.approval import service as approval
+from app.platform.approval.schemas import ActionKind
 from app.platform.audit import service as audit
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
@@ -176,12 +178,22 @@ def close_period(
     actor: Principal,
     correlation_id: str | None = None,
 ) -> FiscalPeriod:
-    with tenant_session(tenant_id) as session:
+    with tenant_session(tenant_id, actor) as session:
         period = session.get(FiscalPeriod, period_id)
         if period is None:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
         if period.status == "CLOSED":
             raise AppError(ErrorCode.CONFLICT, "period is already closed")
+        # E07: closing a period is not a money movement, so the amount is zero — a policy with a
+        # threshold of zero is how a tenant says "every close needs a second pair of eyes".
+        approval.require_approval(
+            session,
+            tenant_id=tenant_id,
+            action_kind=ActionKind.PERIOD_CLOSE.value,
+            subject_id=period.id,
+            amount=ZERO,
+            currency=_functional_currency(session, tenant_id) or "BDT",
+        )
         period.status = "CLOSED"
         period.closed_at = datetime.datetime.now(datetime.UTC)
         period.closed_by = actor.user_id
@@ -199,6 +211,28 @@ def close_period(
         session.refresh(period)
         session.expunge(period)
         return period
+
+
+ZERO = Decimal("0")
+
+
+def _functional_currency(session: Session, tenant_id: uuid.UUID) -> str | None:
+    """The tenant's own currency setting — the only currency this product will book."""
+    value = session.execute(
+        text(
+            "SELECT value #>> '{}' FROM platform.tenant_setting" " WHERE tenant_id = :t AND key = 'currency'"
+        ),
+        {"t": str(tenant_id)},
+    ).scalar()
+    return str(value).upper() if value else None
+
+
+def _entry_total(session: Session, entry_id: uuid.UUID) -> Decimal:
+    """The entry's debit total: the amount an approval about this journal is about."""
+    total = session.scalar(
+        select(func.coalesce(func.sum(JournalLine.debit), 0)).where(JournalLine.entry_id == entry_id)
+    )
+    return Decimal(total or 0)
 
 
 def _find_period(session: Session, tenant_id: uuid.UUID, on_date: datetime.date) -> FiscalPeriod:
@@ -509,11 +543,20 @@ def post_draft(
     correlation_id: str | None = None,
 ) -> JournalEntry:
     """Post an entry that was previously saved as a draft (the human step in ADR-0008)."""
-    with tenant_session(tenant_id) as session:
+    with tenant_session(tenant_id, actor) as session:
         entry = _load_entry(session, tenant_id, entry_id)
         if entry.status != "DRAFT":
             raise AppError(ErrorCode.FIN_ENTRY_IMMUTABLE, f"entry is already {entry.status.lower()}")
         _find_period(session, tenant_id, entry.entry_date)  # refuses a period closed since drafting
+        # E07: a tenant may require a second human before a manual journal reaches the ledger.
+        approval.require_approval(
+            session,
+            tenant_id=tenant_id,
+            action_kind=ActionKind.JOURNAL_POST.value,
+            subject_id=entry.id,
+            amount=_entry_total(session, entry.id),
+            currency=entry.currency,
+        )
         _post_in_session(session, entry, actor)
         audit.record(
             session,
