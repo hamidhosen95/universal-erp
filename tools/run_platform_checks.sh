@@ -70,11 +70,13 @@ if command -v node >/dev/null 2>&1; then
   runf "reporting negative controls" reporting_negative_controls.txt bash -c "cd '$BACKEND/tests/rls' && node rls_reporting_control.test.mjs"
   runf "analytics invariants on real PostgreSQL" analytics_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_analytics.test.mjs"
   runf "analytics negative controls" analytics_negative_controls.txt bash -c "cd '$BACKEND/tests/rls' && node rls_analytics_control.test.mjs"
+  runf "notes invariants on real PostgreSQL" notes_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_notes.test.mjs"
+  runf "notes negative controls" notes_negative_controls.txt bash -c "cd '$BACKEND/tests/rls' && node rls_notes_control.test.mjs"
 else
   echo "== isolation evidence =="; echo "   SKIP — node not installed"
 fi
 
-runf "accounting tests (unit + API)" pytest_accounting.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/unit/test_schema_model_drift.py"
+runf "accounting tests (unit + API)" pytest_accounting.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/unit/test_notes_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/unit/test_schema_model_drift.py"
 
 echo "== live API smoke test =="
 (

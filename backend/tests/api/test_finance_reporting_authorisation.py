@@ -17,7 +17,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.finance import api as finance_api
-from app.finance.schemas import AccountLedgerOut, CashFlowOut, EquityStatementOut, StatementOut
+from app.finance.schemas import (
+    AccountLedgerOut,
+    CashFlowOut,
+    EquityStatementOut,
+    NotesCoverageOut,
+    NotesOut,
+    StatementOut,
+)
+from app.finance.schemas import NoteRead
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import AI
@@ -53,6 +61,34 @@ def _statement() -> StatementOut:
         total_credit=Decimal("0"),
         net_result=Decimal("0"),
         balanced=True,
+    )
+
+
+def _note() -> NoteRead:
+    return NoteRead(
+        id=uuid.uuid4(),
+        code="N-01",
+        title="Cash and cash equivalents",
+        kind="POLICY",
+        body="Cash comprises cash on hand and bank balances.",
+        applies_to="BS",
+        sort_order=10,
+        is_active=True,
+        section_codes=["BS-ASSET-CURRENT"],
+    )
+
+
+def _notes() -> NotesOut:
+    return NotesOut(
+        currency="BDT",
+        period_start=datetime.date(2026, 11, 1),
+        period_end=datetime.date(2026, 11, 30),
+        as_of=datetime.date(2026, 11, 30),
+        notes=[],
+        coverage=NotesCoverageOut(
+            sections_with_balance=[], sections_with_notes=[], uncovered=[], complete=True
+        ),
+        complete=True,
     )
 
 
@@ -136,6 +172,13 @@ def _stubbed_reporting(monkeypatch: pytest.MonkeyPatch) -> None:
         ),
     )
     monkeypatch.setattr(finance_api.reporting, "set_cashflow_category", lambda *a, **k: _section())
+    # The note reference is one more query; the guard and the contract are what is under test.
+    monkeypatch.setattr(finance_api.notes_api, "annotate", lambda tenant_id, statement: statement)
+    monkeypatch.setattr(finance_api.notes_api, "annotate_cash_flow", lambda tenant_id, statement: statement)
+    monkeypatch.setattr(finance_api.notes_api, "list_notes", lambda *a, **k: [_note()])
+    monkeypatch.setattr(finance_api.notes_api, "create_note", lambda *a, **k: _note())
+    monkeypatch.setattr(finance_api.notes_api, "update_note", lambda *a, **k: _note())
+    monkeypatch.setattr(finance_api.notes_api, "notes_for_period", lambda *a, **k: _notes())
     monkeypatch.setattr(
         finance_api.reporting,
         "set_cash_flag",
@@ -237,6 +280,12 @@ def _import_body() -> dict[str, Any]:
             {"cashflow_category": "INVESTING"},
         ),
         ("post", "/api/v1/finance/accounts/1010/cash-flag", {"is_cash": True}),
+        (
+            "post",
+            "/api/v1/finance/notes",
+            {"code": "N-01", "title": "Cash", "kind": "POLICY", "body": "Bank balances."},
+        ),
+        ("put", "/api/v1/finance/notes/N-01", {"is_active": False}),
         ("post", f"/api/v1/finance/imports/{BATCH_ID}/post", None),
     ],
 )
@@ -282,6 +331,14 @@ def test_a_reader_can_see_the_statements(client: TestClient, as_principal: Any) 
             params={"start": "2026-11-01", "end": "2026-11-30"},
         ).status_code
         == 200
+    )
+    assert client.get("/api/v1/finance/notes").status_code == 200
+    assert (
+        client.get(
+            "/api/v1/finance/statements/notes",
+            params={"start": "2026-11-01", "end": "2026-11-30"},
+        ).json()["complete"]
+        is True
     )
 
 

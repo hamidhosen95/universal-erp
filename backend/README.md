@@ -3,8 +3,9 @@
 Phase 1: **E01** tenancy and row-level-security isolation, **E02** identity,
 authorisation, the AI-authority boundary and the audit trail, **E04** the accounting core —
 chart of accounts, one posting engine, an immutable ledger, fiscal periods and the R&D
-dimension — **E04b** statements, period close and opening balances, and **E04c** the
-statement of changes in equity, the indirect cash-flow statement, comparatives and drill-down.
+dimension — **E04b** statements, period close and opening balances, **E04c** the statement of
+changes in equity, the indirect cash-flow statement, comparatives and drill-down, and **E04d**
+the notes, schedules and the complete statement package.
 
 **No operational module exists yet** (no sales, purchase, inventory or payroll) and nothing
 here is `PRODUCTION_READY`. The statements are produced from a tenant's own mapping and
@@ -44,6 +45,8 @@ accountant, so no statutory value is claimed.
 | `GET /api/v1/finance/statements/profit-and-loss`, `/balance-sheet` | token + `finance.entry.read` | the two statements (each refuses while a balance is unmapped); both accept a comparison period |
 | `GET /api/v1/finance/statements/equity`, `/cash-flow` | token + `finance.entry.read` | changes in equity (tied to the result) and the indirect cash-flow statement (reconciled to the cash accounts) |
 | `GET /api/v1/finance/accounts/{code}/ledger` | token + `finance.entry.read` | drill-down: the posted lines behind an account's movement |
+| `GET /api/v1/finance/notes`, `GET /finance/statements/notes`, `GET /finance/statements/package` | token + `finance.entry.read` | the notes, their schedules and the complete set of statements |
+| `POST /api/v1/finance/notes`, `PUT …/notes/{code}` | token + `finance.account.manage` (human only) | write or retire a note (the text is the tenant's) |
 | `POST /api/v1/finance/sections/{code}/cashflow-category`, `POST …/accounts/{code}/cash-flag` | token + `finance.account.manage` (human only) | classify a section for cash flow, declare an account as cash |
 | `POST /api/v1/finance/periods/{id}/close-run` | token + `finance.period.close` (human only) | close a period through the recorded checklist |
 | `POST /api/v1/finance/closing-entries` | token + `finance.period.close` (human only) | close **one period's** result into retained earnings (the entry names the period) |
@@ -127,15 +130,15 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 cd backend
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/mypy
-../.venv/bin/python -m pytest                     # 216 passed, 60 skipped without a database
-cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics invariants and four negative controls
+../.venv/bin/python -m pytest                     # 238 passed, 75 skipped without a database
+cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes invariants and five negative controls
 ```
 
 The integration suite needs a live PostgreSQL. Without Docker, use the bundled one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt
-./tools/run_pg_integration_checks.sh              # 60 tests on real PostgreSQL 16
+./tools/run_pg_integration_checks.sh              # 77 tests on real PostgreSQL 16
 ```
 
 Or everything at once from the repository root: `./tools/run_platform_checks.sh`.
@@ -158,12 +161,17 @@ Or everything at once from the repository root: `./tools/run_platform_checks.sh`
   result before and after a closing entry, an unclassified section blocks the statement, a
   closing entry closes exactly one period, and a drill-down balance equals the statement line.
   Five negative controls show each new guard is load-bearing (`evidence/finance/`).
-* **Proven here:** the 60 integration tests run on real PostgreSQL 16.2 through
+* **Proven for the notes:** the product ships no disclosure text at all; a policy note without
+  its own words is refused, a schedule is computed and checked against the statement it explains,
+  a note cannot explain the other statement's caption, a schedule cannot be emptied, and a
+  printed note is retired rather than deleted. Coverage names every caption that is still
+  unexplained. Four negative controls and 23 invariants on a real engine.
+* **Proven here:** the 77 integration tests run on real PostgreSQL 16.2 through
   `tools/run_pg_integration_checks.sh`, connected as the runtime role so RLS applies.
 * **Not implemented:** every operational module (sales, purchase, inventory, manufacturing,
-  payroll), notes/schedules and the disclosure text of a full set of financial statements,
-  equity component analysis (capital/reserves/dividends as separate columns), VAT returns,
-  history import, reporting-currency translation, SSO/OIDC federation, MFA, email delivery,
-  the ops console, and per-tenant encryption keys.
+  payroll), the **content** of the notes and the statutory note list (the mechanism exists, the
+  words must come from an accountant), equity component analysis (capital/reserves/dividends as
+  separate columns), VAT returns, history import, reporting-currency translation, SSO/OIDC
+  federation, MFA, email delivery, the ops console, and per-tenant encryption keys.
 * **Not verified:** no chart of accounts, statement mapping, VAT treatment or fiscal calendar
   has been approved by an accountant. That review blocks real data.

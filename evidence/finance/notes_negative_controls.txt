@@ -1,0 +1,32 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+# control A: disable the cross-reference trigger
+
+PASS  baseline — a BS note cannot explain a P&L caption  [FIN-NOTE-SECTION-MISMATCH: note N-01 is a BS note but section PL-INCOME belongs to PL]
+PASS  with the trigger dropped, the note spans both statements  [linked]
+PASS  and a balance-sheet note now carries a profit-and-loss caption  [links=1]
+PASS  with the trigger dropped, two schedules share one caption  [duplicated]
+PASS  after rollback the guard refuses again  [FIN-NOTE-SECTION-MISMATCH: note N-01 is a BS note but section PL-INCOME belongs to PL]
+
+# control B: disable "a schedule keeps a caption"
+
+PASS  baseline — a schedule cannot lose its last caption  [FIN-NOTE-NO-SECTIONS: a schedule note must keep at least one section]
+PASS  with the guard dropped, the schedule is emptied  [emptied]
+PASS  and a schedule note now explains nothing  [links=0]
+PASS  after rollback the guard refuses again  [FIN-NOTE-NO-SECTIONS: a schedule note must keep at least one section]
+
+# control C: disable "a policy note says something"
+
+PASS  baseline — a policy note without text is refused  [new row for relation "note" violates check constraint "note_body_chk"]
+PASS  with the check dropped, an empty disclosure is stored  [stored]
+PASS  after rollback the rule refuses again  [new row for relation "note" violates check constraint "note_body_chk"]
+
+# control D: disable "a note code is unique"
+
+PASS  baseline — two notes cannot share a code  [duplicate key value violates unique constraint "note_code_uniq"]
+PASS  with the constraint dropped, two notes share a code  [duplicated]
+PASS  a cross-reference would now be ambiguous  [notes=2]
+PASS  after rollback the code is unique again  [duplicate key value violates unique constraint "note_code_uniq"]
+
+RESULT: PASS (every note guard is load-bearing)

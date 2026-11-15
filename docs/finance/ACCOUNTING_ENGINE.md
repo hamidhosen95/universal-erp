@@ -484,3 +484,38 @@ makes `FIN-CASHFLOW-UNRECONCILED` a meaningful refusal rather than a decorative 
 **Not built in this epic:** notes and schedules (D-30). A complete set of financial statements has
 notes; they need a validated statutory note list, and inventing one would violate ADR-0004 in
 spirit even though it contains no numbers.
+
+## 19. Notes, schedules and the statement package (epic E04d, 14 November 2026)
+
+Four statements and a drill-down still leave the reader asking *why this figure*. A complete set
+of financial statements answers that in notes. E04d adds the mechanism and, deliberately, none of
+the content:
+
+| Section | How it works | What refuses |
+|---|---|---|
+| Note (`fin.note`) | Tenant-owned: code, title, kind (`POLICY`/`SCHEDULE`), body, which statement it belongs to, order. No note text exists in the product — not a caption, not a placeholder | `FIN-NOTE-INVALID` (a policy note without text; a schedule on the computed result line), `FIN-NOTE-CODE-TAKEN`, `FIN-NOTE-UNKNOWN` |
+| Cross-reference (`fin.note_section`) | A caption points at the note that explains it; the reference appears as `note_code` on the statement section and on cash-flow lines | `FIN-NOTE-SECTION-MISMATCH` (cross-tenant, cross-statement, two schedules on one caption), `FIN-NOTE-INVALID` (retired note) |
+| Schedule | The mapped accounts of a caption, summed by the notes' **own** aggregation (`notes._LEDGER_SQL`), presented the way that statement presents them, and compared with the statement's figure | `FIN-NOTE-SCHEDULE-MISMATCH` when the two disagree |
+| Coverage | Which captions carry a balance and have no note, plus `complete` | nothing — it is an answer, not a gate (see D-33) |
+| Retirement | `is_active = false`; `fin.note` has **no `DELETE` grant** | `FIN-NOTE-INVALID` when a retired note tries to take a new caption |
+
+Three decisions worth recording:
+
+1. **The product writes no disclosure.** Sections and captions could be defaulted because they are
+   structure. Note text cannot: any sentence about the basis of preparation, related parties or
+   contingencies is a statement about the tenant's business and its jurisdiction. So the shape is
+   ours and every word is theirs — which is also why "notes complete" is a fact the API reports
+   rather than a claim it makes.
+2. **A schedule is computed, and checked.** It is not a number a tenant types. Two different
+   queries over the same posted lines produce the statement figure and the schedule figure; when
+   they disagree the set is withheld. In a healthy ledger they agree by construction, so the check
+   earns its keep as a regression guard on the statement engine (D-34), not as a proof of the
+   tenant's arithmetic.
+3. **A note that has been printed is history.** Withdrawal is retirement. The alternative —
+   `DELETE` — would let a set of statements change meaning after it was issued, which is the same
+   reason the ledger has no `DELETE` grant.
+
+The package (`GET /finance/statements/package`) is the only place all five parts exist at once:
+profit and loss, balance sheet, changes in equity, cash flow and notes, with `complete` stating
+whether the set can be called whole. It is still JSON, not a printed document, and it is still
+unverified by an accountant.
