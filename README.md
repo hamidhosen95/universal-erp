@@ -49,16 +49,16 @@ Phase 0 design
   docs/plan/                       backlog · roadmap · budget · team & AI-agent workflow · risk register
   docs/qa/                         test strategy, 20 invariants, 14-step acceptance journey, evidence protocol
   docs/legal/                      verified licence inventory · IP risk register
-  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d records
+  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d/E05 records
   docs/governance/                 module status rules
 
-Phase 1 platform (E01 + E02) and the accounting core (E04 + E04b + E04c + E04d)
+Phase 1 platform (E01 + E02) and the accounting core (E04 + E04b + E04c + E04d + E05)
   backend/README.md                how to run it, how authorisation works, what is proven
   backend/app/platform/            config · ids · errors · db · tenancy · identity · audit
-  backend/app/finance/             chart of accounts · posting engine · statements · equity/cash flow · notes · close · imports
+  backend/app/finance/             chart of accounts · posting engine · statements · equity/cash flow · notes · close · imports · parties & receivables
   backend/sql/                     canonical schema (platform + fin), roles, RLS policies, triggers, seeds
   backend/migrations/              Alembic revisions applying that SQL
-  backend/tests/                   313 tests: unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes harnesses
+  backend/tests/                   424 tests: unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes/receivables harnesses
   evidence/platform/               actual Phase 1 test output
   evidence/finance/                actual accounting test output and negative controls
 
@@ -92,12 +92,12 @@ python3 -m venv .venv
 ./tools/run_platform_checks.sh     # ruff · mypy --strict · pytest · isolation evidence · live HTTP smoke test
 ```
 
-Expected: **RESULT: PASS** — 238 database-free tests, 45 tenant-isolation assertions, 44 ledger,
-39 reporting, 18 analytics and 23 notes assertions against a real PostgreSQL engine, plus 43
-negative controls proving each harness can detect a leak or an accidental fix. Output is committed in
-[`evidence/platform/`](evidence/platform/) and [`evidence/finance/`](evidence/finance/).
+Expected: **RESULT: PASS** — 314 database-free tests, 45 tenant-isolation assertions, 43 ledger,
+38 reporting, 18 analytics, 23 notes and 41 receivables assertions against a real PostgreSQL engine,
+plus 82 negative controls proving each harness can detect a leak or an accidental fix. Output is
+committed in [`evidence/platform/`](evidence/platform/) and [`evidence/finance/`](evidence/finance/).
 
-The 77 integration tests need a live PostgreSQL. Without Docker, the repository ships one:
+The 112 integration tests need a live PostgreSQL. Without Docker, the repository ships one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt

@@ -115,9 +115,15 @@ const policyCount = (await db.query(`select count(*)::int n from pg_policies whe
 check('a policy exists for every tenant table', policyCount === tables.length - 1, `policies=${policyCount}`);
 
 const perms = (await db.query('select count(*)::int n from platform.permission')).rows[0].n;
-check('permission catalogue seeded', perms === 18, `n=${perms}`);
+// Derived from the seed file rather than hard-coded: adding a permission must not require
+// editing a number in three places. `tests/unit/test_permissions.py` keeps the seed and the
+// Python catalogue in step, so this stays a real check and not a tautology.
+const seed = readFileSync(resolve(sqlDir, '40_seed_permissions.sql'), 'utf8');
+const seeded = [...seed.matchAll(/\('([a-z_.]+)',\s*'[a-z]+',\s*'[^']*',\s*(true|false)\)/g)];
+const humanSeeded = seeded.filter((row) => row[2] === 'true').length;
+check('permission catalogue seeded', perms === seeded.length, `n=${perms} seeded=${seeded.length}`);
 const humanOnly = (await db.query('select count(*)::int n from platform.permission where human_only')).rows[0].n;
-check('human-only permissions marked', humanOnly === 11, `n=${humanOnly}`);
+check('human-only permissions marked', humanOnly === humanSeeded, `n=${humanOnly} seeded=${humanSeeded}`);
 
 // ------------------------------------------------------------ as the runtime role
 await db.exec('set role app_rw');
@@ -142,7 +148,11 @@ for (const table of ['tenant', 'tenant_setting', 'app_user', 'role', 'role_permi
   check(`no tenant context: platform.${table} is empty`, n === 0, `rows=${n}`);
 }
 const catalogue = (await db.query('select count(*)::int n from platform.permission')).rows[0].n;
-check('global permission catalogue readable without tenant context', catalogue === 18, `n=${catalogue}`);
+check(
+  'global permission catalogue readable without tenant context',
+  catalogue === seeded.length,
+  `n=${catalogue} seeded=${seeded.length}`,
+);
 
 // 2. tenant A sees only its own data
 await db.exec('begin');

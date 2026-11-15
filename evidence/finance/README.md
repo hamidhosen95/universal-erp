@@ -1,15 +1,15 @@
-# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports), E04c (equity, cash flow, drill-down) and E04d (notes, schedules, package)
+# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports), E04c (equity, cash flow, drill-down), E04d (notes, schedules, package) and E05 (parties, receivables, aging, reconciliation)
 
 Everything in this directory is **raw captured output**. Nothing is written by hand; each file
 is the complete stdout of the command named in the table below, captured on 14 November 2026.
 
 | File | Produced by | Engine | Result |
 |---|---|---|---|
-| `ledger_invariants.txt` | `node rls_finance.test.mjs` (`tools/run_platform_checks.sh`) | PostgreSQL **18.6** (PGlite, WASM) | **44 assertions, all PASS** |
+| `ledger_invariants.txt` | `node rls_finance.test.mjs` (`tools/run_platform_checks.sh`) | PostgreSQL **18.6** (PGlite, WASM) | **43 assertions, all PASS** |
 | `ledger_negative_controls.txt` | `node rls_finance_control.test.mjs` | PostgreSQL **18.6** (PGlite, WASM) | **11 assertions** — each guard is proven load-bearing |
-| `pytest_accounting.txt` | `pytest tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/unit/test_notes_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/unit/test_schema_model_drift.py` | none (no database) | **150 passed** |
+| `pytest_accounting.txt` | `pytest tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/unit/test_notes_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/unit/test_schema_model_drift.py` | none (no database) | **226 passed** |
 | `integration_accounting_core.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **23 passed** |
-| `reporting_invariants.txt` | `node rls_reporting.test.mjs` | PostgreSQL **18.6** (PGlite) | **39 assertions, all PASS** |
+| `reporting_invariants.txt` | `node rls_reporting.test.mjs` | PostgreSQL **18.6** (PGlite) | **38 assertions, all PASS** |
 | `reporting_negative_controls.txt` | `node rls_reporting_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **12 assertions** — each reporting guard is proven load-bearing |
 | `integration_statements_and_close.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **19 passed** |
 | `analytics_invariants.txt` | `node rls_analytics.test.mjs` | PostgreSQL **18.6** (PGlite) | **18 assertions, all PASS** |
@@ -20,6 +20,10 @@ is the complete stdout of the command named in the table below, captured on 14 N
 | `notes_negative_controls.txt` | `node rls_notes_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **16 assertions** — each note guard is proven load-bearing |
 | `integration_notes_and_package.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **17 passed** |
 | `migration_0006.txt` | `alembic upgrade head` on an empty database | PostgreSQL **16.2** | **0001 → 0006**, notes tables RLS-forced, no `DELETE` on `fin.note` |
+| `ar_invariants.txt` | `node rls_ar.test.mjs` | PostgreSQL **18.6** (PGlite) | **41 assertions, all PASS** — RLS on six tables, the invoice → receipt → credit-note flow, subledger = ledger at every step |
+| `ar_negative_controls.txt` | `node rls_ar_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **22 assertions, 5 controls** — each receivables guard is proven load-bearing |
+| `integration_ar_documents.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **35 passed** |
+| `migration_0007.txt` | `alembic upgrade head` on an empty database | PostgreSQL **16.2** | **0001 → 0007**, six tables RLS-forced, no `DELETE` on party/document/allocation, 10 guard triggers, downgrade refused |
 
 ## What is proven, and how
 

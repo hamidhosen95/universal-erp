@@ -3,23 +3,23 @@
 Everything in this directory is **raw captured output** produced by
 `./tools/run_platform_checks.sh` on 14 November 2026. Nothing here is written by hand.
 
-The accounting evidence (epics E04, E04b, E04c and E04d) lives next door in [`../finance/`](../finance/)
+The accounting evidence (epics E04, E04b, E04c, E04d and E05) lives next door in [`../finance/`](../finance/)
 because it asserts a different kind of property — ledger and statement invariants rather than
 tenant isolation.
 
 | File | Produced by | Result |
 |---|---|---|
 | `ruff.txt` | `ruff check backend` | All checks passed |
-| `ruff_format.txt` | `ruff format --check backend` | 67 files already formatted |
-| `mypy.txt` | `mypy` (strict) on `backend/app` | no issues in 38 source files |
-| `pytest.txt` | `python -m pytest -v` | **238 passed, 75 skipped** |
+| `ruff_format.txt` | `ruff format --check backend` | 72 files already formatted |
+| `mypy.txt` | `mypy` (strict) on `backend/app` | no issues in 39 source files |
+| `pytest.txt` | `python -m pytest -v` | **314 passed, 110 skipped** |
 | `ai_authority.txt` | the AI-boundary tests, run separately and verbatim | **20 passed** |
-| `rls_isolation.txt` | `node rls_isolation.test.mjs` on PostgreSQL **18.6** (PGlite) | **45 assertions, all PASS** |
+| `rls_isolation.txt` | `node rls_isolation.test.mjs` on PostgreSQL **18.6** (PGlite) | **45 assertions, all PASS** (permission counts derived from the seed file) |
 | `rls_mutation.txt` | `node rls_mutation.test.mjs` | 4 assertions — the harness detects leaks, default-deny and audit tampering |
-| `integration_pg16.txt` | `./tools/run_pg_integration_checks.sh` on PostgreSQL **16.2** with the runtime role `app_rw` | **77 integration tests passed** |
+| `integration_pg16.txt` | `./tools/run_pg_integration_checks.sh` on PostgreSQL **16.2** with the runtime role `app_rw` | **112 integration tests passed** |
 | `api_smoke.txt` | live `uvicorn` + `curl` | problem+json documents, token refusals, route inventory |
 
-The 75 skips in `pytest.txt` are the `integration` tests, which require a live PostgreSQL. They
+The 110 skips in `pytest.txt` are the `integration` tests, which require a live PostgreSQL. They
 are executed two ways: locally by `./tools/run_pg_integration_checks.sh` (a real PostgreSQL 16.2
 started with `pgserver`, no Docker needed) and in CI on the official PostgreSQL 16 image. Both
 connect as the runtime role `app_rw` so that Row Level Security actually applies — a superuser

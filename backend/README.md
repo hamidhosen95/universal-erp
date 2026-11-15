@@ -4,10 +4,13 @@ Phase 1: **E01** tenancy and row-level-security isolation, **E02** identity,
 authorisation, the AI-authority boundary and the audit trail, **E04** the accounting core —
 chart of accounts, one posting engine, an immutable ledger, fiscal periods and the R&D
 dimension — **E04b** statements, period close and opening balances, **E04c** the statement of
-changes in equity, the indirect cash-flow statement, comparatives and drill-down, and **E04d**
-the notes, schedules and the complete statement package.
+changes in equity, the indirect cash-flow statement, comparatives and drill-down, **E04d**
+the notes, schedules and the complete statement package, and **E05** parties and receivables —
+invoices that post through that same engine, receipts that settle them, an aging report and a
+reconciliation that refuses when the subledger and the ledger disagree.
 
-**No operational module exists yet** (no sales, purchase, inventory or payroll) and nothing
+**No operational module exists yet** (no sales orders, purchase, inventory or payroll; receivables
+is a finance subledger, not a sales module) and nothing
 here is `PRODUCTION_READY`. The statements are produced from a tenant's own mapping and
 classification, but no mapping, caption or cash-flow category has been validated by an
 accountant, so no statutory value is claimed.
@@ -130,15 +133,15 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 cd backend
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/mypy
-../.venv/bin/python -m pytest                     # 238 passed, 75 skipped without a database
-cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes invariants and five negative controls
+../.venv/bin/python -m pytest                     # 314 passed, 110 skipped without a database
+cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes/receivables invariants and six negative controls
 ```
 
 The integration suite needs a live PostgreSQL. Without Docker, use the bundled one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt
-./tools/run_pg_integration_checks.sh              # 77 tests on real PostgreSQL 16
+./tools/run_pg_integration_checks.sh              # 112 tests on real PostgreSQL 16
 ```
 
 Or everything at once from the repository root: `./tools/run_platform_checks.sh`.
@@ -166,7 +169,15 @@ Or everything at once from the repository root: `./tools/run_platform_checks.sh`
   a note cannot explain the other statement's caption, a schedule cannot be emptied, and a
   printed note is retired rather than deleted. Coverage names every caption that is still
   unexplained. Four negative controls and 23 invariants on a real engine.
-* **Proven here:** the 77 integration tests run on real PostgreSQL 16.2 through
+* **Proven for receivables (E05):** an invoice posts one balanced journal through the same engine
+  and then appears in the trial balance and the profit and loss; the control account is declared
+  by a human and a document cannot name another one; open amounts are derived from the allocations
+  by a trigger, not typed; over-allocation, cross-party settlement, a receipt without a journal
+  and a foreign currency are all refused; a posted document cannot be edited, re-posted or deleted;
+  and the aging report **refuses itself** (`FIN-AR-UNRECONCILED`) when the subledger and the
+  ledger disagree. 41 invariants and 22 negative-control assertions on a real engine, 35
+  integration tests on native PostgreSQL.
+* **Proven here:** the 112 integration tests run on real PostgreSQL 16.2 through
   `tools/run_pg_integration_checks.sh`, connected as the runtime role so RLS applies.
 * **Not implemented:** every operational module (sales, purchase, inventory, manufacturing,
   payroll), the **content** of the notes and the statutory note list (the mechanism exists, the

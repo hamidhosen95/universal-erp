@@ -610,3 +610,252 @@ class StatementPackageOut(BaseModel):
     cash_flow: CashFlowOut
     notes: NotesOut
     complete: bool
+
+
+# ===================================================== parties and receivables (E05)
+PartyType = Literal["CUSTOMER", "SUPPLIER"]
+DocumentType = Literal["INVOICE", "CREDIT_NOTE", "DEBIT_NOTE"]
+AllocationKind = Literal["RECEIPT", "CREDIT_NOTE", "WRITE_OFF"]
+
+PARTY_CODE = r"^[A-Z0-9][A-Z0-9-]{1,19}$"
+CURRENCY = r"^[A-Z]{3}$"
+
+
+class PartyCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: Annotated[str, Field(pattern=PARTY_CODE, examples=["CUST-0001"])]
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    party_type: PartyType = "CUSTOMER"
+    # NULL means "no standing terms": the document must then carry its own due date. The
+    # product ships no default term length because 30 days is a policy, not a fact.
+    payment_terms_days: Annotated[int, Field(ge=0, le=365)] | None = None
+    tax_id: Annotated[str, Field(max_length=60)] | None = None
+    email: Annotated[str, Field(max_length=254)] | None = None
+    phone: Annotated[str, Field(max_length=40)] | None = None
+    memo: Annotated[str, Field(max_length=2000)] | None = None
+
+    @field_validator("code", mode="before")
+    @classmethod
+    def _upper(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
+
+
+class PartyUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+    payment_terms_days: Annotated[int, Field(ge=0, le=365)] | None = None
+    tax_id: Annotated[str, Field(max_length=60)] | None = None
+    email: Annotated[str, Field(max_length=254)] | None = None
+    phone: Annotated[str, Field(max_length=40)] | None = None
+    memo: Annotated[str, Field(max_length=2000)] | None = None
+    is_active: bool | None = None
+
+
+class PartyRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    code: str
+    name: str
+    party_type: str
+    payment_terms_days: int | None
+    tax_id: str | None
+    email: str | None
+    phone: str | None
+    is_active: bool
+
+
+class ArControlSet(BaseModel):
+    """Declaring the control account is a human act; nothing here is inferred."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    party_type: PartyType = "CUSTOMER"
+    account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")]
+
+
+class ArControlRead(BaseModel):
+    party_type: str
+    account_code: str
+    account_name: str
+    declared_at: datetime.datetime
+
+
+class AgingBucketOut(BaseModel):
+    index: int
+    label: str
+    from_days: int
+    to_days: int | None
+
+
+class AgingSet(BaseModel):
+    """Bucket edges in days: {0, 31, 61, 91} means 0-30, 31-60, 61-90 and 91+."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    edges: Annotated[list[int], Field(min_length=1, max_length=12)]
+
+
+class AgingRead(BaseModel):
+    edges: list[int]
+    buckets: list[AgingBucketOut]
+
+
+class ArLineIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")]
+    description: Annotated[str, Field(max_length=200)] | None = None
+    amount: Annotated[Decimal, Field(gt=0, max_digits=20, decimal_places=4)]
+
+
+class ArDocumentCreate(BaseModel):
+    """A receivable document. Totals are computed, never supplied by the caller."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_no: Annotated[str, Field(min_length=1, max_length=40)]
+    document_type: DocumentType = "INVOICE"
+    party_code: Annotated[str, Field(pattern=PARTY_CODE)]
+    document_date: datetime.date
+    due_date: datetime.date | None = None
+    currency: Annotated[str, Field(pattern=CURRENCY)] | None = None
+    lines: Annotated[list[ArLineIn], Field(min_length=1, max_length=200)]
+    tax_amount: Annotated[Decimal, Field(ge=0, max_digits=20, decimal_places=4)] = Decimal("0")
+    tax_account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")] | None = None
+    memo: Annotated[str, Field(max_length=2000)] | None = None
+    post: bool = False
+
+    @field_validator("document_no")
+    @classmethod
+    def _trim(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("party_code", mode="before")
+    @classmethod
+    def _upper_party(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def _check(self) -> ArDocumentCreate:
+        if self.due_date is not None and self.due_date < self.document_date:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than document_date")
+        if self.tax_amount > 0 and self.tax_account_code is None:
+            raise AppError(
+                ErrorCode.FIN_AR_DOCUMENT_INVALID,
+                "a tax amount needs a tax account; the product computes no rate and credits no"
+                " account it was not told about",
+            )
+        if self.tax_amount == 0 and self.tax_account_code is not None:
+            raise AppError(
+                ErrorCode.FIN_AR_DOCUMENT_INVALID,
+                "a tax account without a tax amount would post a zero line",
+            )
+        return self
+
+
+class ArLineRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    line_no: int
+    account_code: str
+    description: str | None
+    amount: Decimal
+
+
+class ArAllocationRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: str
+    document_no: str
+    amount: Decimal
+    allocated_on: datetime.date
+    reference: str | None
+    entry_id: uuid.UUID | None
+
+
+class ArDocumentRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    document_no: str
+    document_type: str
+    party_code: str
+    party_name: str
+    document_date: datetime.date
+    due_date: datetime.date
+    currency: str
+    subtotal: Decimal
+    tax_amount: Decimal
+    total_amount: Decimal
+    open_amount: Decimal
+    status: str
+    entry_id: uuid.UUID | None
+    memo: str | None
+    lines: list[ArLineRead] = []
+    allocations: list[ArAllocationRead] = []
+
+
+class ArAllocationCreate(BaseModel):
+    """Settling an open document: a receipt, a write-off, or another credit note."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: uuid.UUID
+    kind: AllocationKind = "RECEIPT"
+    amount: Annotated[Decimal, Field(gt=0, max_digits=20, decimal_places=4)]
+    allocated_on: datetime.date
+    reference: Annotated[str, Field(max_length=120)] | None = None
+    cash_account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")] | None = None
+    write_off_account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")] | None = None
+    source_document_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> ArAllocationCreate:
+        if self.kind == "RECEIPT" and self.cash_account_code is None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED, "a receipt must name the account the money arrived in"
+            )
+        if self.kind == "WRITE_OFF" and self.write_off_account_code is None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED, "a write-off must name the expense account it is charged to"
+            )
+        if self.kind == "CREDIT_NOTE" and self.source_document_id is None:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "a credit-note allocation must name the credit note")
+        return self
+
+
+class AgingRowOut(BaseModel):
+    party_code: str
+    party_name: str
+    buckets: list[Decimal]
+    total: Decimal
+
+
+class AgingReportOut(BaseModel):
+    """Receivables by party and bucket, derived from due dates, or the reason there is no report."""
+
+    as_of: datetime.date
+    currency: str
+    control_account_code: str
+    edges: list[int]
+    buckets: list[AgingBucketOut]
+    rows: list[AgingRowOut]
+    totals: list[Decimal]
+    grand_total: Decimal
+
+
+class ArReconciliationOut(BaseModel):
+    """The subledger and the ledger, computed two ways. A difference is a refusal, not a warning."""
+
+    party_type: str
+    control_account_code: str
+    subledger_open: Decimal
+    ledger_balance: Decimal
+    difference: Decimal
+    document_count: int
+    open_document_count: int
+    reconciled: bool

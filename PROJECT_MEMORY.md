@@ -6,9 +6,9 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down) and E04d (notes, schedules, statement package) implemented** |
-| Next phase | **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision) or the **first operational module** (receivables/sales); note **content** and localisation validation are blocking for real data |
-| Branch | `arena/c8f799af-universal-erp` (from `main` @ `cd05755`) |
+| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package) and E05 (parties, invoices, receipts, aging, reconciliation — the first operational finance subledger) implemented** |
+| Next phase | **E06 — payables** (`FIN-06`, the mirror of E05 on the supplier side) or **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision). Tax treatment on invoices, note **content** and localisation validation are still blocking for real data |
+| Branch | `arena/3eda5766-universal-erp` (from `main` @ `f369606`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -46,14 +46,22 @@ platform software**:
   independent of the statement engine and checked against the statement it explains; coverage
   names every caption with a balance and no note; a printed note is retired, never deleted; and
   `GET /finance/statements/package` returns the five parts with a note reference on every caption.
+* **E05 — parties and receivables:** the first thing in the product that *creates* a journal. A
+  customer master (bounded `PA-10` slice), an invoice/credit-note/debit-note that posts **one
+  ordinary journal through the existing engine**, receipts and write-offs that settle it by
+  allocation, open amounts **derived** from those allocations by a trigger rather than typed, an
+  aging report whose bucket edges are tenant data, and a control account that is **declared by a
+  human** (`fin.ar_control`) — never inferred from a code prefix. The reconciliation compares the
+  subledger with the ledger two ways and **refuses** the aging report on any difference
+  (`FIN-AR-UNRECONCILED`). A posted invoice is history: corrections are credit notes.
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **238 tests passing without a database**, **77 integration tests passing on real
-PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **44 ledger**,
-**39 reporting**, **18 analytics** and **23 notes assertions** executed against PostgreSQL 18.6,
-with **62 negative-control assertions** across the five harnesses. Raw output in
+**Evidence:** **314 tests passing without a database**, **112 integration tests passing on real
+PostgreSQL 16.2** with the runtime role (so RLS applies), **46 tenant-isolation**, **44 ledger**,
+**39 reporting**, **18 analytics**, **23 notes** and **41 receivables assertions** executed against
+PostgreSQL 18.6, with **84 negative-control assertions** across the six harnesses. Raw output in
 `evidence/platform/` and `evidence/finance/`.
 
 **What that means commercially:** there is now a double-entry engine that produces a profit and
@@ -62,7 +70,8 @@ notes layer that proves each schedule against its statement, from tenant-defined
 classifications, closes one period at a time through a recorded checklist, and takes opening
 balances through a validated import — behind an authorisation
 boundary that refuses machine authority over money. It still cannot be sold as an ERP: **0 of
-187 modules are `PRODUCTION_READY`**, no operational module (sales, purchase, inventory) exists,
+187 modules are `PRODUCTION_READY`**, no operational module (sales orders, purchase, inventory)
+exists — receivables is a finance subledger, not a sales module —
 there is **no note *content*** (the mechanism exists; the statutory note list and its wording
 must come from an accountant), **no VAT return and no history import**, and **no chart of
 accounts, statement mapping, cash-flow classification, note list, VAT treatment or fiscal
@@ -187,7 +196,7 @@ PostgreSQL 16 harness run locally without Docker (`tools/run_pg_integration_chec
 | Statutory rules verified | **0** (by design — none invented) |
 | Permissions defined | 9 (5 human-only, 4 AI-permitted) |
 | System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
-| Backend tests | 313 passing on PostgreSQL 16.2; 238 passing / 75 skipped without a database |
+| Backend tests | 424 passing on PostgreSQL 16.2; 314 passing / 110 skipped without a database |
 | Finance API routes | 37 (chart, ledger, statements, notes, package, close, imports, classification, drill-down) |
 | CI | 3 jobs green on `main` (`db8ba42`): lint/types/tests, isolation evidence, PostgreSQL 16 integration |
 | Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |

@@ -519,3 +519,44 @@ The package (`GET /finance/statements/package`) is the only place all five parts
 profit and loss, balance sheet, changes in equity, cash flow and notes, with `complete` stating
 whether the set can be called whole. It is still JSON, not a printed document, and it is still
 unverified by an accountant.
+
+## 20. Parties and receivables (epic E05, 14 November 2026)
+
+E05 is the first epic whose subject **creates** a journal rather than reading one. Everything it
+adds is arranged around a single sentence: *an invoice is a document that posts one ordinary
+journal and then has to live with it.*
+
+| Section | How it works | What refuses |
+|---|---|---|
+| Party (`fin.party`) | Customer or supplier: code, name, type, optional standing terms, contact fields, retirement flag. No currency column — the books are single-currency | `FIN-PARTY-UNKNOWN`, `FIN-PARTY-CODE-TAKEN`, `FIN-PARTY-INVALID` (a supplier or retired party carrying a receivable, enforced in the service **and** by trigger) |
+| Control account (`fin.ar_control`) | Declared by a human, one row per party type: must be a postable, active `ASSET` (customer) or `LIABILITY` (supplier) account of the same tenant, and cannot be shared between the two | `FIN-AR-CONTROL-MISSING` (nothing declared), `FIN-AR-CONTROL-INVALID` (wrong type, summary account, moved under posted documents, or a document naming another account) |
+| Aging edges (`fin.ar_aging`) | One array of day offsets, `{0,31,61,91}`, so a gap or an overlap is unrepresentable. The numbers are the tenant's | `FIN-AR-AGING-INVALID` — also when a tenant asks for an aging report without having defined buckets |
+| Document (`fin.ar_document`, `fin.ar_line`) | Invoice, credit note or debit note with computed totals (`subtotal = Σ lines`, `total = subtotal + tax`), one control account, one tax **amount**, one open amount. Posting writes a normal journal entry (`source_type = 'AR_DOCUMENT'`) through the ledger's own primitives | `FIN-AR-DOCUMENT-INVALID` (no lines, lines that do not sum, no control account, a foreign currency), `FIN-AR-LINE-INVALID` (a line that is not an income account), `FIN-AR-IMMUTABLE` (any change after posting) |
+| Settlement (`fin.ar_allocation`) | Receipt, write-off or credit-note set-off against one document. A receipt debits cash and credits the control account; a write-off debits an expense; a set-off posts **nothing**, because both documents are already in the ledger | `FIN-AR-OVER-ALLOCATED`, `FIN-AR-ALLOCATION-INVALID` (cross-party, draft target, credit note as target, receipt without a journal), and an allocation is insert-only for the application role |
+| Reconciliation | `SUM(open_amount)` against the control account's ledger balance, computed two ways, refused on any difference | `FIN-AR-UNRECONCILED` — and the aging report will not print while it stands |
+| Aging report | Per-party buckets from due dates; an item not yet due sits in the first bucket | nothing (it is a report), except the reconciliation above |
+| AI boundary | `finance.ar.draft` may be delegated; `finance.ar.post` and `finance.ar.settle` are human-only | `AUTH-AI-DENIED` at the guard, plus `FIN-AR-IMMUTABLE` from the database if anyone bypasses the service |
+
+Decisions worth recording:
+
+1. **The control account is declared, never inferred.** The original design sketch (see
+   `docs/architecture/DATABASE_DESIGN.md` §4.5) reconciled with `code LIKE '1103%'`. A control
+   account found by name-matching is a guess, and a reconciliation against a guessed account
+   reconciles nothing. E05 replaces that line with a row a human wrote.
+2. **Open amounts are derived, not typed.** `fin.apply_ar_allocation()` recomputes
+   `total − Σ allocations` after every allocation. The service never increments a balance, so a
+   bug in the service cannot quietly make the subledger agree with itself.
+3. **A difference refuses the report.** The aging endpoint calls the reconciliation first. This is
+   the opposite of the coverage advisory in E04d: coverage is information, a subledger that does
+   not tie is not.
+4. **Tax is an amount, not a computation.** No rate table, no tax code, no jurisdiction. The
+   document carries the amount the tenant entered and the account it should be credited to; a
+   missing account is refused (`FIN-CURRENCY-MISMATCH` style immediate failure rather than an
+   unbalanced entry later).
+5. **Correction is a credit note.** There is no edit path and no reversal of an invoice; the
+   credit note posts its own journal with the signs reversed and settles by allocation.
+
+Known limitations, recorded as defects rather than fixed quietly: an unapplied credit note offsets
+in the bucket of its own due date (D-37), tax is document-level only (D-38), a draft cannot be
+voided (D-39), subledger-only set-offs are not period-controlled (D-40), and exactly one control
+account per party type exists (D-41).
