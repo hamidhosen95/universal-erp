@@ -106,6 +106,20 @@ class ErrorCode(StrEnum):
     FIN_AR_ALLOCATION_INVALID = "FIN-AR-ALLOCATION-INVALID"
     FIN_AR_AGING_INVALID = "FIN-AR-AGING-INVALID"
     FIN_AR_UNRECONCILED = "FIN-AR-UNRECONCILED"
+    # --- payables (epic E06). Parallel to the FIN-AR-* family on purpose: an operator who learns
+    # one side has learned the other, and a test that asserts a refusal names the side it happened
+    # on. The party and currency codes are shared, because they are the same facts.
+    FIN_AP_CONTROL_MISSING = "FIN-AP-CONTROL-MISSING"
+    FIN_AP_CONTROL_INVALID = "FIN-AP-CONTROL-INVALID"
+    FIN_AP_DOCUMENT_UNKNOWN = "FIN-AP-DOCUMENT-UNKNOWN"
+    FIN_AP_DOCUMENT_NO_TAKEN = "FIN-AP-DOCUMENT-NO-TAKEN"
+    FIN_AP_DOCUMENT_INVALID = "FIN-AP-DOCUMENT-INVALID"
+    FIN_AP_LINE_INVALID = "FIN-AP-LINE-INVALID"
+    FIN_AP_IMMUTABLE = "FIN-AP-IMMUTABLE"
+    FIN_AP_OVER_ALLOCATED = "FIN-AP-OVER-ALLOCATED"
+    FIN_AP_ALLOCATION_INVALID = "FIN-AP-ALLOCATION-INVALID"
+    FIN_AP_DUPLICATE_BILL = "FIN-AP-DUPLICATE-BILL"
+    FIN_AP_UNRECONCILED = "FIN-AP-UNRECONCILED"
     # --- generic ----------------------------------------------------------
     NOT_FOUND = "NOT-FOUND"
     CONFLICT = "CONFLICT"
@@ -189,6 +203,17 @@ _STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.FIN_AR_ALLOCATION_INVALID: 422,
     ErrorCode.FIN_AR_AGING_INVALID: 422,
     ErrorCode.FIN_AR_UNRECONCILED: 422,
+    ErrorCode.FIN_AP_CONTROL_MISSING: 409,
+    ErrorCode.FIN_AP_CONTROL_INVALID: 422,
+    ErrorCode.FIN_AP_DOCUMENT_UNKNOWN: 404,
+    ErrorCode.FIN_AP_DOCUMENT_NO_TAKEN: 409,
+    ErrorCode.FIN_AP_DOCUMENT_INVALID: 422,
+    ErrorCode.FIN_AP_LINE_INVALID: 422,
+    ErrorCode.FIN_AP_IMMUTABLE: 409,
+    ErrorCode.FIN_AP_OVER_ALLOCATED: 422,
+    ErrorCode.FIN_AP_ALLOCATION_INVALID: 422,
+    ErrorCode.FIN_AP_DUPLICATE_BILL: 409,
+    ErrorCode.FIN_AP_UNRECONCILED: 422,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.CONFLICT: 409,
     ErrorCode.RATE_LIMITED: 429,

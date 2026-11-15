@@ -38,5 +38,10 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('finance.ar.draft',          'finance', 'Create and edit draft invoices and credit notes',      false),
     ('finance.ar.post',           'finance', 'Post a receivable document to the ledger',             true),
     ('finance.ar.settle',         'finance', 'Allocate a receipt, write-off or credit note',         true),
-    ('finance.ar.manage',         'finance', 'Declare the control account and the aging buckets',     true)
+    ('finance.ar.manage',         'finance', 'Declare the control account and the aging buckets',     true),
+    ('finance.ap.read',           'finance', 'Read payable documents, aging and reconciliation',      false),
+    ('finance.ap.draft',          'finance', 'Create and edit draft bills and supplier credits',      false),
+    ('finance.ap.post',           'finance', 'Post a bill to the ledger',                             true),
+    ('finance.ap.pay',            'finance', 'Pay a bill, or apply a supplier credit to it',           true),
+    ('finance.ap.manage',         'finance', 'Declare the payable control account and create suppliers', true)
 ON CONFLICT (code) DO NOTHING;
