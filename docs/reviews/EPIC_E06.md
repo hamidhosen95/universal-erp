@@ -99,8 +99,8 @@ generalised subledger row.
 
 | Suite | Result |
 |---|---|
-| Full suite on PostgreSQL 16.2 | **501 passed, 0 failed** (357 unit + API, 144 integration) |
-| Database-free (unit + API) | **357 passed** |
+| Full suite on PostgreSQL 16.2 | **501 passed, 0 failed** (359 unit + API + the 2 database-free integration tests, 142 more integration tests) |
+| Database-free | **359 passed, 142 skipped** |
 | Payables integration on PostgreSQL 16.2 as `app_rw` | **32 passed** |
 | All integration suites | **144 passed** (23 core + 19 statements + 11 analytics + 17 notes + 35 receivables + 32 payables + 7 platform) |
 | Payable arithmetic, database-free (`tests/unit/test_ap_maths.py`) | **21 passed** |

@@ -13,7 +13,7 @@ tests/api/test_ap_authorisation.py::test_the_payable_open_amount_is_reported_neg
 tests/api/test_ap_authorisation.py::test_a_payment_must_name_the_account_the_money_left PASSED [  1%]
 tests/api/test_ap_authorisation.py::test_withholding_requires_the_account_it_is_owed_to PASSED [  2%]
 tests/api/test_ap_authorisation.py::test_a_draft_may_omit_the_supplier_reference PASSED [  2%]
-tests/api/test_ap_authorisation.py::test_an_unreconciled_aging_report_is_a_409_not_a_warning PASSED [  2%]
+tests/api/test_ap_authorisation.py::test_an_unreconciled_aging_report_refuses_rather_than_warns PASSED [  2%]
 tests/api/test_ar_authorisation.py::test_an_ai_actor_cannot_master_parties_post_or_settle[post-/api/v1/finance/parties-body0] PASSED [  2%]
 tests/api/test_ar_authorisation.py::test_an_ai_actor_cannot_master_parties_post_or_settle[patch-/api/v1/finance/parties/CUST-1-body1] PASSED [  2%]
 tests/api/test_ar_authorisation.py::test_an_ai_actor_cannot_master_parties_post_or_settle[put-/api/v1/finance/ar/control-body2] PASSED [  3%]
@@ -509,4 +509,4 @@ tests/unit/test_tokens.py::test_fingerprint_is_stable_and_hides_the_token PASSED
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================= 359 passed, 142 skipped, 1 warning in 15.47s =================
+================= 359 passed, 142 skipped, 1 warning in 15.86s =================

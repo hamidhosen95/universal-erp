@@ -92,7 +92,7 @@ python3 -m venv .venv
 ./tools/run_platform_checks.sh     # ruff · mypy --strict · pytest · isolation evidence · live HTTP smoke test
 ```
 
-Expected: **RESULT: PASS** — 357 database-free tests, 45 tenant-isolation assertions, 43 ledger,
+Expected: **RESULT: PASS** — 359 database-free tests (142 skipped), 45 tenant-isolation assertions, 43 ledger,
 38 reporting, 18 analytics, 23 notes, 41 receivables, 35 payables and 21 subledger-parity assertions
 against a real PostgreSQL engine, plus 94 negative controls proving each harness can detect a leak
 or an accidental fix. Output is

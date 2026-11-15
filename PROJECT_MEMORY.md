@@ -68,7 +68,7 @@ platform software**:
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **357 tests passing without a database**, **144 integration tests passing on real
+**Evidence:** **359 tests passing without a database** (142 skipped), **144 integration tests passing on real
 PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **43 ledger**,
 **38 reporting**, **18 analytics**, **23 notes**, **41 receivables**, **35 payables** and **21
 subledger-parity assertions** executed against PostgreSQL 16.2, with **94 negative-control

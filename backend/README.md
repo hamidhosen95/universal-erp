@@ -138,7 +138,7 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 cd backend
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/mypy
-../.venv/bin/python -m pytest                     # 357 passed without a database (501 with one)
+../.venv/bin/python -m pytest                     # 359 passed, 142 skipped without a database (501 with one)
 cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes/receivables/payables/parity invariants and their negative controls
 ```
 
