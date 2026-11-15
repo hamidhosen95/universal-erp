@@ -18,7 +18,11 @@
 --                           does not invent a document number. Each of those is a decision the
 --                           tenant owns (ADR-0013)
 --
--- Six tables. `fin.party` is the bounded slice of the party master that receivables cannot exist
+-- Six tables, and since E06 they are one half of a two-sided subledger: `fin.ap_document` and its
+-- two companions live in `91_finance_ap.sql`, which also holds the guard bodies — one
+-- implementation each, parameterised by side (see the header of that file).
+--
+-- `fin.party` is the bounded slice of the party master that receivables cannot exist
 -- without. `fin.ar_control` and `fin.ar_aging` are tenant configuration. `fin.ar_document`,
 -- `fin.ar_line` and `fin.ar_allocation` are the subledger itself (the plan sketched four tables
 -- and one of them was a separate "open item"; the open item is the document — see §5 of
@@ -75,6 +79,9 @@ DECLARE
     v_postable boolean;
     v_active  boolean;
     v_tenant  uuid;
+    -- The declaration table holds both sides, so the refusal is named after the side the row is
+    -- for: a customer control account is a receivable, a supplier control account is a payable.
+    v_code    text := CASE NEW.party_type WHEN 'CUSTOMER' THEN 'FIN-AR-CONTROL-INVALID' ELSE 'FIN-AP-CONTROL-INVALID' END;
 BEGIN
     SELECT account_type, is_postable, is_active, tenant_id
       INTO v_type, v_postable, v_active, v_tenant
@@ -89,17 +96,18 @@ BEGIN
     -- reconciliation against the wrong side of the balance sheet.
     IF (NEW.party_type = 'CUSTOMER' AND v_type <> 'ASSET')
        OR (NEW.party_type = 'SUPPLIER' AND v_type <> 'LIABILITY') THEN
-        RAISE EXCEPTION 'FIN-AR-CONTROL-INVALID: a % control account must be a % account, not %',
-            NEW.party_type, CASE WHEN NEW.party_type = 'CUSTOMER' THEN 'ASSET' ELSE 'LIABILITY' END, v_type
+        RAISE EXCEPTION '%: a % control account must be a % account, not %',
+            v_code, NEW.party_type,
+            CASE WHEN NEW.party_type = 'CUSTOMER' THEN 'ASSET' ELSE 'LIABILITY' END, v_type
             USING ERRCODE = 'check_violation';
     END IF;
     IF NOT v_postable THEN
-        RAISE EXCEPTION 'FIN-AR-CONTROL-INVALID: account % is a summary account and cannot hold a subledger',
-            NEW.account_id
+        RAISE EXCEPTION '%: account % is a summary account and cannot hold a subledger',
+            v_code, NEW.account_id
             USING ERRCODE = 'check_violation';
     END IF;
     IF NOT v_active THEN
-        RAISE EXCEPTION 'FIN-AR-CONTROL-INVALID: account % is inactive', NEW.account_id
+        RAISE EXCEPTION '%: account % is inactive', v_code, NEW.account_id
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
@@ -114,6 +122,8 @@ CREATE TRIGGER trg_ar_control_valid
 -- One posting account may not be the control account of two different party types: an account
 -- cannot be an asset and a liability at once, and this catches the copy-paste that tries.
 CREATE OR REPLACE FUNCTION fin.assert_ar_control_distinct() RETURNS trigger AS $$
+DECLARE
+    v_code text := CASE NEW.party_type WHEN 'CUSTOMER' THEN 'FIN-AR-CONTROL-INVALID' ELSE 'FIN-AP-CONTROL-INVALID' END;
 BEGIN
     IF EXISTS (
         SELECT 1 FROM fin.ar_control c
@@ -121,8 +131,8 @@ BEGIN
            AND c.party_type <> NEW.party_type
            AND c.account_id = NEW.account_id
     ) THEN
-        RAISE EXCEPTION 'FIN-AR-CONTROL-INVALID: account % is already the control account of another party type',
-            NEW.account_id
+        RAISE EXCEPTION '%: account % is already the control account of another party type',
+            v_code, NEW.account_id
             USING ERRCODE = 'unique_violation';
     END IF;
     RETURN NEW;
@@ -265,324 +275,12 @@ CREATE INDEX IF NOT EXISTS ar_allocation_document_idx ON fin.ar_allocation (tena
 CREATE INDEX IF NOT EXISTS ar_allocation_source_idx ON fin.ar_allocation (tenant_id, source_document_id);
 
 -- ================================================================ enforcement functions
+-- The document, line and allocation guards are **not** here. They are shared with payables
+-- and live in `91_finance_ap.sql`, attached to these tables by
+-- `EXECUTE FUNCTION fin.assert_subledger_...('AR')`. One implementation, declared twice.
+-- The two declaration guards below stay: they are about the declaration itself, not about a
+-- document, and the same table holds the payable declaration (party_type = 'SUPPLIER').
 
--- A draft may be edited freely; a posted document is history. open_amount is the single field
--- that moves after posting, and it moves because an allocation said so.
-CREATE OR REPLACE FUNCTION fin.guard_ar_document_immutable() RETURNS trigger AS $$
-BEGIN
-    IF TG_OP = 'DELETE' THEN
-        RAISE EXCEPTION 'FIN-AR-IMMUTABLE: a document is never deleted (issue a credit note)'
-            USING ERRCODE = 'check_violation';
-    END IF;
-
-    IF OLD.status = 'POSTED' THEN
-        IF NEW.status = 'POSTED'
-           AND NEW.document_no = OLD.document_no
-           AND NEW.document_type = OLD.document_type
-           AND NEW.party_id = OLD.party_id
-           AND NEW.document_date = OLD.document_date
-           AND NEW.due_date = OLD.due_date
-           AND NEW.currency = OLD.currency
-           AND NEW.control_account_id = OLD.control_account_id
-           AND NEW.tax_account_id IS NOT DISTINCT FROM OLD.tax_account_id
-           AND NEW.subtotal = OLD.subtotal
-           AND NEW.tax_amount = OLD.tax_amount
-           AND NEW.total_amount = OLD.total_amount
-           AND NEW.entry_id = OLD.entry_id
-        THEN
-            RETURN NEW;
-        END IF;
-        RAISE EXCEPTION 'FIN-AR-IMMUTABLE: a posted document cannot be changed; issue a credit note instead'
-            USING ERRCODE = 'check_violation';
-    END IF;
-
-    IF OLD.status = 'DRAFT' AND NEW.status = 'POSTED' THEN
-        -- Posting may set the status, the entry and the open amount. It may not quietly restate
-        -- the document on its way through.
-        IF NEW.document_no <> OLD.document_no
-           OR NEW.document_type <> OLD.document_type
-           OR NEW.party_id <> OLD.party_id
-           OR NEW.document_date <> OLD.document_date
-           OR NEW.due_date <> OLD.due_date
-           OR NEW.currency <> OLD.currency
-           OR NEW.control_account_id <> OLD.control_account_id
-           OR NEW.tax_account_id IS DISTINCT FROM OLD.tax_account_id
-           OR NEW.subtotal <> OLD.subtotal
-           OR NEW.tax_amount <> OLD.tax_amount
-           OR NEW.total_amount <> OLD.total_amount
-        THEN
-            RAISE EXCEPTION 'FIN-AR-IMMUTABLE: a document cannot be restated while it is being posted'
-                USING ERRCODE = 'check_violation';
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_ar_document_immutable ON fin.ar_document;
-CREATE TRIGGER trg_ar_document_immutable
-    BEFORE UPDATE OR DELETE ON fin.ar_document
-    FOR EACH ROW EXECUTE FUNCTION fin.guard_ar_document_immutable();
-
--- What makes a document postable. The database is the last line of defence here for the same
--- reason it is for the ledger: the totals that balance the entry are computed by the service,
--- and the service is not the only door.
-CREATE OR REPLACE FUNCTION fin.assert_ar_document_postable() RETURNS trigger AS $$
-DECLARE
-    v_party_type  text;
-    v_party_active boolean;
-    v_party_tenant uuid;
-    v_lines       integer;
-    v_line_sum    numeric(20,4);
-    v_control     uuid;
-    v_functional  text;
-BEGIN
-    IF TG_OP = 'INSERT' THEN
-        IF NEW.status <> 'DRAFT' THEN
-            RAISE EXCEPTION 'FIN-AR-DOCUMENT-INVALID: a document is created as a draft and posted separately'
-                USING ERRCODE = 'check_violation';
-        END IF;
-    END IF;
-
-    -- Single currency, and the database knows which one: the tenant's own `currency` setting.
-    -- A foreign-currency invoice is refused rather than translated, because this product has no
-    -- FX receivable model and a translated amount is a wrong amount with a plausible rate on it.
-    SELECT value #>> '{}' INTO v_functional
-      FROM platform.tenant_setting WHERE tenant_id = NEW.tenant_id AND key = 'currency';
-    IF v_functional IS NOT NULL AND NEW.currency <> v_functional THEN
-        RAISE EXCEPTION 'FIN-CURRENCY-MISMATCH: this tenant keeps its books in %, not %', v_functional, NEW.currency
-            USING ERRCODE = 'check_violation';
-    END IF;
-
-    SELECT party_type, is_active, tenant_id INTO v_party_type, v_party_active, v_party_tenant
-      FROM fin.party WHERE id = NEW.party_id;
-    IF NOT FOUND OR v_party_tenant <> NEW.tenant_id THEN
-        RAISE EXCEPTION 'FIN-PARTY-UNKNOWN: party % does not belong to this tenant', NEW.party_id
-            USING ERRCODE = 'foreign_key_violation';
-    END IF;
-    IF v_party_type <> 'CUSTOMER' THEN
-        RAISE EXCEPTION 'FIN-PARTY-INVALID: a % cannot carry a receivable', v_party_type
-            USING ERRCODE = 'check_violation';
-    END IF;
-    IF NOT v_party_active THEN
-        RAISE EXCEPTION 'FIN-PARTY-INVALID: the party is retired and cannot take new documents'
-            USING ERRCODE = 'check_violation';
-    END IF;
-
-    -- The control account must be the declared one. This is the check that makes the
-    -- reconciliation mean something: the subledger and the ledger are talking about the same
-    -- account because a human said which account that is.
-    SELECT account_id INTO v_control
-      FROM fin.ar_control WHERE tenant_id = NEW.tenant_id AND party_type = 'CUSTOMER';
-    IF v_control IS NULL THEN
-        RAISE EXCEPTION 'FIN-AR-CONTROL-MISSING: no receivables control account has been declared'
-            USING ERRCODE = 'check_violation';
-    END IF;
-    IF NEW.control_account_id <> v_control THEN
-        RAISE EXCEPTION 'FIN-AR-CONTROL-INVALID: document names account %, the declared control account is %',
-            NEW.control_account_id, v_control
-            USING ERRCODE = 'check_violation';
-    END IF;
-
-    IF TG_OP = 'UPDATE' AND NEW.status = 'POSTED' AND OLD.status = 'DRAFT' THEN
-        SELECT count(*), coalesce(sum(amount), 0) INTO v_lines, v_line_sum
-          FROM fin.ar_line WHERE document_id = NEW.id AND tenant_id = NEW.tenant_id;
-        IF v_lines = 0 THEN
-            RAISE EXCEPTION 'FIN-AR-DOCUMENT-INVALID: a document with no lines cannot be posted'
-                USING ERRCODE = 'check_violation';
-        END IF;
-        IF v_line_sum <> NEW.subtotal THEN
-            RAISE EXCEPTION 'FIN-AR-DOCUMENT-INVALID: lines sum to % but the document says %', v_line_sum, NEW.subtotal
-                USING ERRCODE = 'check_violation';
-        END IF;
-        IF NEW.total_amount <= 0 THEN
-            RAISE EXCEPTION 'FIN-AR-DOCUMENT-INVALID: a document must have a positive total'
-                USING ERRCODE = 'check_violation';
-        END IF;
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_ar_document_postable ON fin.ar_document;
-CREATE TRIGGER trg_ar_document_postable
-    BEFORE INSERT OR UPDATE ON fin.ar_document
-    FOR EACH ROW EXECUTE FUNCTION fin.assert_ar_document_postable();
-
--- Lines belong to one tenant, post to income accounts, and stop existing the moment the
--- document is posted.
-CREATE OR REPLACE FUNCTION fin.assert_ar_line_valid() RETURNS trigger AS $$
-DECLARE
-    v_status   text;
-    v_tenant   uuid;
-    v_type     text;
-    v_postable boolean;
-    v_active   boolean;
-BEGIN
-    SELECT status, tenant_id INTO v_status, v_tenant
-      FROM fin.ar_document WHERE id = NEW.document_id;
-    IF NOT FOUND OR v_tenant <> NEW.tenant_id THEN
-        RAISE EXCEPTION 'FIN-AR-DOCUMENT-UNKNOWN: document % does not belong to this tenant', NEW.document_id
-            USING ERRCODE = 'foreign_key_violation';
-    END IF;
-    IF v_status <> 'DRAFT' THEN
-        RAISE EXCEPTION 'FIN-AR-IMMUTABLE: lines of a % document cannot be changed', v_status
-            USING ERRCODE = 'check_violation';
-    END IF;
-
-    SELECT account_type, is_postable, is_active INTO v_type, v_postable, v_active
-      FROM fin.account WHERE id = NEW.account_id AND tenant_id = NEW.tenant_id;
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'FIN-ACCOUNT-UNKNOWN: account % does not exist for this tenant', NEW.account_id
-            USING ERRCODE = 'foreign_key_violation';
-    END IF;
-    IF NOT v_postable THEN
-        RAISE EXCEPTION 'FIN-ACCOUNT-NOT-POSTABLE: account % is a summary account', NEW.account_id
-            USING ERRCODE = 'check_violation';
-    END IF;
-    IF NOT v_active THEN
-        RAISE EXCEPTION 'FIN-ACCOUNT-INACTIVE: account % is inactive', NEW.account_id
-            USING ERRCODE = 'check_violation';
-    END IF;
-    -- An invoice credits income. Anything else on an invoice line is a journal entry, and the
-    -- journal is where it belongs.
-    IF v_type <> 'INCOME' THEN
-        RAISE EXCEPTION 'FIN-AR-LINE-INVALID: an invoice line must post to an INCOME account, not %', v_type
-            USING ERRCODE = 'check_violation';
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_ar_line_valid ON fin.ar_line;
-CREATE TRIGGER trg_ar_line_valid
-    BEFORE INSERT OR UPDATE ON fin.ar_line
-    FOR EACH ROW EXECUTE FUNCTION fin.assert_ar_line_valid();
-
--- An allocation settles an open document. It cannot overshoot, cannot cross parties and cannot
--- touch a draft. A credit-note allocation also consumes the credit note itself.
-CREATE OR REPLACE FUNCTION fin.assert_ar_allocation_valid() RETURNS trigger AS $$
-DECLARE
-    v_target  record;
-    v_source  record;
-    v_declared uuid;
-BEGIN
-    SELECT id, tenant_id, party_id, document_type, status, total_amount, open_amount,
-           control_account_id
-      INTO v_target
-      FROM fin.ar_document WHERE id = NEW.document_id;
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'FIN-AR-DOCUMENT-UNKNOWN: document % does not exist', NEW.document_id
-            USING ERRCODE = 'foreign_key_violation';
-    END IF;
-    IF v_target.tenant_id <> NEW.tenant_id OR v_target.party_id <> NEW.party_id THEN
-        RAISE EXCEPTION 'FIN-AR-ALLOCATION-INVALID: the allocation, the document and the party belong to different tenants or parties'
-            USING ERRCODE = 'check_violation';
-    END IF;
-    IF v_target.status <> 'POSTED' THEN
-        RAISE EXCEPTION 'FIN-AR-DOCUMENT-INVALID: a draft document cannot be settled'
-            USING ERRCODE = 'check_violation';
-    END IF;
-    IF v_target.document_type = 'CREDIT_NOTE' THEN
-        RAISE EXCEPTION 'FIN-AR-ALLOCATION-INVALID: a credit note is set off against other documents, it is not a target'
-            USING ERRCODE = 'check_violation';
-    END IF;
-    IF NEW.amount > v_target.open_amount THEN
-        RAISE EXCEPTION 'FIN-AR-OVER-ALLOCATED: % exceeds the open amount % of document %',
-            NEW.amount, v_target.open_amount, v_target.id
-            USING ERRCODE = 'check_violation';
-    END IF;
-
-    IF NEW.kind = 'CREDIT_NOTE' THEN
-        SELECT id, tenant_id, party_id, document_type, status, total_amount, open_amount
-          INTO v_source
-          FROM fin.ar_document WHERE id = NEW.source_document_id;
-        IF NOT FOUND THEN
-            RAISE EXCEPTION 'FIN-AR-DOCUMENT-UNKNOWN: credit note % does not exist', NEW.source_document_id
-                USING ERRCODE = 'foreign_key_violation';
-        END IF;
-        IF v_source.tenant_id <> NEW.tenant_id OR v_source.party_id <> NEW.party_id THEN
-            RAISE EXCEPTION 'FIN-AR-ALLOCATION-INVALID: a credit note may only be applied to its own party'
-                USING ERRCODE = 'check_violation';
-        END IF;
-        IF v_source.document_type <> 'CREDIT_NOTE' THEN
-            RAISE EXCEPTION 'FIN-AR-ALLOCATION-INVALID: document % is a %, not a credit note',
-                v_source.id, v_source.document_type
-                USING ERRCODE = 'check_violation';
-        END IF;
-        IF v_source.status <> 'POSTED' THEN
-            RAISE EXCEPTION 'FIN-AR-DOCUMENT-INVALID: a draft credit note cannot be applied'
-                USING ERRCODE = 'check_violation';
-        END IF;
-        IF NEW.amount > -v_source.open_amount THEN
-            RAISE EXCEPTION 'FIN-AR-OVER-ALLOCATED: % exceeds the unapplied credit % of document %',
-                NEW.amount, -v_source.open_amount, v_source.id
-                USING ERRCODE = 'check_violation';
-        END IF;
-    ELSE
-        -- A receipt or a write-off moves money: the journal is created by the service and the
-        -- allocation must name it. There is no "allocation without an entry" for cash.
-        IF NEW.entry_id IS NULL THEN
-            RAISE EXCEPTION 'FIN-AR-ALLOCATION-INVALID: a % allocation must name the journal that records it', NEW.kind
-                USING ERRCODE = 'check_violation';
-        END IF;
-    END IF;
-
-    SELECT account_id INTO v_declared
-      FROM fin.ar_control WHERE tenant_id = NEW.tenant_id AND party_type = 'CUSTOMER';
-    IF v_declared IS NULL OR v_declared <> v_target.control_account_id THEN
-        RAISE EXCEPTION 'FIN-AR-CONTROL-INVALID: document % is not on the declared control account', v_target.id
-            USING ERRCODE = 'check_violation';
-    END IF;
-    RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_ar_allocation_valid ON fin.ar_allocation;
-CREATE TRIGGER trg_ar_allocation_valid
-    BEFORE INSERT OR UPDATE ON fin.ar_allocation
-    FOR EACH ROW EXECUTE FUNCTION fin.assert_ar_allocation_valid();
-
--- Moving open amounts is derived, never typed: after each allocation the open amount of both
--- documents is recomputed from the allocations themselves.
-CREATE OR REPLACE FUNCTION fin.apply_ar_allocation() RETURNS trigger AS $$
-DECLARE
-    v_settled numeric(20,4);
-    v_applied numeric(20,4);
-    v_total   numeric(20,4);
-BEGIN
-    SELECT total_amount INTO v_total FROM fin.ar_document WHERE id = NEW.document_id;
-    SELECT coalesce(sum(amount), 0) INTO v_settled
-      FROM fin.ar_allocation WHERE document_id = NEW.document_id;
-    UPDATE fin.ar_document SET open_amount = v_total - v_settled WHERE id = NEW.document_id;
-
-    IF NEW.kind = 'CREDIT_NOTE' THEN
-        SELECT total_amount INTO v_total FROM fin.ar_document WHERE id = NEW.source_document_id;
-        SELECT coalesce(sum(amount), 0) INTO v_applied
-          FROM fin.ar_allocation WHERE source_document_id = NEW.source_document_id;
-        UPDATE fin.ar_document SET open_amount = v_applied - v_total WHERE id = NEW.source_document_id;
-    END IF;
-    RETURN NULL;
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_ar_allocation_apply ON fin.ar_allocation;
-CREATE TRIGGER trg_ar_allocation_apply
-    AFTER INSERT ON fin.ar_allocation
-    FOR EACH ROW EXECUTE FUNCTION fin.apply_ar_allocation();
-
--- An allocation is a record of money moving: never edited, never removed.
-CREATE OR REPLACE FUNCTION fin.guard_ar_allocation_immutable() RETURNS trigger AS $$
-BEGIN
-    RAISE EXCEPTION 'FIN-AR-IMMUTABLE: an allocation cannot be changed or removed'
-        USING ERRCODE = 'check_violation';
-END;
-$$ LANGUAGE plpgsql;
-
-DROP TRIGGER IF EXISTS trg_ar_allocation_immutable ON fin.ar_allocation;
-CREATE TRIGGER trg_ar_allocation_immutable
-    BEFORE UPDATE OR DELETE ON fin.ar_allocation
-    FOR EACH ROW EXECUTE FUNCTION fin.guard_ar_allocation_immutable();
 
 DROP TRIGGER IF EXISTS trg_ar_document_touch ON fin.ar_document;
 CREATE TRIGGER trg_ar_document_touch

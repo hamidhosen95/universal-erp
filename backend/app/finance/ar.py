@@ -21,7 +21,6 @@ from __future__ import annotations
 import datetime
 import uuid
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
 from decimal import Decimal
 
 from sqlalchemy import delete, func, select, text
@@ -29,6 +28,19 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.finance import service as ledger
+from app.finance.subledger import (  # noqa: F401 — re-exported for callers and tests
+    DEBIT_TYPES,
+    Bucket,
+    OpenItem,
+    Reconciliation,
+    age,
+    allocation_effect,
+    assert_reconciled,
+    bucket_index,
+    buckets_from_edges,
+    open_amount_at_posting,
+    reconcile,
+)
 from app.finance.models import (
     Account,
     ArAllocation,
@@ -43,7 +55,6 @@ from app.finance.models import (
 from app.finance.schemas import (
     AgingBucketOut,
     AgingReportOut,
-    AgingRowOut,
     ArAllocationCreate,
     ArAllocationRead,
     ArControlRead,
@@ -62,9 +73,6 @@ from app.platform.identity.principal import Principal
 from app.platform.ids import uuid7
 
 ZERO = Decimal("0")
-
-#: Document types that increase what the customer owes. A credit note decreases it.
-DEBIT_TYPES = ("INVOICE", "DEBIT_NOTE")
 
 #: Database refusals, mapped onto the documented error contract.
 _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
@@ -103,169 +111,10 @@ def _is_duplicate(exc: DBAPIError) -> bool:
     return "duplicate key value" in str(getattr(exc, "orig", exc))
 
 
-# ============================================================== pure arithmetic (unit-tested)
-
-
-@dataclass(frozen=True)
-class Bucket:
-    """One aging bucket: `from_days` to `to_days` overdue, both ends inclusive."""
-
-    index: int
-    from_days: int
-    to_days: int | None
-
-    @property
-    def label(self) -> str:
-        if self.to_days is None:
-            return f"{self.from_days}+"
-        if self.from_days == self.to_days:
-            return f"{self.from_days}"
-        return f"{self.from_days}\u2013{self.to_days}"
-
-
-def buckets_from_edges(edges: Sequence[int]) -> list[Bucket]:
-    """Turn tenant-supplied bucket edges into buckets, refusing anything ambiguous.
-
-    `{0, 31, 61, 91}` means 0-30, 31-60, 61-90 and 91+. Edges must start at zero and strictly
-    increase: a gap would silently lose an amount, an overlap would count it twice, and both are
-    refused rather than repaired.
-    """
-    values = list(edges)
-    if not values:
-        raise AppError(ErrorCode.FIN_AR_AGING_INVALID, "at least one aging edge is required")
-    if len(values) > 12:
-        raise AppError(ErrorCode.FIN_AR_AGING_INVALID, "at most 12 aging edges are supported")
-    if values[0] != 0:
-        raise AppError(
-            ErrorCode.FIN_AR_AGING_INVALID,
-            f"the first aging edge must be 0, not {values[0]}",
-        )
-    for previous, current in zip(values, values[1:], strict=False):
-        if current <= previous:
-            raise AppError(
-                ErrorCode.FIN_AR_AGING_INVALID,
-                f"aging edges must strictly increase: {current} follows {previous}",
-            )
-    for value in values:
-        if value < 0 or value > 3650:
-            raise AppError(
-                ErrorCode.FIN_AR_AGING_INVALID,
-                f"aging edges must lie between 0 and 3650 days, got {value}",
-            )
-
-    buckets: list[Bucket] = []
-    for index, start in enumerate(values):
-        end = values[index + 1] - 1 if index + 1 < len(values) else None
-        buckets.append(Bucket(index=index, from_days=start, to_days=end))
-    return buckets
-
-
-def bucket_index(days_overdue: int, buckets: Sequence[Bucket]) -> int:
-    """Which bucket an amount that is `days_overdue` overdue belongs to (last bucket is open)."""
-    for bucket in buckets:
-        if bucket.to_days is None or days_overdue <= bucket.to_days:
-            return bucket.index
-    return len(buckets) - 1  # pragma: no cover - the last bucket is always open-ended
-
-
-@dataclass(frozen=True)
-class OpenItem:
-    """One open document, as the aging report sees it."""
-
-    party_code: str
-    party_name: str
-    due_date: datetime.date
-    open_amount: Decimal
-
-
-def age(
-    items: Iterable[OpenItem], as_of: datetime.date, edges: Sequence[int]
-) -> tuple[list[AgingRowOut], list[Decimal], Decimal]:
-    """Age open items into buckets per party.
-
-    An item not yet due sits in the first bucket, because it is not overdue at all: `days_overdue`
-    is clamped at zero rather than allowed to go negative and invent a "future" bucket.
-    """
-    buckets = buckets_from_edges(edges)
-    rows: dict[str, dict[str, object]] = {}
-    for item in items:
-        row = rows.setdefault(
-            item.party_code,
-            {
-                "party_name": item.party_name,
-                "amounts": [ZERO for _ in buckets],
-            },
-        )
-        days = (as_of - item.due_date).days
-        index = bucket_index(max(days, 0), buckets)
-        amounts = row["amounts"]
-        assert isinstance(amounts, list)
-        amounts[index] = amounts[index] + item.open_amount
-
-    totals = [ZERO for _ in buckets]
-    out: list[AgingRowOut] = []
-    for code in sorted(rows):
-        amounts = rows[code]["amounts"]
-        assert isinstance(amounts, list)
-        for index, amount in enumerate(amounts):
-            totals[index] = totals[index] + amount
-        out.append(
-            AgingRowOut(
-                party_code=code,
-                party_name=str(rows[code]["party_name"]),
-                buckets=amounts,
-                total=sum(amounts, ZERO),
-            )
-        )
-    return out, totals, sum(totals, ZERO)
-
-
-@dataclass(frozen=True)
-class Reconciliation:
-    subledger: Decimal
-    ledger: Decimal
-
-    @property
-    def difference(self) -> Decimal:
-        return self.subledger - self.ledger
-
-    @property
-    def reconciled(self) -> bool:
-        return self.difference == ZERO
-
-
-def reconcile(subledger: Decimal, ledger_total: Decimal) -> Reconciliation:
-    """Compare the subledger with the ledger. The comparison never rounds a difference away."""
-    return Reconciliation(subledger=subledger, ledger=ledger_total)
-
-
-def assert_reconciled(result: Reconciliation, *, what: str) -> Reconciliation:
-    """A difference is a refusal: the report is withheld rather than printed with a footnote."""
-    if not result.reconciled:
-        raise AppError(
-            ErrorCode.FIN_AR_UNRECONCILED,
-            f"{what}: the subledger says {result.subledger} and the ledger says {result.ledger}"
-            f" (difference {result.difference})",
-            extra={"subledger": str(result.subledger), "ledger": str(result.ledger)},
-        )
-    return result
-
-
-def open_amount_at_posting(document_type: str, total: Decimal) -> Decimal:
-    """The signed open amount a document creates when it posts."""
-    return total if document_type in DEBIT_TYPES else -total
-
-
-def allocation_effect(kind: str, amount: Decimal) -> tuple[Decimal, Decimal]:
-    """The journal legs of an allocation, as (debit, credit) on the *non-control* account.
-
-    A receipt debits cash; a write-off debits an expense; a credit-note set-off posts nothing at
-    all, because both documents are already in the ledger and the move is subledger-only.
-    """
-    if kind == "CREDIT_NOTE":
-        return ZERO, ZERO
-    return amount, amount
-
+# ======================================== pure arithmetic (moved to `subledger.py`)
+# Buckets, aging, signing and the reconciliation comparison are shared with payables, so they
+# live in app.finance.subledger and are re-exported here: a caller that imports them from this
+# module keeps working, and a fix to one of them is a fix for both sides.
 
 # ================================================================ parties
 
