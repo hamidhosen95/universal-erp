@@ -21,7 +21,19 @@ from app.platform.identity.models import (
     RolePermission,
     UserRole,
 )
-from app.finance.models import Account, FiscalPeriod, JournalEntry, JournalLine, RdProject
+from app.finance.models import (
+    Account,
+    AccountMapping,
+    CloseRun,
+    CloseStep,
+    FiscalPeriod,
+    ImportBatch,
+    ImportRow,
+    JournalEntry,
+    JournalLine,
+    RdProject,
+    StatementSection,
+)
 from app.platform.tenancy.models import Tenant, TenantSetting
 
 DDL = "\n".join(p.read_text(encoding="utf-8") for p in sql_files())
@@ -36,7 +48,11 @@ CONSTRAINT_LINE = re.compile(r"^\s*(CONSTRAINT|PRIMARY KEY|UNIQUE|CHECK|FOREIGN 
 
 
 def _top_level_items(body: str) -> list[str]:
-    """Split a CREATE TABLE body on commas that are not inside parentheses."""
+    """Split a CREATE TABLE body on commas that are not inside parentheses.
+
+    Line comments are removed first: a comma inside a comment would otherwise invent a column.
+    """
+    body = re.sub(r"--[^\n]*", "", body)
     items: list[str] = []
     depth = 0
     current: list[str] = []
@@ -81,6 +97,12 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("fin", RdProject),
         ("fin", JournalEntry),
         ("fin", JournalLine),
+        ("fin", StatementSection),
+        ("fin", AccountMapping),
+        ("fin", CloseRun),
+        ("fin", CloseStep),
+        ("fin", ImportBatch),
+        ("fin", ImportRow),
     ],
 )
 def test_orm_matches_sql(schema: str, model: type) -> None:

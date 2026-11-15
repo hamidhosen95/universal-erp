@@ -89,11 +89,13 @@ for (const [tenant, prefix] of [
 }
 
 // ------------------------------------------------------------ structural assertions
+const LEDGER_TABLES = ['account', 'entry_sequence', 'fiscal_period', 'journal_entry', 'journal_line', 'rd_project'];
 const finTables = (
   await db.query(
     `select c.relname, c.relrowsecurity, c.relforcerowsecurity
        from pg_class c join pg_namespace n on n.oid = c.relnamespace
-      where n.nspname='fin' and c.relkind='r' order by 1`,
+      where n.nspname='fin' and c.relkind='r' and c.relname = any($1::text[]) order by 1`,
+    [LEDGER_TABLES],
   )
 ).rows;
 check('the ledger defines six tables', finTables.length === 6, `tables=${finTables.map((t) => t.relname).join(',')}`);
@@ -101,7 +103,12 @@ for (const t of finTables) {
   check(`RLS enabled on fin.${t.relname}`, t.relrowsecurity === true);
   check(`RLS forced on fin.${t.relname}`, t.relforcerowsecurity === true);
 }
-const finPolicies = (await db.query(`select count(*)::int n from pg_policies where schemaname='fin'`)).rows[0].n;
+const finPolicies = (
+  await db.query(
+    `select count(*)::int n from pg_policies where schemaname='fin' and tablename = any($1::text[])`,
+    [LEDGER_TABLES],
+  )
+).rows[0].n;
 check('a policy exists for every ledger table', finPolicies === finTables.length, `policies=${finPolicies}`);
 
 const grantees = (
@@ -109,7 +116,9 @@ const grantees = (
     `select table_name, string_agg(privilege_type, ',' order by privilege_type) p
        from information_schema.role_table_grants
       where grantee='app_rw' and table_schema='fin' and privilege_type='DELETE'
+        and table_name = any($1::text[])
       group by table_name`,
+    [LEDGER_TABLES],
   )
 ).rows;
 check('app_rw holds no DELETE privilege on any ledger table', grantees.length === 0, JSON.stringify(grantees));

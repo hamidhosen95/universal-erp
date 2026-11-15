@@ -199,3 +199,176 @@ class TrialBalance(BaseModel):
     total_debit: Decimal
     total_credit: Decimal
     balanced: bool
+
+
+# --------------------------------------------------------------------- statements (E04b)
+StatementCode = Literal["BS", "PL"]
+
+
+class SectionCreate(BaseModel):
+    """A statement line definition. Structure only — never an amount, rate or form number."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    statement: StatementCode
+    code: Annotated[str, Field(pattern=r"^[A-Z0-9-]{3,40}$", examples=["BS-ASSET-CURRENT"])]
+    name: Annotated[str, Field(min_length=1, max_length=120)]
+    side: NormalSide
+    sort_order: Annotated[int, Field(ge=0, le=9999)] = 100
+    is_retained_earnings: bool = False
+    is_current_result: bool = False
+
+    @model_validator(mode="after")
+    def _special_lines(self) -> SectionCreate:
+        if self.is_retained_earnings and (self.statement != "BS" or self.is_current_result):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "retained earnings is a balance-sheet line and cannot be the computed result line",
+            )
+        if self.is_current_result and self.statement != "BS":
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED, "the computed result line belongs on the balance sheet"
+            )
+        return self
+
+
+class SectionRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    statement: str
+    code: str
+    name: str
+    side: str
+    sort_order: int
+    is_retained_earnings: bool
+    is_current_result: bool
+    is_active: bool
+
+
+class MappingSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")]
+    section_code: Annotated[str, Field(pattern=r"^[A-Z0-9-]{3,40}$")]
+
+
+class MappingRead(BaseModel):
+    account_code: str
+    account_name: str
+    account_type: str
+    section_code: str
+    section_name: str
+    statement: str
+
+
+class StatementLineOut(BaseModel):
+    account_code: str
+    account_name: str
+    amount: Decimal
+
+
+class SectionTotalOut(BaseModel):
+    section_code: str
+    section_name: str
+    side: str
+    sort_order: int
+    lines: list[StatementLineOut]
+    total: Decimal
+
+
+class StatementOut(BaseModel):
+    """A statement as rendered. `balanced` is false only when the ledger disagrees with itself."""
+
+    statement: StatementCode
+    currency: str
+    as_of: datetime.date
+    period_start: datetime.date | None = None
+    sections: list[SectionTotalOut]
+    total_debit: Decimal
+    total_credit: Decimal
+    net_result: Decimal
+    balanced: bool
+
+
+# --------------------------------------------------------------------- period close
+class CloseStepRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    status: str
+    detail: str | None
+    checked_at: datetime.datetime
+
+
+class CloseRunRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    period_id: uuid.UUID
+    status: str
+    started_at: datetime.datetime
+    finished_at: datetime.datetime | None
+    failure_code: str | None
+    failure_detail: str | None
+    steps: list[CloseStepRead] = []
+
+
+class ClosingEntryCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    as_of: datetime.date
+    description: Annotated[str | None, Field(max_length=200)] = None
+
+
+# ------------------------------------------------------------------ opening balances
+class ImportRowIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")]
+    debit: Money = Decimal("0")
+    credit: Money = Decimal("0")
+    memo: Annotated[str | None, Field(max_length=200)] = None
+
+    @model_validator(mode="after")
+    def _one_side(self) -> ImportRowIn:
+        if self.debit < 0 or self.credit < 0:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "amounts cannot be negative")
+        if (self.debit > 0) == (self.credit > 0):
+            raise AppError(ErrorCode.VALIDATION_FAILED, "each opening row carries exactly one non-zero side")
+        return self
+
+
+class ImportCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entry_date: datetime.date
+    currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$")] = "BDT"
+    rows: Annotated[list[ImportRowIn], Field(min_length=2, max_length=2000)]
+
+
+class ImportRowRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    row_no: int
+    account_code: str
+    debit: Decimal
+    credit: Decimal
+    memo: str | None
+
+
+class ImportRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    kind: str
+    status: str
+    entry_date: datetime.date
+    currency: str
+    row_count: int
+    total_debit: Decimal
+    total_credit: Decimal
+    entry_id: uuid.UUID | None
+    failure_detail: str | None
+    posted_at: datetime.datetime | None
+    rows: list[ImportRowRead] = []

@@ -11,19 +11,28 @@ import datetime
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
-from app.finance import service
+from app.finance import reporting, service
 from app.finance.schemas import (
     AccountCreate,
     AccountRead,
+    CloseRunRead,
+    ClosingEntryCreate,
+    ImportCreate,
+    ImportRead,
     JournalEntryCreate,
     JournalEntryRead,
     JournalLineRead,
+    MappingRead,
+    MappingSet,
     PeriodCreate,
     PeriodRead,
     RdProjectCreate,
     RdProjectRead,
+    SectionCreate,
+    SectionRead,
+    StatementOut,
     TrialBalance,
 )
 from app.platform.api.deps import correlation_of, ensure_permission, require_permission
@@ -247,3 +256,194 @@ def trial_balance(
 ) -> TrialBalance:
     assert principal.tenant_id is not None
     return service.trial_balance(principal.tenant_id, as_of or datetime.date.today())
+
+
+# ---------------------------------------------------------------------- statements
+@router.get("/sections", response_model=list[SectionRead], summary="Statement section definitions")
+def list_sections(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_READ))],
+) -> list[SectionRead]:
+    assert principal.tenant_id is not None
+    return [SectionRead.model_validate(s) for s in reporting.list_sections(principal.tenant_id)]
+
+
+@router.post(
+    "/sections",
+    response_model=SectionRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a statement section (human-only)",
+)
+def create_section(
+    cmd: SectionCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_MANAGE))],
+) -> SectionRead:
+    assert principal.tenant_id is not None
+    section = reporting.create_section(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+    return SectionRead.model_validate(section)
+
+
+@router.post(
+    "/sections/bootstrap",
+    response_model=list[SectionRead],
+    summary="Install the statement skeleton (idempotent, human-only, UNVERIFIED structure)",
+)
+def bootstrap_sections(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_MANAGE))],
+) -> list[SectionRead]:
+    assert principal.tenant_id is not None
+    rows = reporting.bootstrap_sections(
+        principal.tenant_id, actor=principal, correlation_id=correlation_of(request)
+    )
+    return [SectionRead.model_validate(s) for s in rows]
+
+
+@router.get("/mappings", response_model=list[MappingRead], summary="Account to statement-line map")
+def list_mappings(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_READ))],
+) -> list[MappingRead]:
+    assert principal.tenant_id is not None
+    return reporting.list_mappings(principal.tenant_id)
+
+
+@router.put(
+    "/mappings",
+    response_model=MappingRead,
+    summary="Map an account to a statement section (human-only)",
+)
+def set_mapping(
+    cmd: MappingSet,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_MANAGE))],
+) -> MappingRead:
+    assert principal.tenant_id is not None
+    return reporting.set_mapping(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.delete(
+    "/mappings/{account_code}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove an account's statement mapping (human-only)",
+)
+def clear_mapping(
+    account_code: Annotated[str, Path(pattern=r"^[0-9]{4,10}$")],
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_MANAGE))],
+) -> Response:
+    assert principal.tenant_id is not None
+    reporting.clear_mapping(
+        principal.tenant_id, account_code, actor=principal, correlation_id=correlation_of(request)
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/statements/profit-and-loss",
+    response_model=StatementOut,
+    summary="Profit and loss for a date range (refuses while any balance is unmapped)",
+)
+def profit_and_loss(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    start: Annotated[datetime.date, Query()],
+    end: Annotated[datetime.date, Query()],
+) -> StatementOut:
+    assert principal.tenant_id is not None
+    return reporting.profit_and_loss(principal.tenant_id, start=start, end=end)
+
+
+@router.get(
+    "/statements/balance-sheet",
+    response_model=StatementOut,
+    summary="Balance sheet as of a date (must balance, or it refuses to render)",
+)
+def balance_sheet(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+) -> StatementOut:
+    assert principal.tenant_id is not None
+    return reporting.balance_sheet(principal.tenant_id, as_of=as_of or datetime.date.today())
+
+
+# ------------------------------------------------------------------ close & imports
+@router.post(
+    "/periods/{period_id}/close-run",
+    response_model=CloseRunRead,
+    summary="Close a period through the recorded checklist (human-only)",
+)
+def close_run(
+    period_id: uuid.UUID,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.PERIOD_CLOSE))],
+) -> CloseRunRead:
+    assert principal.tenant_id is not None
+    return reporting.run_close(
+        principal.tenant_id, period_id, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.post(
+    "/closing-entries",
+    response_model=JournalEntryRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Post the year-end closing entry to retained earnings (human-only)",
+)
+def closing_entry(
+    cmd: ClosingEntryCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.PERIOD_CLOSE))],
+) -> JournalEntryRead:
+    assert principal.tenant_id is not None
+    entry = reporting.post_closing_entries(
+        principal.tenant_id,
+        as_of=cmd.as_of,
+        actor=principal,
+        description=cmd.description,
+        correlation_id=correlation_of(request),
+    )
+    return _entry_response(principal.tenant_id, entry)
+
+
+@router.post(
+    "/imports/opening",
+    response_model=ImportRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Stage an opening-balance batch (validated, not posted)",
+)
+def stage_opening_import(
+    cmd: ImportCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_DRAFT))],
+) -> ImportRead:
+    assert principal.tenant_id is not None
+    return reporting.stage_import(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.get("/imports", response_model=list[ImportRead], summary="Import batches")
+def list_imports(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+) -> list[ImportRead]:
+    assert principal.tenant_id is not None
+    return reporting.list_imports(principal.tenant_id)
+
+
+@router.post(
+    "/imports/{batch_id}/post",
+    response_model=ImportRead,
+    summary="Post a staged batch through the ledger (human-only)",
+)
+def post_import(
+    batch_id: uuid.UUID,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_POST))],
+) -> ImportRead:
+    assert principal.tenant_id is not None
+    return reporting.post_import(
+        principal.tenant_id, batch_id, actor=principal, correlation_id=correlation_of(request)
+    )

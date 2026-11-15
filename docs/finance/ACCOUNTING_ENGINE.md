@@ -421,3 +421,27 @@ This document is the design. What exists in code today is the **spine described 
 Two files are worth reading before touching this area: `docs/reviews/EPIC_E04.md` (what was
 built, what is not, what the owner must decide) and `evidence/finance/README.md` (which
 invariant each assertion proves, and how to reproduce it).
+
+## 17. Statements, close and imports (epic E04b, 14 November 2026)
+
+The design above shows statements as a natural consequence of the ledger. In practice they need
+one thing the ledger does not have: a **map** from accounts to statement lines, owned by the
+tenant rather than by the code. That map, and the close that makes the result permanent, are
+what E04b added.
+
+| Section | Status | Where |
+|---|---|---|
+| §4 rules as data → statement sections and account mapping | **Implemented as configuration** — sections and mappings are tenant rows; posting rules are still design | `fin.statement_section`, `fin.account_mapping` |
+| §8 period control and close | **Implemented as a recorded checklist** — four steps, then the lock, in one transaction. Accruals, provisions and revaluation are still design | `reporting.run_close`, `fin.close_run` |
+| Closing entries to retained earnings | **Implemented**, cumulative up to a date; fiscal-year scoping waits on owner decision 2 | `reporting.post_closing_entries` |
+| Opening balances | **Implemented** as a staged batch posting through the ordinary engine | `reporting.stage_import`, `post_import` |
+| §14 test obligations | **Extended** — mapping completeness, the accounting equation, close refusal paths and import validation are asserted, with negative controls | `evidence/finance/` |
+| Cash-flow, equity statement, notes, comparatives | **Not started** — E04c | — |
+
+Two rules are worth remembering when extending this layer:
+
+1. **Never let a statement omit an account.** A missing caption is visible; a silently dropped
+   balance is not. The refusal (`FIN-MAPPING-INCOMPLETE`) exists for that reason and should not
+   be softened into a warning.
+2. **Compute the accounting equation from account types, not from captions.** Tenants may rename
+   sections; the equation cannot be renamed.

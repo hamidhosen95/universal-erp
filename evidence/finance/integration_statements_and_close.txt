@@ -1,0 +1,33 @@
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 19 items
+
+tests/integration/test_statements_and_close.py::test_a_statement_refuses_while_a_balance_is_unmapped PASSED [  5%]
+tests/integration/test_statements_and_close.py::test_profit_and_loss_reports_income_and_expense PASSED [ 10%]
+tests/integration/test_statements_and_close.py::test_balance_sheet_balances_through_the_computed_result_line PASSED [ 15%]
+tests/integration/test_statements_and_close.py::test_balance_sheet_refuses_without_a_computed_result_line PASSED [ 21%]
+tests/integration/test_statements_and_close.py::test_an_income_account_cannot_be_mapped_to_the_balance_sheet PASSED [ 26%]
+tests/integration/test_statements_and_close.py::test_a_section_in_use_cannot_change_statement PASSED [ 31%]
+tests/integration/test_statements_and_close.py::test_closing_entry_moves_the_result_to_retained_earnings PASSED [ 36%]
+tests/integration/test_statements_and_close.py::test_closing_entry_is_idempotent PASSED [ 42%]
+tests/integration/test_statements_and_close.py::test_closing_requires_a_retained_earnings_target PASSED [ 47%]
+tests/integration/test_statements_and_close.py::test_close_run_is_refused_while_drafts_exist PASSED [ 52%]
+tests/integration/test_statements_and_close.py::test_close_run_is_refused_while_balances_are_unmapped PASSED [ 57%]
+tests/integration/test_statements_and_close.py::test_close_run_locks_the_period_when_clean PASSED [ 63%]
+tests/integration/test_statements_and_close.py::test_opening_balances_stage_then_post PASSED [ 68%]
+tests/integration/test_statements_and_close.py::test_an_unbalanced_opening_batch_is_rejected_and_recorded PASSED [ 73%]
+tests/integration/test_statements_and_close.py::test_an_opening_batch_cannot_be_posted_twice PASSED [ 78%]
+tests/integration/test_statements_and_close.py::test_an_opening_batch_for_an_unknown_account_is_rejected PASSED [ 84%]
+tests/integration/test_statements_and_close.py::test_an_opening_batch_for_a_summary_account_is_rejected PASSED [ 89%]
+tests/integration/test_statements_and_close.py::test_statements_are_isolated_between_tenants PASSED [ 94%]
+tests/integration/test_statements_and_close.py::test_section_bootstrap_is_idempotent PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 19 passed, 1 warning in 2.73s =========================

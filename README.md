@@ -49,16 +49,16 @@ Phase 0 design
   docs/plan/                       backlog · roadmap · budget · team & AI-agent workflow · risk register
   docs/qa/                         test strategy, 20 invariants, 14-step acceptance journey, evidence protocol
   docs/legal/                      verified licence inventory · IP risk register
-  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04 records
+  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b records
   docs/governance/                 module status rules
 
-Phase 1 platform (epics E01 + E02) and the accounting core (E04)
+Phase 1 platform (E01 + E02) and the accounting core (E04 + E04b)
   backend/README.md                how to run it, how authorisation works, what is proven
   backend/app/platform/            config · ids · errors · db · tenancy · identity · audit
-  backend/app/finance/             chart of accounts · posting engine · periods · R&D dimension
+  backend/app/finance/             chart of accounts · posting engine · statements · close · imports
   backend/sql/                     canonical schema (platform + fin), roles, RLS policies, triggers, seeds
   backend/migrations/              Alembic revisions applying that SQL
-  backend/tests/                   187 tests: unit · API · live-PostgreSQL integration · security and ledger harnesses
+  backend/tests/                   246 tests: unit · API · live-PostgreSQL integration · security/ledger/reporting harnesses
   evidence/platform/               actual Phase 1 test output
   evidence/finance/                actual accounting test output and negative controls
 
@@ -92,12 +92,12 @@ python3 -m venv .venv
 ./tools/run_platform_checks.sh     # ruff · mypy --strict · pytest · isolation evidence · live HTTP smoke test
 ```
 
-Expected: **RESULT: PASS** — 157 database-free tests, 45 tenant-isolation assertions and 44
-ledger assertions against a real PostgreSQL engine, plus negative controls proving both
-harnesses can detect a leak or an accidental fix. Output is committed in
+Expected: **RESULT: PASS** — 197 database-free tests, 45 tenant-isolation assertions, 44 ledger
+assertions and 39 reporting assertions against a real PostgreSQL engine, plus negative controls
+proving each harness can detect a leak or an accidental fix. Output is committed in
 [`evidence/platform/`](evidence/platform/) and [`evidence/finance/`](evidence/finance/).
 
-The 30 integration tests need a live PostgreSQL. Without Docker, the repository ships one:
+The 49 integration tests need a live PostgreSQL. Without Docker, the repository ships one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt

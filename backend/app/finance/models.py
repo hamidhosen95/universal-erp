@@ -143,3 +143,113 @@ class JournalLine(Base):
     base_credit: Mapped[Decimal] = mapped_column(MONEY, server_default=FetchedValue())
     rd_project_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     memo: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class StatementSection(Base):
+    """A line of a statement, owned by the tenant (epic E04b).
+
+    Sections carry structure only: a caption, a statement, a side and an order. No amount,
+    rate, form number or statutory caption is ever hard-coded here.
+    """
+
+    __tablename__ = "statement_section"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    statement: Mapped[str] = mapped_column(String)
+    code: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    side: Mapped[str] = mapped_column(String)
+    sort_order: Mapped[int] = mapped_column(Integer, default=100)
+    is_retained_earnings: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_current_result: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class AccountMapping(Base):
+    """Reporting metadata: which statement section an account reports into."""
+
+    __tablename__ = "account_mapping"
+    __table_args__ = {"schema": "fin"}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.account.id"), primary_key=True
+    )
+    section_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.statement_section.id"))
+    mapped_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    mapped_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
+class CloseRun(Base):
+    """One attempt to close a fiscal period, with the checklist that decided it."""
+
+    __tablename__ = "close_run"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    period_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.fiscal_period.id"))
+    status: Mapped[str] = mapped_column(String)
+    started_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    failure_code: Mapped[str | None] = mapped_column(String, nullable=True)
+    failure_detail: Mapped[str | None] = mapped_column(String, nullable=True)
+
+
+class CloseStep(Base):
+    __tablename__ = "close_step"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.close_run.id"))
+    code: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    detail: Mapped[str | None] = mapped_column(String, nullable=True)
+    checked_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ImportBatch(Base):
+    """A staged opening-balance batch; nothing reaches the ledger until it is posted."""
+
+    __tablename__ = "import_batch"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    kind: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    entry_date: Mapped[datetime.date] = mapped_column(Date)
+    currency: Mapped[str] = mapped_column(String(3))
+    row_count: Mapped[int] = mapped_column(Integer, default=0)
+    total_debit: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    total_credit: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"), nullable=True
+    )
+    failure_detail: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    posted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ImportRow(Base):
+    __tablename__ = "import_row"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    batch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.import_batch.id"))
+    row_no: Mapped[int] = mapped_column(Integer)
+    account_code: Mapped[str] = mapped_column(String)
+    debit: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    credit: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    memo: Mapped[str | None] = mapped_column(String, nullable=True)

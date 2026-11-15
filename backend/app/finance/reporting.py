@@ -1,0 +1,1004 @@
+"""Statements, period close and opening balances (epic E04b).
+
+The ledger (epic E04) cannot be wrong. This module makes it *readable* and *closeable*
+without inventing a statutory value:
+
+* an account reaches a statement only through a tenant-owned **section map**, so no caption,
+  order, account number or total is hard-coded;
+* a statement **refuses to render** while any account with a balance is unmapped — the
+  alternative (silently omitting it) produces a report that looks right and is wrong;
+* a period closes through a **recorded checklist**, not by flipping a date;
+* opening balances arrive as a **staged, balanced batch** that posts through the same engine
+  as every other entry.
+"""
+
+from __future__ import annotations
+
+import datetime
+import uuid
+from dataclasses import dataclass
+from decimal import Decimal
+
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+from app.finance import service as ledger
+from app.finance.models import (
+    Account,
+    AccountMapping,
+    CloseRun,
+    CloseStep,
+    ImportBatch,
+    ImportRow,
+    JournalEntry,
+    StatementSection,
+)
+from app.finance.schemas import (
+    CloseRunRead,
+    CloseStepRead,
+    ImportCreate,
+    ImportRead,
+    ImportRowRead,
+    MappingRead,
+    MappingSet,
+    SectionCreate,
+    SectionTotalOut,
+    StatementLineOut,
+    StatementOut,
+)
+from app.platform.audit import service as audit
+from app.platform.db.tenancy import tenant_session
+from app.platform.errors import AppError, ErrorCode
+from app.platform.identity.principal import Principal
+from app.platform.ids import uuid7
+
+PL_TYPES = ("INCOME", "EXPENSE")
+BS_TYPES = ("ASSET", "LIABILITY", "EQUITY")
+
+#: The skeleton installed by `bootstrap_sections`. Structure only: generic captions, no
+#: statutory wording, no amounts, no form numbers. It is **unverified** until a named
+#: Bangladesh accountant approves the mapping (ADR-0013, owner decision 1 in EPIC_E04.md).
+DEFAULT_SECTIONS: tuple[tuple[str, str, str, str, int, bool, bool], ...] = (
+    ("BS", "BS-ASSET-NONCURRENT", "Non-current assets", "DEBIT", 10, False, False),
+    ("BS", "BS-ASSET-CURRENT", "Current assets", "DEBIT", 20, False, False),
+    ("BS", "BS-LIABILITY-NONCURRENT", "Non-current liabilities", "CREDIT", 30, False, False),
+    ("BS", "BS-LIABILITY-CURRENT", "Current liabilities", "CREDIT", 40, False, False),
+    ("BS", "BS-EQUITY", "Share capital and reserves", "CREDIT", 50, False, False),
+    ("BS", "BS-EQUITY-RETAINED", "Retained earnings", "CREDIT", 55, True, False),
+    ("BS", "BS-EQUITY-RESULT", "Current period result", "CREDIT", 60, False, True),
+    ("PL", "PL-INCOME", "Operating income", "CREDIT", 10, False, False),
+    ("PL", "PL-OTHER-INCOME", "Other income", "CREDIT", 20, False, False),
+    ("PL", "PL-COGS", "Cost of sales", "DEBIT", 30, False, False),
+    ("PL", "PL-EXPENSE", "Operating expenses", "DEBIT", 40, False, False),
+    ("PL", "PL-FINANCE", "Finance costs", "DEBIT", 50, False, False),
+)
+
+
+# ------------------------------------------------------------------------ pure model
+@dataclass(frozen=True)
+class Movement:
+    """One account's movement (and where it reports) for a period."""
+
+    account_code: str
+    account_name: str
+    account_type: str
+    debit: Decimal
+    credit: Decimal
+    section_code: str | None = None
+    section_name: str | None = None
+    section_side: str | None = None
+    sort_order: int = 9999
+    statement: str | None = None
+    is_retained_earnings: bool = False
+    is_current_result: bool = False
+
+    @property
+    def moved(self) -> bool:
+        return self.debit != 0 or self.credit != 0
+
+    @property
+    def amount(self) -> Decimal:
+        """The account's contribution, signed as the statement presents it."""
+        if self.account_type in ("ASSET", "EXPENSE"):
+            return self.debit - self.credit  # debit-normal
+        return self.credit - self.debit  # credit-normal
+
+
+def _unmapped(movements: list[Movement]) -> list[str]:
+    return sorted({m.account_code for m in movements if m.moved and not m.section_code})
+
+
+def build_statement(
+    statement: str,
+    movements: list[Movement],
+    *,
+    currency: str,
+    as_of: datetime.date,
+    period_start: datetime.date | None = None,
+    computed_section: tuple[str, str, str, int] | None = None,
+) -> StatementOut:
+    """Render a statement, or refuse. Never omit a balance silently."""
+    if statement not in ("BS", "PL"):
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"unknown statement {statement}")
+
+    missing = _unmapped(movements)
+    if missing:
+        shown = ", ".join(missing[:20])
+        more = "" if len(missing) <= 20 else f" (+{len(missing) - 20} more)"
+        raise AppError(
+            ErrorCode.FIN_MAPPING_INCOMPLETE,
+            f"{len(missing)} account(s) with a balance are not mapped to a statement line: {shown}{more}",
+            extra={"accounts": missing},
+        )
+
+    required_types = PL_TYPES if statement == "PL" else BS_TYPES
+    included = [m for m in movements if m.moved and m.section_code and m.account_type in required_types]
+
+    wrong = [m for m in included if m.statement != statement]
+    if wrong:
+        raise AppError(
+            ErrorCode.FIN_SECTION_TYPE_MISMATCH,
+            f"account {wrong[0].account_code} reports into a {wrong[0].statement} section",
+        )
+
+    grouped: dict[tuple[str, str, str, int], list[Movement]] = {}
+    for movement in included:
+        key = (
+            str(movement.section_code),
+            str(movement.section_name),
+            str(movement.section_side),
+            movement.sort_order,
+        )
+        grouped.setdefault(key, []).append(movement)
+
+    sections: list[SectionTotalOut] = []
+    for (code, name, side, order), members in sorted(grouped.items(), key=lambda kv: (kv[0][3], kv[0][0])):
+        lines = [
+            StatementLineOut(
+                account_code=m.account_code,
+                account_name=m.account_name,
+                amount=m.amount,
+            )
+            for m in sorted(members, key=lambda m: m.account_code)
+        ]
+        sections.append(
+            SectionTotalOut(
+                section_code=code,
+                section_name=name,
+                side=side,
+                sort_order=order,
+                lines=lines,
+                total=sum((line.amount for line in lines), Decimal("0")),
+            )
+        )
+
+    total_debit = sum((m.debit for m in included), Decimal("0"))
+    total_credit = sum((m.credit for m in included), Decimal("0"))
+
+    if statement == "PL":
+        income = sum((m.amount for m in included if m.account_type == "INCOME"), Decimal("0"))
+        expense = sum((m.amount for m in included if m.account_type == "EXPENSE"), Decimal("0"))
+        return StatementOut(
+            statement="PL",
+            currency=currency,
+            as_of=as_of,
+            period_start=period_start,
+            sections=sections,
+            total_debit=total_debit,
+            total_credit=total_credit,
+            net_result=income - expense,
+            balanced=True,
+        )
+
+    # Balance sheet. Profit not yet closed into reserves is presented as a computed line, so
+    # the statement balances both before and after the year-end closing entry — which is what
+    # every real system does, and what makes the balance check meaningful rather than decorative.
+    pl_movements = [m for m in movements if m.moved and m.account_type in PL_TYPES]
+    income = sum((m.amount for m in pl_movements if m.account_type == "INCOME"), Decimal("0"))
+    expense = sum((m.amount for m in pl_movements if m.account_type == "EXPENSE"), Decimal("0"))
+    net_result = income - expense
+
+    if net_result != 0:
+        computed = computed_section or _computed_section(movements)
+        if computed is None:
+            raise AppError(
+                ErrorCode.FIN_SECTION_MISSING,
+                "a balance sheet needs one line flagged is_current_result to hold the period result",
+            )
+        code, name, side, order = computed
+        sections = [s for s in sections if s.section_code != code]
+        sections.append(
+            SectionTotalOut(
+                section_code=code,
+                section_name=name,
+                side=side,
+                sort_order=order,
+                lines=[],
+                total=net_result,
+            )
+        )
+        sections.sort(key=lambda s: (s.sort_order, s.section_code))
+
+    # The identity is computed from account types, not from captions: a section can be
+    # renamed by a tenant, the accounting equation cannot.
+    assets = sum((m.amount for m in included if m.account_type == "ASSET"), Decimal("0"))
+    liabilities = sum((m.amount for m in included if m.account_type == "LIABILITY"), Decimal("0"))
+    equity = sum((m.amount for m in included if m.account_type == "EQUITY"), Decimal("0"))
+
+    return StatementOut(
+        statement="BS",
+        currency=currency,
+        as_of=as_of,
+        period_start=None,
+        sections=sections,
+        total_debit=total_debit,
+        total_credit=total_credit,
+        net_result=net_result,
+        balanced=assets == liabilities + equity + net_result,
+    )
+
+
+def _computed_section(movements: list[Movement]) -> tuple[str, str, str, int] | None:
+    for movement in movements:
+        if movement.is_current_result and movement.section_code:
+            return (
+                movement.section_code,
+                str(movement.section_name),
+                str(movement.section_side),
+                movement.sort_order,
+            )
+    return None
+
+
+def assert_balanced(statement: StatementOut) -> StatementOut:
+    if statement.statement == "BS" and not statement.balanced:
+        raise AppError(
+            ErrorCode.FIN_STATEMENT_UNBALANCED,
+            "assets do not equal liabilities plus equity; the ledger and the mapping disagree",
+            extra={
+                "total_debit": str(statement.total_debit),
+                "total_credit": str(statement.total_credit),
+            },
+        )
+    return statement
+
+
+# ------------------------------------------------------------------------ sections
+def create_section(
+    tenant_id: uuid.UUID, cmd: SectionCreate, *, actor: Principal, correlation_id: str | None = None
+) -> StatementSection:
+    with tenant_session(tenant_id) as session:
+        section = StatementSection(
+            id=uuid7(),
+            tenant_id=tenant_id,
+            statement=cmd.statement,
+            code=cmd.code,
+            name=cmd.name.strip(),
+            side=cmd.side,
+            sort_order=cmd.sort_order,
+            is_retained_earnings=cmd.is_retained_earnings,
+            is_current_result=cmd.is_current_result,
+            created_by=actor.user_id,
+        )
+        session.add(section)
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            if ledger._is_duplicate(exc):  # noqa: SLF001 - same module family, one translator
+                raise AppError(
+                    ErrorCode.CONFLICT, f"section {cmd.statement}/{cmd.code} already exists"
+                ) from exc
+            raise ledger._translate(exc) from exc  # noqa: SLF001
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.section.create",
+            entity_type="fin.statement_section",
+            entity_id=section.id,
+            correlation_id=correlation_id,
+            detail={"statement": cmd.statement, "code": cmd.code},
+        )
+        session.refresh(section)
+        _detach(session, section)
+        return section
+
+
+def bootstrap_sections(
+    tenant_id: uuid.UUID, *, actor: Principal, correlation_id: str | None = None
+) -> list[StatementSection]:
+    """Install the skeleton. Idempotent: existing codes are left untouched."""
+    with tenant_session(tenant_id) as session:
+        existing = {
+            (s.statement, s.code)
+            for s in session.scalars(select(StatementSection).where(StatementSection.tenant_id == tenant_id))
+        }
+        created = 0
+        for statement, code, name, side, order, retained, computed in DEFAULT_SECTIONS:
+            if (statement, code) in existing:
+                continue
+            session.add(
+                StatementSection(
+                    id=uuid7(),
+                    tenant_id=tenant_id,
+                    statement=statement,
+                    code=code,
+                    name=name,
+                    side=side,
+                    sort_order=order,
+                    is_retained_earnings=retained,
+                    is_current_result=computed,
+                    created_by=actor.user_id,
+                )
+            )
+            created += 1
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.section.bootstrap",
+            entity_type="fin.statement_section",
+            entity_id=None,
+            correlation_id=correlation_id,
+            detail={"created": created, "template": "DEFAULT_SECTIONS (unverified)"},
+        )
+        rows = list(
+            session.scalars(
+                select(StatementSection)
+                .where(StatementSection.tenant_id == tenant_id)
+                .order_by(StatementSection.statement, StatementSection.sort_order, StatementSection.code)
+            )
+        )
+        for row in rows:
+            _detach(session, row)
+        return rows
+
+
+def list_sections(tenant_id: uuid.UUID) -> list[StatementSection]:
+    with tenant_session(tenant_id) as session:
+        rows = list(
+            session.scalars(
+                select(StatementSection)
+                .where(StatementSection.tenant_id == tenant_id)
+                .order_by(StatementSection.statement, StatementSection.sort_order, StatementSection.code)
+            )
+        )
+        for row in rows:
+            _detach(session, row)
+        return rows
+
+
+def _section_of(session: Session, tenant_id: uuid.UUID, code: str) -> StatementSection:
+    section = session.scalar(
+        select(StatementSection).where(StatementSection.tenant_id == tenant_id, StatementSection.code == code)
+    )
+    if section is None:
+        raise AppError(ErrorCode.FIN_SECTION_UNKNOWN, f"statement section {code} does not exist")
+    return section
+
+
+def _account_of(session: Session, tenant_id: uuid.UUID, code: str) -> Account:
+    account = session.scalar(select(Account).where(Account.tenant_id == tenant_id, Account.code == code))
+    if account is None:
+        raise AppError(ErrorCode.FIN_ACCOUNT_UNKNOWN, f"account {code} does not exist")
+    return account
+
+
+def set_mapping(
+    tenant_id: uuid.UUID, cmd: MappingSet, *, actor: Principal, correlation_id: str | None = None
+) -> MappingRead:
+    with tenant_session(tenant_id) as session:
+        account = _account_of(session, tenant_id, cmd.account_code)
+        section = _section_of(session, tenant_id, cmd.section_code)
+        mapping = session.get(AccountMapping, (tenant_id, account.id))
+        if mapping is None:
+            mapping = AccountMapping(
+                tenant_id=tenant_id, account_id=account.id, section_id=section.id, mapped_by=actor.user_id
+            )
+            session.add(mapping)
+        else:
+            mapping.section_id = section.id
+            mapping.mapped_at = datetime.datetime.now(datetime.UTC)
+            mapping.mapped_by = actor.user_id
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise ledger._translate(exc) from exc  # noqa: SLF001
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.account.map",
+            entity_type="fin.account_mapping",
+            entity_id=account.id,
+            correlation_id=correlation_id,
+            detail={"account": account.code, "section": section.code},
+        )
+        return MappingRead(
+            account_code=account.code,
+            account_name=account.name,
+            account_type=account.account_type,
+            section_code=section.code,
+            section_name=section.name,
+            statement=section.statement,
+        )
+
+
+def clear_mapping(
+    tenant_id: uuid.UUID, account_code: str, *, actor: Principal, correlation_id: str | None = None
+) -> None:
+    """Remove a mapping. The account then has to be mapped again before a statement renders."""
+    with tenant_session(tenant_id) as session:
+        account = _account_of(session, tenant_id, account_code)
+        mapping = session.get(AccountMapping, (tenant_id, account.id))
+        if mapping is None:
+            raise AppError(ErrorCode.CONFLICT, f"account {account_code} is not mapped")
+        session.delete(mapping)
+        session.flush()
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.account.unmap",
+            entity_type="fin.account_mapping",
+            entity_id=account.id,
+            correlation_id=correlation_id,
+            detail={"account": account.code},
+        )
+
+
+def list_mappings(tenant_id: uuid.UUID) -> list[MappingRead]:
+    with tenant_session(tenant_id) as session:
+        rows = session.execute(
+            select(Account, StatementSection)
+            .join(AccountMapping, AccountMapping.account_id == Account.id)
+            .join(StatementSection, StatementSection.id == AccountMapping.section_id)
+            .where(Account.tenant_id == tenant_id)
+            .order_by(Account.code)
+        ).all()
+        return [
+            MappingRead(
+                account_code=account.code,
+                account_name=account.name,
+                account_type=account.account_type,
+                section_code=section.code,
+                section_name=section.name,
+                statement=section.statement,
+            )
+            for account, section in rows
+        ]
+
+
+# ------------------------------------------------------------------------ statements
+_MOVEMENT_SQL = """
+WITH movement AS (
+    SELECT l.account_id,
+           SUM(l.base_debit)  AS debit,
+           SUM(l.base_credit) AS credit
+      FROM fin.journal_line l
+      JOIN fin.journal_entry e ON e.id = l.entry_id
+     WHERE l.tenant_id = :tenant
+       AND e.status IN ('POSTED', 'REVERSED')
+       AND e.entry_date <= :end_date
+       AND (CAST(:start_date AS date) IS NULL OR e.entry_date >= CAST(:start_date AS date))
+     GROUP BY l.account_id
+)
+SELECT a.code, a.name, a.account_type,
+       COALESCE(mv.debit, 0)  AS debit,
+       COALESCE(mv.credit, 0) AS credit,
+       s.code, s.name, s.side, s.sort_order, s.statement,
+       COALESCE(s.is_retained_earnings, false), COALESCE(s.is_current_result, false)
+  FROM fin.account a
+  LEFT JOIN movement mv ON mv.account_id = a.id
+  LEFT JOIN fin.account_mapping m ON m.account_id = a.id AND m.tenant_id = a.tenant_id
+  LEFT JOIN fin.statement_section s ON s.id = m.section_id AND s.tenant_id = a.tenant_id
+ WHERE a.tenant_id = :tenant AND a.is_postable = true AND a.is_active = true
+ ORDER BY a.code
+"""
+
+
+def _load_movements(
+    session: Session, tenant_id: uuid.UUID, *, start: datetime.date | None, end: datetime.date
+) -> list[Movement]:
+    rows = session.execute(
+        text(_MOVEMENT_SQL),
+        {"tenant": str(tenant_id), "start_date": start, "end_date": end},
+    ).all()
+    return [
+        Movement(
+            account_code=code,
+            account_name=name,
+            account_type=account_type,
+            debit=Decimal(debit),
+            credit=Decimal(credit),
+            section_code=section_code,
+            section_name=section_name,
+            section_side=section_side,
+            sort_order=sort_order if sort_order is not None else 9999,
+            statement=statement,
+            is_retained_earnings=retained,
+            is_current_result=computed,
+        )
+        for (
+            code,
+            name,
+            account_type,
+            debit,
+            credit,
+            section_code,
+            section_name,
+            section_side,
+            sort_order,
+            statement,
+            retained,
+            computed,
+        ) in rows
+    ]
+
+
+def _computed_line(session: Session, tenant_id: uuid.UUID) -> tuple[str, str, str, int] | None:
+    section = session.scalar(
+        select(StatementSection).where(
+            StatementSection.tenant_id == tenant_id, StatementSection.is_current_result
+        )
+    )
+    if section is None:
+        return None
+    return (section.code, section.name, section.side, section.sort_order)
+
+
+def profit_and_loss(
+    tenant_id: uuid.UUID,
+    *,
+    start: datetime.date,
+    end: datetime.date,
+    currency: str = "BDT",
+) -> StatementOut:
+    if end < start:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
+    with tenant_session(tenant_id) as session:
+        movements = _load_movements(session, tenant_id, start=start, end=end)
+    return build_statement(
+        "PL",
+        movements,
+        currency=currency,
+        as_of=end,
+        period_start=start,
+        computed_section=None,
+    )
+
+
+def balance_sheet(tenant_id: uuid.UUID, *, as_of: datetime.date, currency: str = "BDT") -> StatementOut:
+    with tenant_session(tenant_id) as session:
+        movements = _load_movements(session, tenant_id, start=None, end=as_of)
+        computed = _computed_line(session, tenant_id)
+    return assert_balanced(
+        build_statement(
+            "BS",
+            movements,
+            currency=currency,
+            as_of=as_of,
+            computed_section=computed,
+        )
+    )
+
+
+# --------------------------------------------------------------------- period close
+CLOSE_STEPS = (
+    "PERIOD_OPEN",
+    "NO_DRAFT_ENTRIES",
+    "ALL_BALANCES_MAPPED",
+    "LEDGER_BALANCED",
+)
+
+
+def _draft_count(session: Session, tenant_id: uuid.UUID, period: object) -> int:
+    from app.finance.models import FiscalPeriod
+
+    assert isinstance(period, FiscalPeriod)
+    return int(
+        session.scalar(
+            text(
+                "SELECT count(*) FROM fin.journal_entry "
+                "WHERE tenant_id = :t AND status = 'DRAFT' AND entry_date BETWEEN :s AND :e"
+            ),
+            {"t": str(tenant_id), "s": period.starts_on, "e": period.ends_on},
+        )
+        or 0
+    )
+
+
+def run_close(
+    tenant_id: uuid.UUID,
+    period_id: uuid.UUID,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> CloseRunRead:
+    """Close a period through a recorded checklist.
+
+    A run that fails is still recorded and returned: the refusal *is* the evidence. The
+    period only locks when every step passes, and the run, its steps and the lock commit in
+    one transaction — there is no state where a period is closed without a checklist.
+    """
+    from app.finance.models import FiscalPeriod
+
+    with tenant_session(tenant_id) as session:
+        period = session.get(FiscalPeriod, period_id)
+        if period is None or period.tenant_id != tenant_id:
+            raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
+
+        run = CloseRun(
+            id=uuid7(),
+            tenant_id=tenant_id,
+            period_id=period.id,
+            status="STARTED",
+            started_by=actor.user_id,
+        )
+        session.add(run)
+        session.flush()
+
+        results: list[tuple[str, bool, str]] = []
+
+        briefs = _draft_count(session, tenant_id, period)
+        results.append(
+            ("PERIOD_OPEN", period.status == "OPEN", f"period {period.code} is {period.status.lower()}")
+        )
+        results.append(
+            (
+                "NO_DRAFT_ENTRIES",
+                briefs == 0,
+                f"{briefs} draft entr{'y' if briefs == 1 else 'ies'} in the period",
+            )
+        )
+
+        movements = _load_movements(session, tenant_id, start=period.starts_on, end=period.ends_on)
+        unmapped = _unmapped(movements)
+        results.append(
+            (
+                "ALL_BALANCES_MAPPED",
+                not unmapped,
+                "every account with a balance is mapped"
+                if not unmapped
+                else f"unmapped accounts: {', '.join(unmapped[:20])}",
+            )
+        )
+
+        totals = session.execute(
+            text(
+                "SELECT COALESCE(SUM(l.base_debit), 0), COALESCE(SUM(l.base_credit), 0) "
+                "FROM fin.journal_line l JOIN fin.journal_entry e ON e.id = l.entry_id "
+                "WHERE l.tenant_id = :t AND e.status IN ('POSTED', 'REVERSED') "
+                "AND e.entry_date BETWEEN :s AND :e"
+            ),
+            {"t": str(tenant_id), "s": period.starts_on, "e": period.ends_on},
+        ).one()
+        debit, credit = Decimal(totals[0]), Decimal(totals[1])
+        results.append(
+            (
+                "LEDGER_BALANCED",
+                debit == credit,
+                f"debits {debit} = credits {credit}"
+                if debit == credit
+                else f"debits {debit} <> credits {credit}",
+            )
+        )
+
+        assert [code for code, _, _ in results] == list(CLOSE_STEPS), "close checklist order drifted"
+
+        for code, passed, detail in results:
+            session.add(
+                CloseStep(
+                    id=uuid7(),
+                    tenant_id=tenant_id,
+                    run_id=run.id,
+                    code=code,
+                    status="PASSED" if passed else "FAILED",
+                    detail=detail[:500],
+                )
+            )
+
+        failed = [result for result in results if not result[1]]
+        now = datetime.datetime.now(datetime.UTC)
+        if failed:
+            run.status = "FAILED"
+            run.finished_at = now
+            run.failure_code = ErrorCode.FIN_CLOSE_BLOCKED.value
+            run.failure_detail = f"{failed[0][0]}: {failed[0][2]}"[:500]
+        else:
+            period.status = "CLOSED"
+            period.closed_at = now
+            period.closed_by = actor.user_id
+            run.status = "CLOSED"
+            run.finished_at = now
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.period.close" if not failed else "finance.period.close_refused",
+            entity_type="fin.close_run",
+            entity_id=run.id,
+            correlation_id=correlation_id,
+            detail={
+                "period": period.code,
+                "status": run.status,
+                "steps": {code: passed for code, passed, _ in results},
+            },
+        )
+        session.flush()
+        steps = list(
+            session.scalars(
+                select(CloseStep).where(CloseStep.run_id == run.id).order_by(CloseStep.checked_at)
+            )
+        )
+        payload = CloseRunRead.model_validate(run)
+        payload.steps = [CloseStepRead.model_validate(step) for step in steps]
+        return payload
+
+
+def post_closing_entries(
+    tenant_id: uuid.UUID,
+    *,
+    as_of: datetime.date,
+    actor: Principal,
+    description: str | None = None,
+    correlation_id: str | None = None,
+) -> JournalEntry:
+    """Zero every profit-and-loss account into retained earnings, in one posted entry."""
+    with tenant_session(tenant_id) as session:
+        movements = _load_movements(session, tenant_id, start=None, end=as_of)
+        pl_movements = [m for m in movements if m.moved and m.account_type in PL_TYPES]
+        if not pl_movements:
+            raise AppError(
+                ErrorCode.FIN_CLOSE_BLOCKED,
+                f"there are no profit-and-loss balances to close as of {as_of.isoformat()}",
+            )
+        target = session.scalar(
+            select(Account)
+            .join(AccountMapping, AccountMapping.account_id == Account.id)
+            .join(StatementSection, StatementSection.id == AccountMapping.section_id)
+            .where(
+                Account.tenant_id == tenant_id,
+                StatementSection.is_retained_earnings,
+            )
+        )
+        if target is None:
+            raise AppError(
+                ErrorCode.FIN_RETAINED_EARNINGS_MISSING,
+                "no account is mapped to a section flagged is_retained_earnings",
+            )
+
+    lines: list[dict[str, object]] = []
+    total_debit = Decimal("0")
+    total_credit = Decimal("0")
+    for movement in sorted(pl_movements, key=lambda m: m.account_code):
+        # zero the account: its debit becomes a credit and its credit becomes a debit
+        if movement.credit > 0:
+            lines.append({"account_code": movement.account_code, "debit": movement.credit})
+            total_debit += movement.credit
+        if movement.debit > 0:
+            lines.append({"account_code": movement.account_code, "credit": movement.debit})
+            total_credit += movement.debit
+
+    # The profit-and-loss lines already carry debits = original credits and credits = original
+    # debits. A net profit (credits exceed debits) is therefore a credit to retained earnings.
+    if total_debit > total_credit:
+        lines.append({"account_code": target.code, "credit": total_debit - total_credit})
+    elif total_credit > total_debit:
+        lines.append({"account_code": target.code, "debit": total_credit - total_debit})
+
+    from app.finance.schemas import JournalEntryCreate, JournalLineIn
+
+    cmd = JournalEntryCreate(
+        entry_date=as_of,
+        currency="BDT",
+        fx_rate=Decimal("1"),
+        description=(description or f"Year-end closing to retained earnings as of {as_of.isoformat()}")[:500],
+        source_type="CLOSING",
+        idempotency_key=f"closing:{as_of.isoformat()}",
+        lines=[JournalLineIn(**line) for line in lines],  # type: ignore[arg-type]
+    )
+    return ledger.post_entry(tenant_id, cmd, actor=actor, correlation_id=correlation_id)
+
+
+def _detach(session: Session, obj: object) -> None:
+    session.refresh(obj)
+    session.expunge(obj)
+
+
+# ------------------------------------------------------------------ opening balances
+def _import_payload(session: Session, batch: ImportBatch) -> ImportRead:
+    rows = list(
+        session.scalars(select(ImportRow).where(ImportRow.batch_id == batch.id).order_by(ImportRow.row_no))
+    )
+    payload = ImportRead.model_validate(batch)
+    payload.rows = [ImportRowRead.model_validate(row) for row in rows]
+    return payload
+
+
+def stage_import(
+    tenant_id: uuid.UUID, cmd: ImportCreate, *, actor: Principal, correlation_id: str | None = None
+) -> ImportRead:
+    """Record an opening-balance batch and validate it. Nothing posts here.
+
+    A rejected batch is **stored**, not discarded: the operator needs to see what was refused
+    and why, and an auditor needs to know it was attempted.
+    """
+    total_debit = sum((row.debit for row in cmd.rows), Decimal("0"))
+    total_credit = sum((row.credit for row in cmd.rows), Decimal("0"))
+
+    failure: AppError | None = None
+    detail: str | None = None
+
+    with tenant_session(tenant_id) as session:
+        batch = ImportBatch(
+            id=uuid7(),
+            tenant_id=tenant_id,
+            kind="OPENING",
+            status="STAGED",
+            entry_date=cmd.entry_date,
+            currency=cmd.currency,
+            row_count=len(cmd.rows),
+            total_debit=total_debit,
+            total_credit=total_credit,
+            created_by=actor.user_id,
+        )
+        session.add(batch)
+        session.flush()
+
+        for index, row in enumerate(cmd.rows, start=1):
+            session.add(
+                ImportRow(
+                    id=uuid7(),
+                    tenant_id=tenant_id,
+                    batch_id=batch.id,
+                    row_no=index,
+                    account_code=row.account_code,
+                    debit=row.debit,
+                    credit=row.credit,
+                    memo=row.memo,
+                )
+            )
+
+        codes = {row.account_code for row in cmd.rows}
+        accounts = {
+            a.code: a
+            for a in session.scalars(
+                select(Account).where(Account.tenant_id == tenant_id, Account.code.in_(codes))
+            )
+        }
+        unknown = sorted(codes - set(accounts))
+        if unknown:
+            failure = AppError(
+                ErrorCode.FIN_ACCOUNT_UNKNOWN,
+                f"unknown account code(s): {', '.join(unknown[:20])}",
+            )
+        elif total_debit != total_credit:
+            failure = AppError(
+                ErrorCode.FIN_IMPORT_UNBALANCED,
+                f"debits {total_debit} do not equal credits {total_credit} — an opening batch must balance",
+                extra={"total_debit": str(total_debit), "total_credit": str(total_credit)},
+            )
+        else:
+            not_postable = sorted(code for code, account in accounts.items() if not account.is_postable)
+            if not_postable:
+                failure = AppError(
+                    ErrorCode.FIN_ACCOUNT_NOT_POSTABLE,
+                    f"summary account(s) cannot receive an opening balance: {', '.join(not_postable[:20])}",
+                )
+            else:
+                try:
+                    ledger._find_period(session, tenant_id, cmd.entry_date)  # noqa: SLF001
+                except AppError as exc:
+                    failure = exc
+
+        if failure is not None:
+            detail = failure.detail
+            batch.status = "REJECTED"
+            batch.failure_detail = detail[:500]
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.import.stage",
+            entity_type="fin.import_batch",
+            entity_id=batch.id,
+            correlation_id=correlation_id,
+            detail={
+                "status": batch.status,
+                "rows": len(cmd.rows),
+                "total_debit": str(total_debit),
+                "total_credit": str(total_credit),
+                "failure": detail,
+            },
+        )
+        payload = _import_payload(session, batch)
+
+    if failure is not None:
+        failure.extra = {**failure.extra, "batch_id": str(payload.id)}
+        raise failure
+    return payload
+
+
+def post_import(
+    tenant_id: uuid.UUID, batch_id: uuid.UUID, *, actor: Principal, correlation_id: str | None = None
+) -> ImportRead:
+    """Post a staged batch through the ordinary engine, then mark it posted.
+
+    Two transactions on purpose: the entry exists before the batch records that it does, and
+    the batch's idempotency key makes a retry converge on the same entry rather than posting
+    the opening balances twice.
+    """
+    with tenant_session(tenant_id) as session:
+        batch = session.get(ImportBatch, batch_id)
+        if batch is None or batch.tenant_id != tenant_id:
+            raise AppError(ErrorCode.CONFLICT, "import batch does not exist")
+        if batch.status == "POSTED":
+            raise AppError(
+                ErrorCode.FIN_IMPORT_ALREADY_POSTED,
+                "this batch has already been posted; reverse the entry instead",
+                extra={"entry_id": str(batch.entry_id)},
+            )
+        if batch.status == "REJECTED":
+            raise AppError(
+                ErrorCode.FIN_IMPORT_UNBALANCED,
+                f"this batch was rejected at validation: {batch.failure_detail}",
+            )
+        rows = [
+            ImportRowRead.model_validate(row)
+            for row in session.scalars(
+                select(ImportRow).where(ImportRow.batch_id == batch.id).order_by(ImportRow.row_no)
+            )
+        ]
+        entry_date = batch.entry_date
+        currency = batch.currency
+
+    from app.finance.schemas import JournalEntryCreate, JournalLineIn
+
+    cmd = JournalEntryCreate(
+        entry_date=entry_date,
+        currency=currency,
+        fx_rate=Decimal("1"),
+        description=f"Opening balances (import {batch_id})"[:500],
+        source_type="OPENING",
+        idempotency_key=f"opening-import:{batch_id}",
+        lines=[
+            JournalLineIn(account_code=row.account_code, debit=row.debit, credit=row.credit, memo=row.memo)
+            for row in rows
+        ],
+    )
+    entry = ledger.post_entry(tenant_id, cmd, actor=actor, correlation_id=correlation_id)
+
+    with tenant_session(tenant_id) as session:
+        batch = session.get(ImportBatch, batch_id)
+        assert batch is not None
+        batch.status = "POSTED"
+        batch.entry_id = entry.id
+        batch.posted_at = datetime.datetime.now(datetime.UTC)
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.import.post",
+            entity_type="fin.import_batch",
+            entity_id=batch.id,
+            correlation_id=correlation_id,
+            detail={"entry_no": entry.entry_no, "rows": batch.row_count},
+        )
+        session.flush()
+        return _import_payload(session, batch)
+
+
+def list_imports(tenant_id: uuid.UUID) -> list[ImportRead]:
+    with tenant_session(tenant_id) as session:
+        batches = list(
+            session.scalars(
+                select(ImportBatch)
+                .where(ImportBatch.tenant_id == tenant_id)
+                .order_by(ImportBatch.created_at.desc())
+            )
+        )
+        return [_import_payload(session, batch) for batch in batches]
