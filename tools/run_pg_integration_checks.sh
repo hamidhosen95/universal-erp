@@ -133,6 +133,20 @@ PYCODE
   cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_ar_documents.py -v --no-header -o addopts=""
 } >"$FINDIR/integration_ar_documents.txt" 2>&1
 
+{
+  echo "# payables (epic E06)"
+  echo "## engine"
+  "$PY" - <<'PYCODE'
+from sqlalchemy import create_engine, text
+import os
+engine = create_engine(os.environ["ERP_TEST_DATABASE_ADMIN_URL"], future=True)
+with engine.connect() as conn:
+    print(conn.execute(text("select version()")).scalar())
+PYCODE
+  echo
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_ap_documents.py -v --no-header -o addopts=""
+} >"$FINDIR/integration_ap_documents.txt" 2>&1
+
 "$PY" - "$PGDATA" <<'PYCODE' >/dev/null 2>&1
 import pathlib, subprocess, sys
 import pgserver
@@ -147,6 +161,7 @@ tail -2 "$FINDIR/integration_statements_and_close.txt"
 tail -2 "$FINDIR/integration_analytics_and_drilldown.txt"
 tail -2 "$FINDIR/integration_notes_and_package.txt"
 tail -2 "$FINDIR/integration_ar_documents.txt"
+tail -2 "$FINDIR/integration_ap_documents.txt"
 echo
 if [ $STATUS -eq 0 ]; then echo "RESULT: PASS -> evidence/platform/integration_pg16.txt (+ evidence/finance/)"
 else echo "RESULT: FAIL -> evidence/platform/integration_pg16.txt"; fi
