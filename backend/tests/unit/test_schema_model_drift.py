@@ -23,6 +23,11 @@ from app.platform.identity.models import (
 )
 from app.finance.models import (
     Account,
+    ArAging,
+    ArAllocation,
+    ArControl,
+    ArDocument,
+    ArLine,
     AccountMapping,
     CloseRun,
     CloseStep,
@@ -33,6 +38,7 @@ from app.finance.models import (
     JournalLine,
     Note,
     NoteSection,
+    Party,
     RdProject,
     StatementSection,
 )
@@ -107,6 +113,12 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("fin", ImportRow),
         ("fin", Note),
         ("fin", NoteSection),
+        ("fin", Party),
+        ("fin", ArControl),
+        ("fin", ArAging),
+        ("fin", ArDocument),
+        ("fin", ArLine),
+        ("fin", ArAllocation),
     ],
 )
 def test_orm_matches_sql(schema: str, model: type) -> None:

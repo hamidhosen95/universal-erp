@@ -7,6 +7,7 @@ import uuid
 from decimal import Decimal
 
 from sqlalchemy import (
+    ARRAY,
     BigInteger,
     Boolean,
     Date,
@@ -295,6 +296,132 @@ class NoteSection(Base):
     )
     section_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("fin.statement_section.id"), primary_key=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
+class Party(Base):
+    """A customer or supplier (epic E05) — the bounded slice of the party master AR needs."""
+
+    __tablename__ = "party"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    code: Mapped[str] = mapped_column(String)
+    name: Mapped[str] = mapped_column(String)
+    party_type: Mapped[str] = mapped_column(String)
+    payment_terms_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tax_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    email: Mapped[str | None] = mapped_column(String, nullable=True)
+    phone: Mapped[str | None] = mapped_column(String, nullable=True)
+    memo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ArControl(Base):
+    """The declared receivables/payables control account — never inferred from a code prefix."""
+
+    __tablename__ = "ar_control"
+    __table_args__ = {"schema": "fin"}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    party_type: Mapped[str] = mapped_column(String, primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.account.id"))
+    declared_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    declared_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
+class ArAging(Base):
+    """Tenant-owned aging bucket edges, e.g. {0,31,61,91}."""
+
+    __tablename__ = "ar_aging"
+    __table_args__ = {"schema": "fin"}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    edges: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
+class ArDocument(Base):
+    """An invoice, credit note or debit note: a document that posts one journal and opens one item."""
+
+    __tablename__ = "ar_document"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    document_no: Mapped[str] = mapped_column(String)
+    document_type: Mapped[str] = mapped_column(String)
+    party_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.party.id"))
+    document_date: Mapped[datetime.date] = mapped_column(Date)
+    due_date: Mapped[datetime.date] = mapped_column(Date)
+    currency: Mapped[str] = mapped_column(String(3))
+    control_account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.account.id"))
+    tax_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.account.id"), nullable=True
+    )
+    subtotal: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    tax_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    total_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    open_amount: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
+    status: Mapped[str] = mapped_column(String, default="DRAFT")
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"), nullable=True
+    )
+    memo: Mapped[str | None] = mapped_column(Text, nullable=True)
+    posted_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    posted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class ArLine(Base):
+    """One income line of a receivable document."""
+
+    __tablename__ = "ar_line"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.ar_document.id"))
+    line_no: Mapped[int] = mapped_column(Integer)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.account.id"))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+
+
+class ArAllocation(Base):
+    """A receipt, write-off or credit note applied to an open document."""
+
+    __tablename__ = "ar_allocation"
+    __table_args__ = {"schema": "fin"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    document_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.ar_document.id"))
+    source_document_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.ar_document.id"), nullable=True
+    )
+    party_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.party.id"))
+    kind: Mapped[str] = mapped_column(String)
+    allocated_on: Mapped[datetime.date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    reference: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"), nullable=True
     )
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)

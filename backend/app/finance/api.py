@@ -13,10 +13,25 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
+from app.finance import ar as ar_api
 from app.finance import notes as notes_api
 from app.finance import reporting, service
 from app.finance.schemas import (
     AccountCreate,
+    AgingBucketOut,
+    AgingRead,
+    AgingReportOut,
+    AgingSet,
+    ArAllocationCreate,
+    ArAllocationRead,
+    ArControlRead,
+    ArControlSet,
+    ArDocumentCreate,
+    ArDocumentRead,
+    ArReconciliationOut,
+    PartyCreate,
+    PartyRead,
+    PartyUpdate,
     AccountLedgerOut,
     AccountRead,
     CashFlagUpdate,
@@ -629,3 +644,225 @@ def post_import(
     return reporting.post_import(
         principal.tenant_id, batch_id, actor=principal, correlation_id=correlation_of(request)
     )
+
+
+# ============================================================ parties and receivables (E05)
+@router.get("/parties", response_model=list[PartyRead], summary="Parties (customers and suppliers)")
+def list_parties(
+    principal: Annotated[Principal, Depends(require_permission(Permission.PARTY_READ))],
+    party_type: Annotated[str | None, Query(pattern="^(CUSTOMER|SUPPLIER)$")] = None,
+    include_retired: bool = False,
+) -> list[PartyRead]:
+    assert principal.tenant_id is not None
+    return ar_api.list_parties(principal.tenant_id, party_type=party_type, include_retired=include_retired)
+
+
+@router.post(
+    "/parties",
+    response_model=PartyRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a party (human-only)",
+)
+def create_party(
+    cmd: PartyCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.PARTY_MANAGE))],
+) -> PartyRead:
+    assert principal.tenant_id is not None
+    return ar_api.create_party(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.patch(
+    "/parties/{code}",
+    response_model=PartyRead,
+    summary="Amend or retire a party (human-only)",
+)
+def update_party(
+    cmd: PartyUpdate,
+    request: Request,
+    code: Annotated[str, Path(pattern=r"^[A-Z0-9][A-Z0-9-]{1,19}$")],
+    principal: Annotated[Principal, Depends(require_permission(Permission.PARTY_MANAGE))],
+) -> PartyRead:
+    assert principal.tenant_id is not None
+    return ar_api.update_party(
+        principal.tenant_id, code, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.get("/ar/control", response_model=ArControlRead, summary="The declared control account")
+def get_ar_control(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
+    party_type: Annotated[str, Query(pattern="^(CUSTOMER|SUPPLIER)$")] = "CUSTOMER",
+) -> ArControlRead:
+    assert principal.tenant_id is not None
+    return ar_api.get_control(principal.tenant_id, party_type=party_type)
+
+
+@router.put(
+    "/ar/control",
+    response_model=ArControlRead,
+    summary="Declare the control account (human-only, never inferred)",
+)
+def set_ar_control(
+    cmd: ArControlSet,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_MANAGE))],
+) -> ArControlRead:
+    assert principal.tenant_id is not None
+    return ar_api.set_control(
+        principal.tenant_id,
+        party_type=cmd.party_type,
+        account_code=cmd.account_code,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+
+
+@router.get("/ar/buckets", response_model=AgingRead, summary="Aging bucket edges (tenant data)")
+def get_ar_buckets(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
+) -> AgingRead:
+    assert principal.tenant_id is not None
+    buckets = ar_api.get_aging(principal.tenant_id)
+    return AgingRead(edges=[b.from_days for b in buckets], buckets=buckets)
+
+
+@router.put(
+    "/ar/buckets",
+    response_model=list[AgingBucketOut],
+    summary="Set aging bucket edges (human-only)",
+)
+def set_ar_buckets(
+    cmd: AgingSet,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_MANAGE))],
+) -> list[AgingBucketOut]:
+    assert principal.tenant_id is not None
+    return ar_api.set_aging(
+        principal.tenant_id, cmd.edges, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.post(
+    "/ar/documents",
+    response_model=ArDocumentRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an invoice, credit note or debit note",
+)
+def create_ar_document(
+    cmd: ArDocumentCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_DRAFT))],
+) -> ArDocumentRead:
+    assert principal.tenant_id is not None
+    ensure_permission(principal, Permission.AR_POST if cmd.post else Permission.AR_DRAFT, request)
+    return ar_api.create_document(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.get("/ar/documents", response_model=list[ArDocumentRead], summary="Receivable documents")
+def list_ar_documents(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
+    party_code: str | None = None,
+    document_status: Annotated[str | None, Query(alias="status", pattern="^(DRAFT|POSTED)$")] = None,
+    document_type: Annotated[str | None, Query(pattern="^(INVOICE|CREDIT_NOTE|DEBIT_NOTE)$")] = None,
+    open_only: bool = False,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> list[ArDocumentRead]:
+    assert principal.tenant_id is not None
+    return ar_api.list_documents(
+        principal.tenant_id,
+        party_code=party_code,
+        status=document_status,
+        document_type=document_type,
+        open_only=open_only,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.put(
+    "/ar/documents/{document_id}",
+    response_model=ArDocumentRead,
+    summary="Replace the contents of a draft document",
+)
+def update_ar_document(
+    document_id: uuid.UUID,
+    cmd: ArDocumentCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_DRAFT))],
+) -> ArDocumentRead:
+    assert principal.tenant_id is not None
+    ensure_permission(principal, Permission.AR_POST if cmd.post else Permission.AR_DRAFT, request)
+    return ar_api.update_document(
+        principal.tenant_id,
+        document_id,
+        cmd,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+
+
+@router.get("/ar/documents/{document_id}", response_model=ArDocumentRead, summary="One document")
+def read_ar_document(
+    document_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
+) -> ArDocumentRead:
+    assert principal.tenant_id is not None
+    return ar_api.get_document(principal.tenant_id, document_id)
+
+
+@router.post(
+    "/ar/documents/{document_id}/post",
+    response_model=ArDocumentRead,
+    summary="Post a document to the ledger (human-only)",
+)
+def post_ar_document(
+    document_id: uuid.UUID,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_POST))],
+) -> ArDocumentRead:
+    assert principal.tenant_id is not None
+    return ar_api.post_document(
+        principal.tenant_id, document_id, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.post(
+    "/ar/allocations",
+    response_model=ArAllocationRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Settle a document with a receipt, write-off or credit note (human-only)",
+)
+def create_ar_allocation(
+    cmd: ArAllocationCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_SETTLE))],
+) -> ArAllocationRead:
+    assert principal.tenant_id is not None
+    return ar_api.allocate(principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request))
+
+
+@router.get("/ar/aging", response_model=AgingReportOut, summary="Aging report (refuses on mismatch)")
+def ar_aging(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
+    as_of: datetime.date | None = None,
+) -> AgingReportOut:
+    assert principal.tenant_id is not None
+    return ar_api.aging_report(principal.tenant_id, as_of or datetime.date.today())
+
+
+@router.get(
+    "/ar/reconciliation",
+    response_model=ArReconciliationOut,
+    summary="Subledger against ledger",
+)
+def ar_reconciliation(
+    principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
+) -> ArReconciliationOut:
+    assert principal.tenant_id is not None
+    return ar_api.reconciliation(principal.tenant_id)

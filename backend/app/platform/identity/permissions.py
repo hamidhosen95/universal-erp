@@ -32,6 +32,14 @@ class Permission(StrEnum):
     PERIOD_MANAGE = "finance.period.manage"
     PERIOD_CLOSE = "finance.period.close"
     RD_PROJECT_MANAGE = "finance.rd_project.manage"
+    # --- parties and receivables (epic E05) ------------------------------
+    PARTY_READ = "finance.party.read"
+    PARTY_MANAGE = "finance.party.manage"
+    AR_READ = "finance.ar.read"
+    AR_DRAFT = "finance.ar.draft"
+    AR_POST = "finance.ar.post"
+    AR_SETTLE = "finance.ar.settle"
+    AR_MANAGE = "finance.ar.manage"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -51,6 +59,12 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         Permission.PERIOD_MANAGE,
         Permission.PERIOD_CLOSE,
         Permission.RD_PROJECT_MANAGE,
+        Permission.PARTY_MANAGE,
+        # ADR-0008 for receivables: a machine may draft an invoice, only a human may post it
+        # or settle it against a receipt.
+        Permission.AR_POST,
+        Permission.AR_SETTLE,
+        Permission.AR_MANAGE,
     }
 )
 
@@ -72,6 +86,8 @@ SYSTEM_ROLES: dict[str, tuple[str, frozenset[Permission]]] = {
                 Permission.ROLE_READ,
                 Permission.ACCOUNT_READ,
                 Permission.ENTRY_READ,
+                Permission.PARTY_READ,
+                Permission.AR_READ,
             }
         ),
     ),

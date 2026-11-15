@@ -1,0 +1,53 @@
+## migration chain on an empty database (alembic upgrade head)
+date: 2026-11-15T06:16:53Z
+
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## revision history
+ version_num 
+-------------
+ 0007
+(1 row)
+
+## receivables tables: RLS enabled + forced and policy count
+     table     | rls_enabled | rls_forced | policies 
+---------------+-------------+------------+----------
+ ar_aging      | t           | t          |        1
+ ar_allocation | t           | t          |        1
+ ar_control    | t           | t          |        1
+ ar_document   | t           | t          |        1
+ ar_line       | t           | t          |        1
+ party         | t           | t          |        1
+(6 rows)
+
+## grants to the runtime role
+  table_name   |         privileges          
+---------------+-----------------------------
+ ar_aging      | DELETE,INSERT,SELECT,UPDATE
+ ar_allocation | INSERT,SELECT
+ ar_control    | DELETE,INSERT,SELECT,UPDATE
+ ar_document   | INSERT,SELECT,UPDATE
+ ar_line       | DELETE,INSERT,SELECT
+ party         | INSERT,SELECT,UPDATE
+(6 rows)
+
+## guards
+     table     |           trigger           
+---------------+-----------------------------
+ ar_allocation | trg_ar_allocation_apply
+ ar_allocation | trg_ar_allocation_immutable
+ ar_allocation | trg_ar_allocation_valid
+ ar_control    | trg_ar_control_distinct
+ ar_control    | trg_ar_control_valid
+ ar_document   | trg_ar_document_immutable
+ ar_document   | trg_ar_document_postable
+ ar_document   | trg_ar_document_touch
+ ar_line       | trg_ar_line_valid
+ party         | trg_party_touch
+(10 rows)
+
+## downgrade guard (0007 refuses without ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1)
+  File "/home/user/universal-erp/backend/migrations/versions/0007_receivables.py", line 36, in downgrade
+    raise RuntimeError(
+RuntimeError: Downgrade 0007 destroys the party master, the receivables documents and their allocations. Set ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1 and take a verified backup first.

@@ -28,3 +28,15 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('finance.period.close',      'finance', 'Close a fiscal period',                               true),
     ('finance.rd_project.manage', 'finance', 'Create and close R&D projects',                     true)
 ON CONFLICT (code) DO NOTHING;
+
+-- Parties and receivables (epic E05). The AI boundary again, one level down: an AI actor may
+-- read parties and draft an invoice, and may never post one or settle one with a receipt.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('finance.party.read',        'finance', 'Read the party master',                             false),
+    ('finance.party.manage',      'finance', 'Create, amend and retire parties',                    true),
+    ('finance.ar.read',           'finance', 'Read receivable documents, aging and reconciliation', false),
+    ('finance.ar.draft',          'finance', 'Create and edit draft invoices and credit notes',      false),
+    ('finance.ar.post',           'finance', 'Post a receivable document to the ledger',             true),
+    ('finance.ar.settle',         'finance', 'Allocate a receipt, write-off or credit note',         true),
+    ('finance.ar.manage',         'finance', 'Declare the control account and the aging buckets',     true)
+ON CONFLICT (code) DO NOTHING;

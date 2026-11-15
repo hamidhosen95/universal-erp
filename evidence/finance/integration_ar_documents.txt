@@ -1,0 +1,49 @@
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 35 items
+
+tests/integration/test_ar_documents.py::test_an_invoice_posts_one_balanced_journal_through_the_engine PASSED [  2%]
+tests/integration/test_ar_documents.py::test_the_invoice_then_reaches_the_statements PASSED [  5%]
+tests/integration/test_ar_documents.py::test_the_due_date_comes_from_the_partys_terms PASSED [  8%]
+tests/integration/test_ar_documents.py::test_a_party_without_terms_must_be_invoiced_with_an_explicit_due_date PASSED [ 11%]
+tests/integration/test_ar_documents.py::test_a_posted_document_cannot_be_edited PASSED [ 14%]
+tests/integration/test_ar_documents.py::test_a_posted_document_cannot_be_posted_twice PASSED [ 17%]
+tests/integration/test_ar_documents.py::test_a_draft_can_be_replaced_and_then_posted PASSED [ 20%]
+tests/integration/test_ar_documents.py::test_a_document_is_never_deleted PASSED [ 22%]
+tests/integration/test_ar_documents.py::test_a_duplicate_document_number_is_refused PASSED [ 25%]
+tests/integration/test_ar_documents.py::test_posting_into_a_period_that_does_not_exist_is_refused PASSED [ 28%]
+tests/integration/test_ar_documents.py::test_posting_into_a_closed_period_is_refused PASSED [ 31%]
+tests/integration/test_ar_documents.py::test_without_a_declared_control_account_no_invoice_can_be_created PASSED [ 34%]
+tests/integration/test_ar_documents.py::test_the_control_account_must_be_an_asset PASSED [ 37%]
+tests/integration/test_ar_documents.py::test_the_declaration_cannot_move_under_posted_documents PASSED [ 40%]
+tests/integration/test_ar_documents.py::test_a_document_may_not_name_another_control_account PASSED [ 42%]
+tests/integration/test_ar_documents.py::test_a_supplier_cannot_carry_a_receivable PASSED [ 45%]
+tests/integration/test_ar_documents.py::test_a_retired_party_takes_no_new_documents PASSED [ 48%]
+tests/integration/test_ar_documents.py::test_a_foreign_currency_invoice_is_refused_not_translated PASSED [ 51%]
+tests/integration/test_ar_documents.py::test_an_invoice_line_must_post_to_an_income_account PASSED [ 54%]
+tests/integration/test_ar_documents.py::test_a_party_cannot_be_deleted_only_retired PASSED [ 57%]
+tests/integration/test_ar_documents.py::test_a_receipt_settles_the_document_and_posts_cash PASSED [ 60%]
+tests/integration/test_ar_documents.py::test_a_receipt_cannot_overshoot_the_open_amount PASSED [ 62%]
+tests/integration/test_ar_documents.py::test_a_credit_note_opens_negatively_and_settles_without_a_journal PASSED [ 65%]
+tests/integration/test_ar_documents.py::test_a_credit_note_cannot_be_applied_beyond_its_remaining_credit PASSED [ 68%]
+tests/integration/test_ar_documents.py::test_a_credit_note_cannot_be_settled_against_itself PASSED [ 71%]
+tests/integration/test_ar_documents.py::test_a_credit_note_cannot_settle_another_partys_invoice PASSED [ 74%]
+tests/integration/test_ar_documents.py::test_a_write_off_charges_an_expense PASSED [ 77%]
+tests/integration/test_ar_documents.py::test_an_allocation_is_never_editable PASSED [ 80%]
+tests/integration/test_ar_documents.py::test_a_draft_cannot_be_settled PASSED [ 82%]
+tests/integration/test_ar_documents.py::test_the_aging_report_buckets_by_due_date PASSED [ 85%]
+tests/integration/test_ar_documents.py::test_the_aging_report_refuses_when_the_ledger_and_subledger_disagree PASSED [ 88%]
+tests/integration/test_ar_documents.py::test_no_aging_buckets_means_no_aging_report PASSED [ 91%]
+tests/integration/test_ar_documents.py::test_the_reconciliation_reports_both_figures_and_the_counts PASSED [ 94%]
+tests/integration/test_ar_documents.py::test_a_settled_document_still_reconciles_after_the_credit_note_is_applied PASSED [ 97%]
+tests/integration/test_ar_documents.py::test_documents_do_not_cross_tenants PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 35 passed, 1 warning in 6.24s =========================

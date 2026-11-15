@@ -460,6 +460,26 @@ Grants: `fin.note` gets `SELECT, INSERT, UPDATE` — **no `DELETE`**, because wi
 `is_active = false` and a printed note is history. `fin.note_section` also gets `DELETE`, because
 a note's scope is configuration, exactly like the account mapping.
 
+### 4.11 As implemented in E05 (`backend/sql/90_finance_ar.sql`)
+
+Six tables, all tenant-scoped, all RLS-enabled **and** forced, all with a policy:
+
+| Table | Key | Holds | Guards |
+|---|---|---|---|
+| `fin.party` | `id`; unique `(tenant_id, code)` | Code, name, `CUSTOMER`/`SUPPLIER`, optional `payment_terms_days`, tax id, contact fields, `is_active` | `party_code_chk`, `party_type_chk`, `party_terms_chk` (0–365); no `DELETE` grant — retirement is `is_active = false` |
+| `fin.ar_control` | `(tenant_id, party_type)` | The **declared** control account | `assert_ar_control_valid` (postable, active, right side of the balance sheet), `assert_ar_control_distinct` (one account cannot be both) |
+| `fin.ar_aging` | `tenant_id` | Bucket edges as `integer[]` | `assert_aging_edges()` — starts at 0, strictly increasing, ≤ 12 edges, 0–3650 days |
+| `fin.ar_document` | `id`; unique `(tenant_id, document_type, document_no)` | Type, party, dates, currency, control account, tax account, `subtotal`/`tax_amount`/`total_amount`, signed `open_amount`, status, `entry_id` | `assert_ar_document_postable` (declared control account, customer, active, tenant currency, lines sum to the subtotal), `guard_ar_document_immutable` (posted = frozen; `open_amount` is the only field that moves), `touch_versioned` |
+| `fin.ar_line` | `(document_id, line_no)` | Income account, description, amount | `assert_ar_line_valid` (same tenant, active, postable, `INCOME`), draft-only |
+| `fin.ar_allocation` | `id` | Document, optional source credit note, party, kind, date, amount, journal, reference | `assert_ar_allocation_valid` (posted target, same party, no overshoot, journal required except for a set-off), `apply_ar_allocation` (recomputes both open amounts), `guard_ar_allocation_immutable`; `INSERT, SELECT` only |
+
+The **open item is the document**: `open_amount` lives on `fin.ar_document` (signed — positive
+while the customer owes, negative while a credit note is unapplied) instead of in a separate
+`subledger_item` table, so there is exactly one place where "how much is still owed" can be wrong.
+This supersedes the sketch in §4.5, whose reconciliation joined `code LIKE '1103%'`; the
+reconciliation now uses `fin.ar_control`.
+
+
 ## 5. Platform tables (abridged)
 
 | Table | Notes |
