@@ -1,4 +1,4 @@
-# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports) and E04c (equity, cash flow, drill-down)
+# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports), E04c (equity, cash flow, drill-down) and E04d (notes, schedules, package)
 
 Everything in this directory is **raw captured output**. Nothing is written by hand; each file
 is the complete stdout of the command named in the table below, captured on 14 November 2026.
@@ -7,7 +7,7 @@ is the complete stdout of the command named in the table below, captured on 14 N
 |---|---|---|---|
 | `ledger_invariants.txt` | `node rls_finance.test.mjs` (`tools/run_platform_checks.sh`) | PostgreSQL **18.6** (PGlite, WASM) | **44 assertions, all PASS** |
 | `ledger_negative_controls.txt` | `node rls_finance_control.test.mjs` | PostgreSQL **18.6** (PGlite, WASM) | **11 assertions** — each guard is proven load-bearing |
-| `pytest_accounting.txt` | `pytest tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/unit/test_schema_model_drift.py` | none (no database) | **130 passed** |
+| `pytest_accounting.txt` | `pytest tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/unit/test_notes_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/unit/test_schema_model_drift.py` | none (no database) | **150 passed** |
 | `integration_accounting_core.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **23 passed** |
 | `reporting_invariants.txt` | `node rls_reporting.test.mjs` | PostgreSQL **18.6** (PGlite) | **39 assertions, all PASS** |
 | `reporting_negative_controls.txt` | `node rls_reporting_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **12 assertions** — each reporting guard is proven load-bearing |
@@ -16,6 +16,10 @@ is the complete stdout of the command named in the table below, captured on 14 N
 | `analytics_negative_controls.txt` | `node rls_analytics_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **19 assertions** — each new guard is proven load-bearing |
 | `integration_analytics_and_drilldown.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **11 passed** |
 | `migration_0005.txt` | `alembic upgrade head` on an empty database | PostgreSQL **16.2** | **0001 → 0005**, three columns and three indexes |
+| `notes_invariants.txt` | `node rls_notes.test.mjs` | PostgreSQL **18.6** (PGlite) | **23 assertions, all PASS** |
+| `notes_negative_controls.txt` | `node rls_notes_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **16 assertions** — each note guard is proven load-bearing |
+| `integration_notes_and_package.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **17 passed** |
+| `migration_0006.txt` | `alembic upgrade head` on an empty database | PostgreSQL **16.2** | **0001 → 0006**, notes tables RLS-forced, no `DELETE` on `fin.note` |
 
 ## What is proven, and how
 
@@ -46,6 +50,12 @@ The exact PASS line is in the files above.
 | **A closing entry closes one period** | `closes_period_id` + `entry_closing_target_chk` + unique `closing_entry_one_per_period`; the entry is dated the period end | `…::test_closing_one_period_does_not_close_another` (defect D-19), `…::test_a_closing_entry_must_name_its_period`; `analytics_negative_controls.txt` controls D and E |
 | **Every amount drills down** | `reporting.account_ledger` reads the posted lines of one account; its closing balance equals the statement line | `…::test_drilldown_shows_the_entries_behind_a_statement_line` (report and drill-down compared) |
 | **Comparatives are validated too** | the comparison column runs through the same engine and the same refusals | `pytest_accounting.txt::test_comparatives_*`; `…::test_comparatives_put_two_periods_side_by_side` |
+| **A note is the tenant's own words** | no disclosure text exists in the product; `note_body_chk` refuses an empty policy note | `integration_notes_and_package.txt::test_a_policy_note_carries_the_tenants_own_words`; `notes_invariants.txt::a policy note without text is refused`; control C |
+| **A schedule agrees with its statement** | `notes._LEDGER_SQL` aggregates the posted lines independently of the statement engine; disagreement refuses with `FIN-NOTE-SCHEDULE-MISMATCH` | `pytest_accounting.txt` (schedule maths, both directions); `integration_notes_and_package.txt::test_a_schedule_is_the_accounts_behind_a_caption_and_it_ties` |
+| **A note explains one statement's caption** | `fin.assert_note_section_valid` refuses cross-tenant, cross-statement, computed-line, duplicate-schedule and retired-note links | `notes_invariants.txt` (five refusals); control A |
+| **A schedule cannot be emptied** | `fin.guard_note_sections` | `notes_invariants.txt`; control B |
+| **A printed note is history** | `fin.note` has no `DELETE` grant; withdrawal is `is_active = false` | `notes_invariants.txt::a note can never be deleted outright`; `…::test_a_note_is_retired_not_deleted` |
+| **An incomplete set says so** | `NotesCoverageOut` names the captions with a balance and no note; the package reports `complete` | `integration_notes_and_package.txt::test_coverage_says_which_captions_are_still_unexplained`, `…::test_the_package_reports_an_incomplete_set_instead_of_hiding_it` |
 
 ## Negative controls — why the guards matter
 

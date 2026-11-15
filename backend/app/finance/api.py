@@ -13,6 +13,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 
+from app.finance import notes as notes_api
 from app.finance import reporting, service
 from app.finance.schemas import (
     AccountCreate,
@@ -30,6 +31,10 @@ from app.finance.schemas import (
     JournalLineRead,
     MappingRead,
     MappingSet,
+    NoteCreate,
+    NoteRead,
+    NotesOut,
+    NoteUpdate,
     PeriodCreate,
     PeriodRead,
     RdProjectCreate,
@@ -38,6 +43,7 @@ from app.finance.schemas import (
     SectionRead,
     SectionUpdate,
     StatementOut,
+    StatementPackageOut,
     TrialBalance,
 )
 from app.platform.api.deps import correlation_of, ensure_permission, require_permission
@@ -404,9 +410,10 @@ def profit_and_loss(
     prior_end: Annotated[datetime.date | None, Query(description="comparison period end")] = None,
 ) -> StatementOut:
     assert principal.tenant_id is not None
-    return reporting.profit_and_loss(
+    statement = reporting.profit_and_loss(
         principal.tenant_id, start=start, end=end, prior_start=prior_start, prior_end=prior_end
     )
+    return notes_api.annotate(principal.tenant_id, statement)
 
 
 @router.get(
@@ -420,9 +427,10 @@ def balance_sheet(
     prior_as_of: Annotated[datetime.date | None, Query(description="comparison date")] = None,
 ) -> StatementOut:
     assert principal.tenant_id is not None
-    return reporting.balance_sheet(
+    statement = reporting.balance_sheet(
         principal.tenant_id, as_of=as_of or datetime.date.today(), prior_as_of=prior_as_of
     )
+    return notes_api.annotate(principal.tenant_id, statement)
 
 
 @router.get(
@@ -450,7 +458,8 @@ def cash_flow_statement(
     end: Annotated[datetime.date, Query()],
 ) -> CashFlowOut:
     assert principal.tenant_id is not None
-    return reporting.cash_flow_statement(principal.tenant_id, start=start, end=end)
+    statement = reporting.cash_flow_statement(principal.tenant_id, start=start, end=end)
+    return notes_api.annotate_cash_flow(principal.tenant_id, statement)
 
 
 @router.get(
@@ -466,6 +475,80 @@ def account_ledger(
 ) -> AccountLedgerOut:
     assert principal.tenant_id is not None
     return reporting.account_ledger(principal.tenant_id, account_code, start=start, end=end)
+
+
+# ------------------------------------------------------------------ notes & package
+@router.get("/notes", response_model=list[NoteRead], summary="Notes to the financial statements")
+def list_notes(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    include_retired: Annotated[bool, Query()] = False,
+) -> list[NoteRead]:
+    assert principal.tenant_id is not None
+    return notes_api.list_notes(principal.tenant_id, include_retired=include_retired)
+
+
+@router.post(
+    "/notes",
+    response_model=NoteRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a note or a schedule (human-only; the text is the tenant's own)",
+)
+def create_note(
+    cmd: NoteCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_MANAGE))],
+) -> NoteRead:
+    assert principal.tenant_id is not None
+    return notes_api.create_note(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.put(
+    "/notes/{note_code}",
+    response_model=NoteRead,
+    summary="Change or retire a note (human-only)",
+)
+def update_note(
+    note_code: Annotated[str, Path(max_length=16)],
+    cmd: NoteUpdate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_MANAGE))],
+) -> NoteRead:
+    assert principal.tenant_id is not None
+    return notes_api.update_note(
+        principal.tenant_id, note_code, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.get(
+    "/statements/notes",
+    response_model=NotesOut,
+    summary="Notes for a period, with every schedule proven against its statement",
+)
+def notes_for_period(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    start: Annotated[datetime.date, Query()],
+    end: Annotated[datetime.date, Query()],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+) -> NotesOut:
+    assert principal.tenant_id is not None
+    return notes_api.notes_for_period(principal.tenant_id, start=start, end=end, as_of=as_of)
+
+
+@router.get(
+    "/statements/package",
+    response_model=StatementPackageOut,
+    summary="The complete set of statements and notes, or the component that refuses",
+)
+def statement_package(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    start: Annotated[datetime.date, Query()],
+    end: Annotated[datetime.date, Query()],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+) -> StatementPackageOut:
+    assert principal.tenant_id is not None
+    return notes_api.statement_package(principal.tenant_id, start=start, end=end, as_of=as_of)
 
 
 # ------------------------------------------------------------------ close & imports

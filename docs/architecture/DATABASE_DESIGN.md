@@ -444,6 +444,22 @@ fresh database and an existing one converge on the same shape. The drift test
 (`tests/unit/test_schema_model_drift.py`) compares the ORM against the base DDL and therefore sees
 the columns where a reader would look for them.
 
+### 4.10 As implemented in E04d (`backend/sql/80_finance_notes.sql`)
+
+Two tables carry the explanation of the statements. Both are RLS-forced, and neither contains a
+single word the product authored.
+
+| Object | Kind | Why |
+|---|---|---|
+| `fin.note` (+ `note_code_chk`, `note_title_chk`, `note_kind_chk`, `note_applies_chk`, `note_order_chk`, `note_body_chk`, `note_code_uniq`) | table | A note is tenant data: POLICY (text) or SCHEDULE (computed from sections). A policy note must carry text, so an empty disclosure cannot exist |
+| `fin.note_section` | table | Cross-reference from a statement caption to its note; PK `(tenant_id, note_id, section_id)` |
+| `fin.assert_note_section_valid()` + `trg_note_section_valid` | trigger | Refuses cross-tenant links, cross-statement links, a schedule on the computed result line, a second schedule on one caption, and links to a retired note |
+| `fin.guard_note_sections()` + `trg_note_sections_guard` | trigger | A schedule note cannot lose its last caption |
+
+Grants: `fin.note` gets `SELECT, INSERT, UPDATE` — **no `DELETE`**, because withdrawal is
+`is_active = false` and a printed note is history. `fin.note_section` also gets `DELETE`, because
+a note's scope is configuration, exactly like the account mapping.
+
 ## 5. Platform tables (abridged)
 
 | Table | Notes |

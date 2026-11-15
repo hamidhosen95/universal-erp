@@ -1,0 +1,31 @@
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 17 items
+
+tests/integration/test_notes_and_package.py::test_a_schedule_is_the_accounts_behind_a_caption_and_it_ties PASSED [  5%]
+tests/integration/test_notes_and_package.py::test_a_schedule_that_stops_agreeing_with_the_statement_is_refused PASSED [ 11%]
+tests/integration/test_notes_and_package.py::test_a_profit_and_loss_note_stops_where_the_statement_stops PASSED [ 17%]
+tests/integration/test_notes_and_package.py::test_a_policy_note_carries_the_tenants_own_words PASSED [ 23%]
+tests/integration/test_notes_and_package.py::test_a_policy_note_without_its_text_is_refused PASSED [ 29%]
+tests/integration/test_notes_and_package.py::test_a_schedule_note_needs_a_caption PASSED [ 35%]
+tests/integration/test_notes_and_package.py::test_a_schedule_cannot_be_put_on_the_computed_result_line PASSED [ 41%]
+tests/integration/test_notes_and_package.py::test_one_caption_carries_one_schedule PASSED [ 47%]
+tests/integration/test_notes_and_package.py::test_a_note_cannot_explain_the_other_statements_caption PASSED [ 52%]
+tests/integration/test_notes_and_package.py::test_a_note_code_is_unique_within_a_tenant PASSED [ 58%]
+tests/integration/test_notes_and_package.py::test_a_note_is_retired_not_deleted PASSED [ 64%]
+tests/integration/test_notes_and_package.py::test_a_retired_note_cannot_take_new_captions PASSED [ 70%]
+tests/integration/test_notes_and_package.py::test_coverage_says_which_captions_are_still_unexplained PASSED [ 76%]
+tests/integration/test_notes_and_package.py::test_the_package_is_all_five_parts_and_points_at_its_notes PASSED [ 82%]
+tests/integration/test_notes_and_package.py::test_the_package_reports_an_incomplete_set_instead_of_hiding_it PASSED [ 88%]
+tests/integration/test_notes_and_package.py::test_the_package_refuses_when_a_component_refuses PASSED [ 94%]
+tests/integration/test_notes_and_package.py::test_a_note_cannot_reach_another_tenants_caption PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 17 passed, 1 warning in 3.89s =========================

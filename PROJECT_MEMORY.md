@@ -6,8 +6,8 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances) and E04c (equity, cash flow, comparatives, drill-down) implemented** |
-| Next phase | **Notes/schedules** (the part of E04c deliberately not built) and **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision); localisation validation is blocking for real data |
+| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down) and E04d (notes, schedules, statement package) implemented** |
+| Next phase | **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision) or the **first operational module** (receivables/sales); note **content** and localisation validation are blocking for real data |
 | Branch | `arena/c8f799af-universal-erp` (from `main` @ `cd05755`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
@@ -41,25 +41,32 @@ platform software**:
   in equity rolls each equity account forward and ties it to the result; comparatives are the
   same engine over a second range; every amount drills down to its posted lines. Closing is now
   **period-scoped** — the entry names its period, a period closes once (defect D-19 fixed).
+* **E04d — notes, schedules and the package:** a note is tenant data (the product ships no
+  disclosure text at all); a schedule is computed from the mapped accounts by an aggregation
+  independent of the statement engine and checked against the statement it explains; coverage
+  names every caption with a balance and no note; a printed note is retired, never deleted; and
+  `GET /finance/statements/package` returns the five parts with a note reference on every caption.
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **216 tests passing without a database**, **60 integration tests passing on real
+**Evidence:** **238 tests passing without a database**, **77 integration tests passing on real
 PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **44 ledger**,
-**39 reporting** and **18 analytics assertions** executed against PostgreSQL 18.6, with **46
-negative-control assertions** across the four harnesses. Raw output in `evidence/platform/` and
-`evidence/finance/`.
+**39 reporting**, **18 analytics** and **23 notes assertions** executed against PostgreSQL 18.6,
+with **62 negative-control assertions** across the five harnesses. Raw output in
+`evidence/platform/` and `evidence/finance/`.
 
 **What that means commercially:** there is now a double-entry engine that produces a profit and
-loss, a balance sheet, a statement of changes in equity and a reconciled cash-flow statement
-from tenant-defined mappings and classifications, closes one period at a time through a recorded
-checklist, and takes opening balances through a validated import — behind an authorisation
+loss, a balance sheet, a statement of changes in equity, a reconciled cash-flow statement and a
+notes layer that proves each schedule against its statement, from tenant-defined mappings and
+classifications, closes one period at a time through a recorded checklist, and takes opening
+balances through a validated import — behind an authorisation
 boundary that refuses machine authority over money. It still cannot be sold as an ERP: **0 of
 187 modules are `PRODUCTION_READY`**, no operational module (sales, purchase, inventory) exists,
-there are **no notes/schedules, no VAT return and no history import**, and **no chart of
-accounts, statement mapping, cash-flow classification, VAT treatment or fiscal calendar has been
-validated by a named Bangladesh accountant** — that review blocks real data.
+there is **no note *content*** (the mechanism exists; the statutory note list and its wording
+must come from an accountant), **no VAT return and no history import**, and **no chart of
+accounts, statement mapping, cash-flow classification, note list, VAT treatment or fiscal
+calendar has been validated by a named Bangladesh accountant** — that review blocks real data.
 
 ## 2. How to resume (read this first, in this order)
 
@@ -125,11 +132,11 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**Notes and schedules** — the one piece of the E04c scope deliberately not built
-(`docs/reviews/EPIC_E04C.md` §4, defects D-26/D-30). The ledger now renders all four statements
-with comparatives and a drill-down; what is still missing from a complete set of financial
-statements is the notes and the disclosure text behind them, which needs a validated statutory
-note list rather than an invented one.
+**A first operational module** (`FIN-05` receivables / `INV-14` sales) — the reporting stack is
+now closed: four statements, comparatives, drill-down, notes and the package
+(`docs/reviews/EPIC_E04C.md`, `docs/reviews/EPIC_E04D.md`). The next thing that makes the system
+useful to a business is a document that creates a journal — an invoice — rather than one more
+report over an empty ledger.
 
 Three things run alongside it and none is optional:
 
@@ -140,6 +147,9 @@ Three things run alongside it and none is optional:
 2. **Fiscal-year definition** — closing is now period-scoped (defect D-19 fixed in E04c), so the
    calendar decides *which* periods exist rather than whether a closing is safe. Still a business
    decision, and still needed before "prior year" can be derived automatically.
+2b. **The required note list** (owner decision 1 in `docs/reviews/EPIC_E04D.md` §6) — the product
+   ships no disclosure wording, deliberately; the statutory list and its text are the localisation
+   pack's job.
 2. **Owner decision on email provider** — still blocks MFA, verification, invitations and
    password reset (defects D-3/D-5 in `docs/reviews/EPIC_E02.md`).
 4. **Cash-flow classification and equity components** — owner decisions 1–3 in
@@ -177,8 +187,8 @@ PostgreSQL 16 harness run locally without Docker (`tools/run_pg_integration_chec
 | Statutory rules verified | **0** (by design — none invented) |
 | Permissions defined | 9 (5 human-only, 4 AI-permitted) |
 | System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
-| Backend tests | 276 passing on PostgreSQL 16.2; 216 passing / 60 skipped without a database |
-| Finance API routes | 32 (chart, ledger, statements, close, imports, classification, drill-down) |
+| Backend tests | 313 passing on PostgreSQL 16.2; 238 passing / 75 skipped without a database |
+| Finance API routes | 37 (chart, ledger, statements, notes, package, close, imports, classification, drill-down) |
 | CI | 3 jobs green on `main` (`db8ba42`): lint/types/tests, isolation evidence, PostgreSQL 16 integration |
 | Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |
 | ADRs | 16 (0001–0016) |

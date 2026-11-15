@@ -31,6 +31,8 @@ from app.finance.models import (
     ImportRow,
     JournalEntry,
     JournalLine,
+    Note,
+    NoteSection,
     RdProject,
     StatementSection,
 )
@@ -103,6 +105,8 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("fin", CloseStep),
         ("fin", ImportBatch),
         ("fin", ImportRow),
+        ("fin", Note),
+        ("fin", NoteSection),
     ],
 )
 def test_orm_matches_sql(schema: str, model: type) -> None:

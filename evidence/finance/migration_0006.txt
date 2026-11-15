@@ -1,0 +1,32 @@
+## purpose
+Alembic 0006 against a brand-new database: the DDL chain reaches head and the notes
+tables, guards and RLS exist. Captured 2026-11-15T05:05:25Z.
+
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## alembic upgrade head (empty database)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001, 0001 — tenancy foundation
+INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, 0002 — identity, roles, permissions and the audit trail (epic E02)
+INFO  [alembic.runtime.migration] Running upgrade 0002 -> 0003, 0003 — accounting core: chart of accounts, ledger, periods, R&D dimension (epic E04)
+INFO  [alembic.runtime.migration] Running upgrade 0003 -> 0004, 0004 — statements, period close and opening balances (epic E04b)
+INFO  [alembic.runtime.migration] Running upgrade 0004 -> 0005, 0005 — equity, cash flow, comparatives and drill-down (epic E04c)
+INFO  [alembic.runtime.migration] Running upgrade 0005 -> 0006, 0006 — notes, schedules and the statement package (epic E04d)
+
+## notes tables, RLS and grants
+   relname    | rls | forced 
+--------------+-----+--------
+ note         | t   | t
+ note_section | t   | t
+(2 rows)
+
+  table_name  |        grants        
+--------------+----------------------
+ note         | INSERT,SELECT,UPDATE
+ note_section | DELETE,INSERT,SELECT
+(2 rows)
+
+## alembic head
+0006

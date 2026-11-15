@@ -281,6 +281,7 @@ class SectionTotalOut(BaseModel):
     lines: list[StatementLineOut]
     total: Decimal
     prior_total: Decimal | None = None
+    note_code: str | None = None
 
 
 class StatementOut(BaseModel):
@@ -417,6 +418,7 @@ class CashFlowLineOut(BaseModel):
     section_name: str
     category: Literal["OPERATING", "INVESTING", "FINANCING"]
     amount: Decimal
+    note_code: str | None = None
 
 
 class CashFlowOut(BaseModel):
@@ -483,3 +485,128 @@ class CashFlagUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     is_cash: bool
+
+
+# ------------------------------------------------------- notes, schedules, package (E04d)
+NOTE_KINDS = ("POLICY", "SCHEDULE")
+NOTE_SCOPES = ("BS", "PL", "EQUITY", "CASHFLOW", "ANY")
+
+
+class NoteCreate(BaseModel):
+    """A note is tenant-authored disclosure. The product ships no note text of its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: Annotated[str, Field(pattern=r"^[A-Z0-9][A-Z0-9-]{1,15}$")]
+    title: Annotated[str, Field(min_length=1, max_length=200)]
+    kind: Literal["POLICY", "SCHEDULE"] = "POLICY"
+    body: Annotated[str | None, Field(max_length=20000)] = None
+    applies_to: Literal["BS", "PL", "EQUITY", "CASHFLOW", "ANY"] = "ANY"
+    sort_order: Annotated[int, Field(ge=0, le=9999)] = 100
+    section_codes: Annotated[list[str], Field(max_length=50)] = []
+
+    @model_validator(mode="after")
+    def _a_policy_says_something(self) -> NoteCreate:
+        if self.kind == "POLICY" and not (self.body or "").strip():
+            raise AppError(
+                ErrorCode.FIN_NOTE_INVALID,
+                "a policy note needs its text; the product does not supply disclosure wording",
+            )
+        if self.kind == "SCHEDULE" and not self.section_codes:
+            raise AppError(
+                ErrorCode.FIN_NOTE_NO_SECTIONS,
+                "a schedule note needs at least one statement section to schedule",
+            )
+        return self
+
+
+class NoteUpdate(BaseModel):
+    """Partial update. Only the fields present are changed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[str | None, Field(min_length=1, max_length=200)] = None
+    body: Annotated[str | None, Field(max_length=20000)] = None
+    applies_to: Literal["BS", "PL", "EQUITY", "CASHFLOW", "ANY"] | None = None
+    sort_order: Annotated[int | None, Field(ge=0, le=9999)] = None
+    is_active: bool | None = None
+    section_codes: Annotated[list[str] | None, Field(max_length=50)] = None
+
+
+class NoteRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    code: str
+    title: str
+    kind: str
+    body: str | None
+    applies_to: str
+    sort_order: int
+    is_active: bool
+    section_codes: list[str] = []
+
+
+class ScheduleLineOut(BaseModel):
+    """One account inside a note's schedule, summed from the posted lines."""
+
+    account_code: str
+    account_name: str
+    amount: Decimal
+    statement_amount: Decimal | None
+
+
+class NoteSectionOut(BaseModel):
+    section_code: str
+    section_name: str
+    statement: str
+    amount: Decimal
+    statement_amount: Decimal
+    tied: bool
+    lines: list[ScheduleLineOut]
+
+
+class NoteOut(BaseModel):
+    code: str
+    title: str
+    kind: str
+    applies_to: str
+    sort_order: int
+    body: str | None
+    sections: list[NoteSectionOut]
+    total: Decimal
+    tied: bool
+
+
+class NotesCoverageOut(BaseModel):
+    """Which sections with a balance still have no explanatory note."""
+
+    sections_with_balance: list[str]
+    sections_with_notes: list[str]
+    uncovered: list[str]
+    complete: bool
+
+
+class NotesOut(BaseModel):
+    currency: str
+    period_start: datetime.date
+    period_end: datetime.date
+    as_of: datetime.date
+    notes: list[NoteOut]
+    coverage: NotesCoverageOut
+    complete: bool
+
+
+class StatementPackageOut(BaseModel):
+    """A complete set of financial statements, or the reason one is not complete."""
+
+    currency: str
+    period_start: datetime.date
+    period_end: datetime.date
+    as_of: datetime.date
+    profit_and_loss: StatementOut
+    balance_sheet: StatementOut
+    equity: EquityStatementOut
+    cash_flow: CashFlowOut
+    notes: NotesOut
+    complete: bool
