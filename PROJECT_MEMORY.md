@@ -7,7 +7,7 @@
 |---|---|
 | Last updated | **14 November 2026** |
 | Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation) and E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides) implemented** |
-| Next phase | **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision), **procurement** (`PRC-07` goods receipt, `PRC-10` invoice matching — the only route to three-way matching, D-44) or **`PLT-16`** workflow (without it `AP-8` payment approval cannot be answered). Tax treatment on documents, note **content** and localisation validation are still blocking for real data |
+| Next phase | **E07 — approval kernel** (`PLT-16` slice 1: maker-checker enforced in the database, closes D-49): scope gate written, **awaiting your approval** (`docs/reviews/EPIC_E07_APPROVAL_PLAN.md`, decisions E07-1…E07-8). The full `PLT-16` engine needs `ORG-01`, which does not exist, and `ORG-01` carries the multi-company question (E07-8). Tax treatment on documents, note **content** and localisation validation are still blocking for real data |
 | Branch | `arena/42fa9d6d-universal-erp` (from `main` @ `4fd01c7`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
@@ -152,12 +152,15 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**Procurement, or the workflow engine.** Both subledgers now exist and both refuse to disagree
-with the ledger (`docs/reviews/EPIC_E05.md`, `docs/reviews/EPIC_E06.md`). The two largest recorded
-control gaps are not finance code at all: paying for goods that were never received (D-44 — needs
-`PRC-07` goods receipt and `PRC-10` invoice matching) and one human both entering and paying a bill
-(D-49 — needs `PLT-16` workflow for a maker-checker threshold). Either one, or `E02b` if the
-email-provider decision lands first.
+**E07 — approval kernel, awaiting approval.** Both subledgers exist and both refuse to disagree
+with the ledger (`docs/reviews/EPIC_E05.md`, `docs/reviews/EPIC_E06.md`). The largest control gap
+finance code can still close is D-49 — one human both entering and paying a bill — and the gate in
+`docs/reviews/EPIC_E07_APPROVAL_PLAN.md` proposes the smallest mechanism that closes it: an
+`action_kind` + threshold policy, one request record per subject, one decision, and maker≠checker
+enforced by a trigger using the acting user (`app.actor_id`), 3 pw. The full `PLT-16` engine (8 pw)
+is *not* 3 weeks' work: it requires `ORG-01` (5 pw) and the ABAC scopes that `PLT-04` did not
+build — and `ORG-01` carries the multi-company decision (E07-8) that is cheapest to take before
+more documents accumulate. D-44 (three-way matching) still needs procurement, not finance.
 
 Three things run alongside it and none is optional:
 
