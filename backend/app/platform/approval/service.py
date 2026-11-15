@@ -47,6 +47,7 @@ SUBJECT_TABLE: dict[str, str] = {
     ActionKind.AP_BILL_POST.value: "fin.ap_document",
     ActionKind.JOURNAL_POST.value: "fin.journal_entry",
     ActionKind.PERIOD_CLOSE.value: "fin.fiscal_period",
+    ActionKind.PURCHASE_ORDER.value: "prc.purchase_order",
 }
 
 _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (

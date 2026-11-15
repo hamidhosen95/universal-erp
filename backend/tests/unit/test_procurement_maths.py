@@ -1,0 +1,267 @@
+"""Procurement contracts on paper, before any database sees them (epic E08).
+
+Four claims are cheap to get wrong and expensive to discover in production, so each is asserted
+here without a connection:
+
+* a quantity is never zero, never negative where it is a claim, and a correction is negative by
+  construction — the sign *is* the correction, and a client that sends `+5` to reverse `+5` has
+  written a second delivery;
+* the order's status vocabulary is declared once in SQL and mirrored in Python, and the two lists
+  agree — an order in a status the code does not know about cannot be rendered;
+* the fifth approval action kind is wired to its subject table **and** declared in the SQL the
+  approval kernel actually reads, because a kind the database rejects is a runtime surprise;
+* the three new human-only permissions are absent from a machine principal, and the two delegable
+  ones are not — the ADR-0008 split, in one assertion each.
+
+Nothing here needs PostgreSQL; the arithmetic that does is in `tests/integration`.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+from decimal import Decimal
+
+import pytest
+from pydantic import ValidationError
+
+from app.platform.approval.schemas import ActionKind
+from app.platform.approval.service import SUBJECT_TABLE
+from app.platform.errors import _STATUS_BY_CODE, AppError, ErrorCode
+from app.platform.identity.permissions import HUMAN_ONLY, Permission
+from app.platform.identity.principal import HUMAN
+from app.procurement import service as proc
+from app.procurement.models import PurchaseOrder, PurchaseOrderLine
+from app.procurement.schemas import (
+    MatchCreate,
+    OrderCreate,
+    OrderLineIn,
+    OrderStatus,
+    ReceiptLineIn,
+)
+
+from tests.conftest import principal
+
+SQL_DIR = pathlib.Path(__file__).resolve().parents[2] / "sql"
+D = Decimal
+
+
+def _sql(name: str) -> str:
+    return (SQL_DIR / name).read_text(encoding="utf-8")
+
+
+# ------------------------------------------------------------------ the signed quantity
+def test_a_claim_on_quantity_is_positive_and_never_zero() -> None:
+    for bad in (D("0"), D("-1")):
+        with pytest.raises(ValidationError):
+            OrderLineIn(description="Steel", account_code="5000", quantity=bad, unit_price=D("1"))
+        with pytest.raises(ValidationError):
+            MatchCreate(
+                order_no="PO-1",
+                order_line_no=1,
+                document_no="BILL-1",
+                document_line_no=1,
+                quantity=bad,
+            )
+
+
+def test_a_price_is_positive() -> None:
+    with pytest.raises(ValidationError):
+        OrderLineIn(description="Steel", account_code="5000", quantity=D("1"), unit_price=D("0"))
+
+
+def test_a_receipt_line_is_never_zero_but_may_be_negative() -> None:
+    """The negative is the correction: it is the only way quantity comes back down."""
+    with pytest.raises(ValidationError):
+        ReceiptLineIn(order_line_no=1, quantity=D("0"))
+    assert ReceiptLineIn(order_line_no=1, quantity=D("-10")).quantity == D("-10")
+    assert ReceiptLineIn(order_line_no=1, quantity=D("10")).quantity == D("10")
+
+
+def test_a_receipt_of_a_correction_names_the_receipt_it_corrects() -> None:
+    """Sign and reference travel together; the database refuses either on its own."""
+    correction = ReceiptLineIn(order_line_no=1, quantity=D("-10"))
+    assert correction.quantity < 0
+    assert "corrects_receipt_no" in proc.ReceiptCreate.model_fields
+
+
+def test_line_numbers_are_one_based() -> None:
+    with pytest.raises(ValidationError):
+        MatchCreate(
+            order_no="PO-1",
+            order_line_no=0,
+            document_no="BILL-1",
+            document_line_no=1,
+            quantity=D("1"),
+        )
+    with pytest.raises(ValidationError):
+        ReceiptLineIn(order_line_no=0, quantity=D("1"))
+
+
+def test_an_order_needs_at_least_one_line() -> None:
+    import datetime
+
+    with pytest.raises(ValidationError):
+        OrderCreate(order_no="PO-1", party_code="SUPP-1", order_date=datetime.date(2026, 11, 1), lines=[])
+
+
+def test_a_currency_is_upper_case_or_absent() -> None:
+    import datetime
+
+    make = OrderCreate(
+        order_no="PO-1",
+        party_code="SUPP-1",
+        order_date=datetime.date(2026, 11, 1),
+        currency="BDT",
+        lines=[OrderLineIn(description="Steel", account_code="5000", quantity=D("1"), unit_price=D("1"))],
+    )
+    assert make.currency == "BDT"
+    with pytest.raises(ValidationError):
+        OrderCreate(
+            order_no="PO-2",
+            party_code="SUPP-1",
+            order_date=datetime.date(2026, 11, 1),
+            currency="bdt",
+            lines=[OrderLineIn(description="Steel", account_code="5000", quantity=D("1"), unit_price=D("1"))],
+        )
+
+
+# ------------------------------------------------------------------ one vocabulary, two places
+def test_the_status_list_is_declared_once_and_mirrored() -> None:
+    """`96_procurement.sql` is the declaration; `OrderStatus` is the mirror. They agree."""
+    declared = re.search(r"status\s+text\s+NOT NULL DEFAULT 'DRAFT'", _sql("96_procurement.sql"))
+    assert declared is not None, "the order table no longer declares a default status"
+    check = re.search(
+        r"purchase_order_status_chk CHECK \(\s*status IN \(([^)]*)\)\s*\)", _sql("96_procurement.sql")
+    )
+    assert check is not None, "the status CHECK is gone; the vocabulary is no longer closed"
+    from_sql = {token.strip().strip("'") for token in check.group(1).split(",")}
+    assert from_sql == {member.value for member in OrderStatus}
+
+
+def test_a_line_amount_and_the_two_derived_quantities_are_not_typed() -> None:
+    """`amount` is a generated column and the two quantities are written by a trigger."""
+    columns = {column.key for column in PurchaseOrderLine.__table__.columns}
+    assert "billable_quantity" not in columns, "billable quantity must be computed, never stored"
+    assert "received_quantity" in columns and "billed_quantity" in columns
+    assert "amount" in columns
+    sql = _sql("96_procurement.sql")
+    assert "GENERATED ALWAYS AS (round(quantity * unit_price, 4)) STORED" in sql
+    assert "NEW.received_quantity := 0" in sql, "derived quantities must be overwritten on insert"
+
+
+def test_an_order_carries_a_version_and_never_a_second_total() -> None:
+    columns = {column.key for column in PurchaseOrder.__table__.columns}
+    assert "version" in columns
+    assert "total_amount" not in columns, "the total is summed from lines, not stored beside them"
+
+
+# ------------------------------------------------------------------ the fifth action kind
+def test_the_fifth_action_kind_is_closed_and_mapped() -> None:
+    assert len(ActionKind) == 5
+    assert ActionKind.PURCHASE_ORDER.value == "PURCHASE_ORDER"
+    assert SUBJECT_TABLE[ActionKind.PURCHASE_ORDER.value] == "prc.purchase_order"
+    assert set(SUBJECT_TABLE) == {member.value for member in ActionKind}
+
+
+def test_the_approval_sql_accepts_the_kind_the_code_sends() -> None:
+    """The kernel's CHECK constraints are widened in the file it reads — not only in 96."""
+    approval = _sql("95_platform_approval.sql")
+    assert approval.count("'PURCHASE_ORDER'") == 2, "both action CHECKs must carry the new kind"
+    assert approval.count("'prc.purchase_order'") == 1, "the subject CHECK must carry the new table"
+    procurement = _sql("96_procurement.sql")
+    assert "'PURCHASE_ORDER'" in procurement, "a live database is widened by 96, not by 95"
+
+
+# ------------------------------------------------------------------ the permission split
+def test_releasing_a_commitment_is_human_only_and_drafting_it_is_not() -> None:
+    assert Permission.ORDERS_APPROVE in HUMAN_ONLY
+    assert Permission.ORDERS_MANAGE in HUMAN_ONLY
+    assert Permission.RECEIPT_POST in HUMAN_ONLY
+    assert Permission.ORDERS_READ not in HUMAN_ONLY
+    assert Permission.ORDERS_DRAFT not in HUMAN_ONLY
+
+
+def test_a_machine_may_draft_but_not_release_receive_or_close() -> None:
+    machine = principal(actor_type="AI")
+    assert Permission.ORDERS_READ in machine.permissions
+    assert Permission.ORDERS_DRAFT in machine.permissions
+    assert Permission.ORDERS_APPROVE not in machine.permissions
+    assert Permission.RECEIPT_POST not in machine.permissions
+    assert Permission.ORDERS_MANAGE not in machine.permissions
+
+
+def test_a_human_owner_holds_all_five() -> None:
+    human = principal(actor_type=HUMAN)
+    for permission in (
+        Permission.ORDERS_READ,
+        Permission.ORDERS_DRAFT,
+        Permission.ORDERS_APPROVE,
+        Permission.ORDERS_MANAGE,
+        Permission.RECEIPT_POST,
+    ):
+        assert permission in human.permissions
+
+
+def test_the_seed_file_declares_the_same_five_codes() -> None:
+    seed = _sql("40_seed_permissions.sql")
+    for code in (
+        "procurement.order.read",
+        "procurement.order.draft",
+        "procurement.order.approve",
+        "procurement.order.manage",
+        "procurement.receipt.post",
+    ):
+        assert f"'{code}'" in seed, f"{code} is missing from the seed"
+
+
+# ------------------------------------------------------------------ the codes a client sees
+def test_every_procurement_code_has_an_http_status() -> None:
+    codes = [code for code in ErrorCode if str(code).startswith("PROC-")]
+    assert len(codes) == 12
+    for code in codes:
+        assert code in _STATUS_BY_CODE, f"{code} has no status, so it would answer 500"
+    assert _STATUS_BY_CODE[ErrorCode.PROC_ORDER_UNKNOWN] == 404
+    assert _STATUS_BY_CODE[ErrorCode.PROC_LINE_INVALID] == 422
+    assert _STATUS_BY_CODE[ErrorCode.PROC_MATCH_OVER] == 409
+    assert _STATUS_BY_CODE[ErrorCode.PROC_UNMATCHED_BILL] == 409
+
+
+def test_a_refusal_carries_the_code_and_a_sentence() -> None:
+    error = AppError(
+        ErrorCode.PROC_MATCH_PRICE, "the bill implies 150.0000 per unit, the order agreed 120.0000"
+    )
+    assert error.code == ErrorCode.PROC_MATCH_PRICE
+    assert error.status == 409
+    assert "120.0000" in error.detail, "a refusal names the numbers it refused"
+    assert "150.0000" in error.detail
+
+
+# ------------------------------------------------------------------ files and order
+def test_the_schema_arrives_after_the_tables_it_references() -> None:
+    names = sorted(path.name for path in SQL_DIR.glob("*.sql"))
+    assert names.index("96_procurement.sql") > names.index("91_finance_ap.sql")
+    assert names.index("96_procurement.sql") > names.index("95_platform_approval.sql")
+
+
+def test_the_service_translates_every_code_it_can_receive() -> None:
+    """A refusal the database raises as text still reaches the client as a code."""
+    markers = [marker for marker, _ in proc._DB_ERROR_CODES]
+    assert len(markers) == len(set(markers)) == 12
+    sql = _sql("96_procurement.sql")
+    for marker, code in proc._DB_ERROR_CODES:
+        assert marker == str(code), f"{marker} does not match its code {code}"
+        assert f"{marker}:" in sql, f"{marker} is not raised anywhere in the DDL"
+    for every in ErrorCode:
+        if str(every).startswith("PROC-"):
+            assert every in {code for _, code in proc._DB_ERROR_CODES}, f"{every} has no marker"
+
+
+def test_the_two_unique_constraints_carry_a_sentence_a_clerk_can_use() -> None:
+    """A constraint's own text is not an answer; these two are the ones a client can reach."""
+    assert set(proc._CONSTRAINT_CODES) == {"goods_receipt_line_uniq", "invoice_match_line_uniq"}
+    sql = _sql("96_procurement.sql")
+    for constraint, (code, sentence) in proc._CONSTRAINT_CODES.items():
+        assert constraint in sql, f"{constraint} is mapped but does not exist"
+        assert sentence and sentence[0].islower(), "a sentence, not a name"
+        assert code in _STATUS_BY_CODE

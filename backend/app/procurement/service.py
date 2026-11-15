@@ -1,0 +1,803 @@
+"""Procurement: orders, receipts and the three-way match (epic E08).
+
+The rules live in `96_procurement.sql`, and this module repeats them for the same reason the rest of
+the repository does: the database is what survives a service bug, and the service is what turns a
+refusal into a code and a sentence a client can act on.
+
+Three things are worth stating once:
+
+* **A receipt is a fact, not an edit.** The runtime role has no `UPDATE`/`DELETE` grant on a receipt,
+  and a correction is another receipt with negative quantities — the rule the ledger lives by.
+* **Derived quantities are never typed.** `received_quantity` and `billed_quantity` are written by
+  `prc.recount_order_line()`; a client that sends its own numbers has them overwritten.
+* **Matching is the tenant's choice.** Nothing forces a bill to name an order line unless the tenant
+  writes `procurement.matching_required` into its settings — the same stance as the approval
+  kernel's zero policies (ADR-0013).
+"""
+
+from __future__ import annotations
+
+import datetime
+import uuid
+from collections.abc import Sequence
+from decimal import Decimal
+
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
+
+from app.finance.models import Account, ApDocument, ApLine, Party
+from app.platform.approval import service as approval
+from app.platform.approval.schemas import ActionKind
+from app.platform.audit import service as audit
+from app.platform.db.tenancy import tenant_session
+from app.platform.errors import AppError, ErrorCode
+from app.platform.identity.principal import Principal
+from app.platform.ids import uuid7
+from app.procurement.models import (
+    GoodsReceipt,
+    GoodsReceiptLine,
+    InvoiceMatch,
+    PurchaseOrder,
+    PurchaseOrderLine,
+)
+from app.procurement.schemas import (
+    MatchCreate,
+    MatchRead,
+    OrderClose,
+    OrderCreate,
+    OrderLineIn,
+    OrderLineRead,
+    OrderMatchLine,
+    OrderMatchReport,
+    OrderRead,
+    OrderReplace,
+    ReceiptCreate,
+    ReceiptLineRead,
+    ReceiptRead,
+    UnmatchedBillLine,
+    UnmatchedLine,
+    UnmatchedReport,
+)
+
+ZERO = Decimal("0")
+
+#: Database markers, mapped to the codes the contract promises. One table, so a new refusal cannot
+#: arrive as a 500 because somebody forgot to translate it.
+_DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
+    ("PROC-ORDER-UNKNOWN", ErrorCode.PROC_ORDER_UNKNOWN),
+    ("PROC-ORDER-IMMUTABLE", ErrorCode.PROC_ORDER_IMMUTABLE),
+    ("PROC-ORDER-INVALID", ErrorCode.PROC_ORDER_INVALID),
+    ("PROC-LINE-INVALID", ErrorCode.PROC_LINE_INVALID),
+    ("PROC-RECEIPT-OVER", ErrorCode.PROC_RECEIPT_OVER),
+    ("PROC-RECEIPT-INVALID", ErrorCode.PROC_RECEIPT_INVALID),
+    ("PROC-MATCH-OVER", ErrorCode.PROC_MATCH_OVER),
+    ("PROC-MATCH-PRICE", ErrorCode.PROC_MATCH_PRICE),
+    ("PROC-MATCH-PARTY", ErrorCode.PROC_MATCH_PARTY),
+    ("PROC-MATCH-INVALID", ErrorCode.PROC_MATCH_INVALID),
+    ("PROC-UNMATCHED-BILL", ErrorCode.PROC_UNMATCHED_BILL),
+    ("PROC-PERIOD-CLOSED", ErrorCode.PROC_PERIOD_CLOSED),
+)
+
+#: The two unique constraints a client can reach without a guard function in front of them. The
+#: sentence is written here because a constraint's own text ("duplicate key value violates…") is not
+#: something a clerk can act on.
+_CONSTRAINT_CODES: dict[str, tuple[ErrorCode, str]] = {
+    "goods_receipt_line_uniq": (
+        ErrorCode.PROC_RECEIPT_INVALID,
+        "a receipt names each order line once; a second line is a second receipt",
+    ),
+    "invoice_match_line_uniq": (
+        ErrorCode.PROC_MATCH_INVALID,
+        "this bill line already claims an order line; one claim per line",
+    ),
+}
+
+
+def _translate(exc: DBAPIError) -> AppError:
+    """Map a database refusal onto the documented code, keeping the sentence it produced."""
+    message = str(exc.orig)
+    for constraint, (code, sentence) in _CONSTRAINT_CODES.items():
+        if constraint in message:
+            return AppError(code, sentence)
+    for marker, code in _DB_ERROR_CODES:
+        if marker in message:
+            sentence = message.split("CONTEXT:")[0].strip()[:400]
+            if sentence.startswith(marker):
+                sentence = sentence[len(marker) :].lstrip(": ").strip()
+            return AppError(code, sentence)
+    return AppError(ErrorCode.INTERNAL, "the procurement record was refused by the database")
+
+
+# ------------------------------------------------------------------ small readers
+def _functional_currency(session: Session, tenant_id: uuid.UUID) -> str | None:
+    value = session.execute(
+        text(
+            "SELECT value #>> '{}' FROM platform.tenant_setting" " WHERE tenant_id = :t AND key = 'currency'"
+        ),
+        {"t": str(tenant_id)},
+    ).scalar()
+    return str(value).upper() if value else None
+
+
+def matching_required(session: Session, tenant_id: uuid.UUID) -> bool:
+    """The tenant's own declaration, defaulting to "no" — no control limit ships in code."""
+    value = session.execute(text("SELECT prc.matching_required(:t)"), {"t": str(tenant_id)}).scalar()
+    return bool(value)
+
+
+def assert_bill_postable(session: Session, tenant_id: uuid.UUID, document_id: uuid.UUID) -> None:
+    """The gate `fin.ap_document` cannot raise for itself with a sentence worth reading.
+
+    A tenant that asks for matching gets the refusal here, before the journal is built, naming the
+    lines rather than a constraint. The trigger `prc.assert_bill_matched()` still runs and is still
+    the authority — this check is the readable half of the same rule, never a replacement for it.
+    """
+    if not matching_required(session, tenant_id):
+        return
+    unmatched = session.execute(
+        text(
+            "SELECT count(*) FROM fin.ap_line l"
+            " WHERE l.document_id = :d AND l.tenant_id = :t"
+            "   AND NOT EXISTS (SELECT 1 FROM prc.invoice_match m WHERE m.document_line_id = l.id)"
+        ),
+        {"d": str(document_id), "t": str(tenant_id)},
+    ).scalar_one()
+    if unmatched:
+        raise AppError(
+            ErrorCode.PROC_UNMATCHED_BILL,
+            f"this tenant requires matching and {unmatched} line(s) name no order line",
+        )
+
+
+def _supplier(session: Session, tenant_id: uuid.UUID, code: str) -> Party:
+    party = session.scalar(select(Party).where(Party.tenant_id == tenant_id, Party.code == code))
+    if party is None:
+        raise AppError(ErrorCode.FIN_PARTY_UNKNOWN, f"party {code} does not exist")
+    if party.party_type != "SUPPLIER":
+        raise AppError(
+            ErrorCode.PROC_ORDER_INVALID,
+            f"party {party.code} is a {party.party_type.lower()}; a purchase order goes to a supplier",
+        )
+    if not party.is_active:
+        raise AppError(
+            ErrorCode.PROC_ORDER_INVALID,
+            f"supplier {party.code} is retired and cannot take new orders",
+        )
+    return party
+
+
+def _account(session: Session, tenant_id: uuid.UUID, code: str) -> Account:
+    account = session.scalar(select(Account).where(Account.tenant_id == tenant_id, Account.code == code))
+    if account is None:
+        raise AppError(ErrorCode.PROC_LINE_INVALID, f"account {code} does not exist")
+    if not account.is_postable or not account.is_active:
+        raise AppError(
+            ErrorCode.PROC_LINE_INVALID, f"account {code} must be active and postable to be ordered on"
+        )
+    if account.account_type not in ("EXPENSE", "ASSET"):
+        raise AppError(
+            ErrorCode.PROC_LINE_INVALID,
+            f"account {code} is {account.account_type.lower()}; an order line buys an expense or an asset",
+        )
+    return account
+
+
+def _order(session: Session, tenant_id: uuid.UUID, order_no: str) -> PurchaseOrder:
+    order = session.scalar(
+        select(PurchaseOrder).where(PurchaseOrder.tenant_id == tenant_id, PurchaseOrder.order_no == order_no)
+    )
+    if order is None:
+        raise AppError(ErrorCode.PROC_ORDER_UNKNOWN, f"purchase order {order_no} does not exist")
+    return order
+
+
+def _lines_of(session: Session, order_id: uuid.UUID) -> list[PurchaseOrderLine]:
+    return list(
+        session.scalars(
+            select(PurchaseOrderLine)
+            .where(PurchaseOrderLine.order_id == order_id)
+            .order_by(PurchaseOrderLine.line_no)
+        )
+    )
+
+
+def _line_read(session: Session, tenant_id: uuid.UUID, line: PurchaseOrderLine) -> OrderLineRead:
+    account = session.scalar(select(Account).where(Account.id == line.account_id))
+    return OrderLineRead(
+        id=line.id,
+        line_no=line.line_no,
+        description=line.description,
+        account_code=account.code if account else "",
+        quantity=line.quantity,
+        unit_price=line.unit_price,
+        amount=line.amount,
+        received_quantity=line.received_quantity,
+        billed_quantity=line.billed_quantity,
+        billable_quantity=line.received_quantity - line.billed_quantity,
+    )
+
+
+def _order_read(session: Session, tenant_id: uuid.UUID, order: PurchaseOrder) -> OrderRead:
+    party = session.scalar(select(Party).where(Party.id == order.party_id))
+    lines = [_line_read(session, tenant_id, line) for line in _lines_of(session, order.id)]
+    return OrderRead(
+        id=order.id,
+        order_no=order.order_no,
+        party_code=party.code if party else "",
+        party_name=party.name if party else "",
+        currency=order.currency,
+        order_date=order.order_date,
+        expected_on=order.expected_on,
+        terms=order.terms,
+        memo=order.memo,
+        status=order.status,
+        total_amount=sum((line.amount for line in lines), ZERO),
+        approved_at=order.approved_at,
+        approved_by=order.approved_by,
+        closed_at=order.closed_at,
+        closed_by=order.closed_by,
+        close_reason=order.close_reason,
+        lines=lines,
+        version=order.version,
+    )
+
+
+def _order_total(session: Session, order_id: uuid.UUID) -> Decimal:
+    total = session.scalar(
+        select(func.coalesce(func.sum(PurchaseOrderLine.amount), 0)).where(
+            PurchaseOrderLine.order_id == order_id
+        )
+    )
+    return Decimal(total or ZERO)
+
+
+# ------------------------------------------------------------------ orders
+def create_order(
+    tenant_id: uuid.UUID,
+    cmd: OrderCreate,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> OrderRead:
+    """Draft an order. Nothing is committed until a human approves it."""
+    with tenant_session(tenant_id, actor) as session:
+        party = _supplier(session, tenant_id, cmd.party_code)
+        currency = (cmd.currency or _functional_currency(session, tenant_id) or "").upper()
+        if not currency:
+            raise AppError(
+                ErrorCode.FIN_CURRENCY_MISMATCH,
+                "the tenant has no functional currency set, so no order can be priced",
+            )
+        order = PurchaseOrder(
+            id=uuid7(),
+            tenant_id=tenant_id,
+            order_no=cmd.order_no,
+            party_id=party.id,
+            currency=currency,
+            order_date=cmd.order_date,
+            expected_on=cmd.expected_on,
+            terms=cmd.terms,
+            status="DRAFT",
+            memo=cmd.memo,
+            created_by=actor.user_id,
+        )
+        session.add(order)
+        try:
+            session.flush()
+            _write_lines(session, tenant_id, order.id, cmd.lines)
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.order.draft",
+            entity_type="prc.purchase_order",
+            entity_id=order.id,
+            correlation_id=correlation_id,
+            detail={
+                "order_no": order.order_no,
+                "supplier": party.code,
+                "lines": len(cmd.lines),
+                "total": str(_order_total(session, order.id)),
+                "currency": currency,
+            },
+        )
+        return _order_read(session, tenant_id, order)
+
+
+def _write_lines(
+    session: Session, tenant_id: uuid.UUID, order_id: uuid.UUID, lines: Sequence[OrderLineIn]
+) -> None:
+    for index, line in enumerate(lines, start=1):
+        account = _account(session, tenant_id, line.account_code)
+        session.add(
+            PurchaseOrderLine(
+                id=uuid7(),
+                tenant_id=tenant_id,
+                order_id=order_id,
+                line_no=index,
+                description=line.description,
+                account_id=account.id,
+                quantity=line.quantity,
+                unit_price=line.unit_price,
+            )
+        )
+
+
+def replace_lines(
+    tenant_id: uuid.UUID,
+    order_no: str,
+    cmd: OrderReplace,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> OrderRead:
+    """Replace a **draft's** lines. An approved order is a commitment and takes no replacement."""
+    with tenant_session(tenant_id, actor) as session:
+        order = _order(session, tenant_id, order_no)
+        if order.status != "DRAFT":
+            raise AppError(
+                ErrorCode.PROC_ORDER_IMMUTABLE,
+                f"order {order.order_no} is {order.status.lower()}; cancel it and raise a new one",
+            )
+        session.execute(delete(PurchaseOrderLine).where(PurchaseOrderLine.order_id == order.id))
+        try:
+            _write_lines(session, tenant_id, order.id, cmd.lines)
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.order.replace",
+            entity_type="prc.purchase_order",
+            entity_id=order.id,
+            correlation_id=correlation_id,
+            detail={"order_no": order.order_no, "lines": len(cmd.lines)},
+        )
+        return _order_read(session, tenant_id, order)
+
+
+def approve_order(
+    tenant_id: uuid.UUID,
+    order_no: str,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> OrderRead:
+    """Release a commitment — and ask the approval kernel first when a threshold governs it."""
+    with tenant_session(tenant_id, actor) as session:
+        order = _order(session, tenant_id, order_no)
+        if order.status != "DRAFT":
+            raise AppError(
+                ErrorCode.PROC_ORDER_INVALID,
+                f"order {order.order_no} is already {order.status.lower()}",
+            )
+        total = _order_total(session, order.id)
+        approval.require_approval(
+            session,
+            tenant_id=tenant_id,
+            action_kind=ActionKind.PURCHASE_ORDER.value,
+            subject_id=order.id,
+            amount=total,
+            currency=order.currency,
+        )
+        order.status = "APPROVED"
+        order.approved_at = datetime.datetime.now(datetime.UTC)
+        order.approved_by = actor.user_id
+        order.updated_by = actor.user_id
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.order.approve",
+            entity_type="prc.purchase_order",
+            entity_id=order.id,
+            correlation_id=correlation_id,
+            detail={"order_no": order.order_no, "total": str(total), "currency": order.currency},
+        )
+        return _order_read(session, tenant_id, order)
+
+
+def cancel_order(
+    tenant_id: uuid.UUID,
+    order_no: str,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> OrderRead:
+    with tenant_session(tenant_id, actor) as session:
+        order = _order(session, tenant_id, order_no)
+        received = session.scalar(
+            select(func.coalesce(func.sum(PurchaseOrderLine.received_quantity), 0)).where(
+                PurchaseOrderLine.order_id == order.id
+            )
+        )
+        if Decimal(received or ZERO) > ZERO:
+            raise AppError(
+                ErrorCode.PROC_ORDER_INVALID,
+                "the order has receipts; close it instead of cancelling it",
+            )
+        order.status = "CANCELLED"
+        order.updated_by = actor.user_id
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.order.cancel",
+            entity_type="prc.purchase_order",
+            entity_id=order.id,
+            correlation_id=correlation_id,
+            detail={"order_no": order.order_no},
+        )
+        return _order_read(session, tenant_id, order)
+
+
+def close_order(
+    tenant_id: uuid.UUID,
+    order_no: str,
+    cmd: OrderClose,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> OrderRead:
+    """Close an order — with a reason when quantity is still outstanding."""
+    with tenant_session(tenant_id, actor) as session:
+        order = _order(session, tenant_id, order_no)
+        if order.status != "APPROVED":
+            raise AppError(
+                ErrorCode.PROC_ORDER_INVALID,
+                f"only an approved order closes; {order.order_no} is {order.status.lower()}",
+            )
+        order.status = "CLOSED"
+        order.closed_at = datetime.datetime.now(datetime.UTC)
+        order.closed_by = actor.user_id
+        order.close_reason = cmd.reason
+        order.updated_by = actor.user_id
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.order.close",
+            entity_type="prc.purchase_order",
+            entity_id=order.id,
+            correlation_id=correlation_id,
+            detail={"order_no": order.order_no, "reason": cmd.reason},
+        )
+        return _order_read(session, tenant_id, order)
+
+
+def get_order(tenant_id: uuid.UUID, order_no: str) -> OrderRead:
+    with tenant_session(tenant_id) as session:
+        return _order_read(session, tenant_id, _order(session, tenant_id, order_no))
+
+
+def list_orders(tenant_id: uuid.UUID, *, status: str | None = None, limit: int = 100) -> list[OrderRead]:
+    with tenant_session(tenant_id) as session:
+        query = select(PurchaseOrder).where(PurchaseOrder.tenant_id == tenant_id)
+        if status:
+            query = query.where(PurchaseOrder.status == status)
+        query = query.order_by(PurchaseOrder.order_date.desc(), PurchaseOrder.order_no).limit(limit)
+        return [_order_read(session, tenant_id, order) for order in session.scalars(query)]
+
+
+def match_report(tenant_id: uuid.UUID, order_no: str) -> OrderMatchReport:
+    """Ordered, received and billed on every line — computed, never stored twice."""
+    with tenant_session(tenant_id) as session:
+        order = _order(session, tenant_id, order_no)
+        party = session.scalar(select(Party).where(Party.id == order.party_id))
+        lines = [
+            OrderMatchLine(
+                line_no=line.line_no,
+                description=line.description,
+                ordered=line.quantity,
+                received=line.received_quantity,
+                billed=line.billed_quantity,
+                billable=line.received_quantity - line.billed_quantity,
+            )
+            for line in _lines_of(session, order.id)
+        ]
+        return OrderMatchReport(
+            order_no=order.order_no,
+            party_code=party.code if party else "",
+            status=order.status,
+            currency=order.currency,
+            ordered_total=_order_total(session, order.id),
+            lines=lines,
+        )
+
+
+# ------------------------------------------------------------------ receipts
+def record_receipt(
+    tenant_id: uuid.UUID,
+    order_no: str,
+    cmd: ReceiptCreate,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> ReceiptRead:
+    """Record that goods arrived. A fact, in the receiver's own name."""
+    with tenant_session(tenant_id, actor) as session:
+        order = _order(session, tenant_id, order_no)
+        lines = {line.line_no: line for line in _lines_of(session, order.id)}
+        corrects = None
+        if cmd.corrects_receipt_no:
+            corrects = session.scalar(
+                select(GoodsReceipt).where(
+                    GoodsReceipt.tenant_id == tenant_id,
+                    GoodsReceipt.receipt_no == cmd.corrects_receipt_no,
+                )
+            )
+            if corrects is None:
+                raise AppError(
+                    ErrorCode.PROC_RECEIPT_INVALID,
+                    f"receipt {cmd.corrects_receipt_no} does not exist",
+                )
+        line_numbers = [line.order_line_no for line in cmd.lines]
+        if len(set(line_numbers)) != len(line_numbers):
+            raise AppError(
+                ErrorCode.PROC_RECEIPT_INVALID,
+                "a receipt names each order line once; a second line is a second receipt",
+            )
+        receipt = GoodsReceipt(
+            id=uuid7(),
+            tenant_id=tenant_id,
+            order_id=order.id,
+            receipt_no=cmd.receipt_no,
+            received_on=cmd.received_on,
+            received_by=actor.user_id,
+            note=cmd.note,
+            corrects_id=corrects.id if corrects else None,
+            created_by=actor.user_id,
+        )
+        session.add(receipt)
+        try:
+            session.flush()
+            for line_cmd in cmd.lines:
+                line = lines.get(line_cmd.order_line_no)
+                if line is None:
+                    raise AppError(
+                        ErrorCode.PROC_LINE_INVALID,
+                        f"order {order.order_no} has no line {line_cmd.order_line_no}",
+                    )
+                session.add(
+                    GoodsReceiptLine(
+                        id=uuid7(),
+                        tenant_id=tenant_id,
+                        receipt_id=receipt.id,
+                        order_line_id=line.id,
+                        quantity=line_cmd.quantity,
+                    )
+                )
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.receipt.post",
+            entity_type="prc.goods_receipt",
+            entity_id=receipt.id,
+            correlation_id=correlation_id,
+            detail={
+                "receipt_no": receipt.receipt_no,
+                "order_no": order.order_no,
+                "received_on": str(receipt.received_on),
+                "lines": len(cmd.lines),
+                "correction_of": cmd.corrects_receipt_no,
+            },
+        )
+        return _receipt_read(session, tenant_id, receipt, order, lines)
+
+
+def _receipt_read(
+    session: Session,
+    tenant_id: uuid.UUID,
+    receipt: GoodsReceipt,
+    order: PurchaseOrder,
+    lines: dict[int, PurchaseOrderLine],
+) -> ReceiptRead:
+    by_id = {line.id: line for line in lines.values()}
+    rows = session.scalars(select(GoodsReceiptLine).where(GoodsReceiptLine.receipt_id == receipt.id))
+    corrects = None
+    if receipt.corrects_id:
+        corrected = session.scalar(select(GoodsReceipt).where(GoodsReceipt.id == receipt.corrects_id))
+        corrects = corrected.receipt_no if corrected else None
+    return ReceiptRead(
+        id=receipt.id,
+        receipt_no=receipt.receipt_no,
+        order_no=order.order_no,
+        received_on=receipt.received_on,
+        received_by=receipt.received_by,
+        note=receipt.note,
+        corrects_receipt_no=corrects,
+        lines=[
+            ReceiptLineRead(
+                order_line_no=by_id[row.order_line_id].line_no,
+                description=by_id[row.order_line_id].description,
+                quantity=row.quantity,
+            )
+            for row in rows
+            if row.order_line_id in by_id
+        ],
+    )
+
+
+def list_receipts(
+    tenant_id: uuid.UUID, *, order_no: str | None = None, limit: int = 100
+) -> list[ReceiptRead]:
+    with tenant_session(tenant_id) as session:
+        query = select(GoodsReceipt).where(GoodsReceipt.tenant_id == tenant_id)
+        if order_no:
+            order = _order(session, tenant_id, order_no)
+            query = query.where(GoodsReceipt.order_id == order.id)
+        query = query.order_by(GoodsReceipt.received_on.desc(), GoodsReceipt.receipt_no).limit(limit)
+        receipts = list(session.scalars(query))
+        result = []
+        for receipt in receipts:
+            receipt_order = session.get(PurchaseOrder, receipt.order_id)
+            assert receipt_order is not None
+            lines = {line.line_no: line for line in _lines_of(session, receipt_order.id)}
+            result.append(_receipt_read(session, tenant_id, receipt, receipt_order, lines))
+        return result
+
+
+# ------------------------------------------------------------------ the match
+def match_line(
+    tenant_id: uuid.UUID,
+    cmd: MatchCreate,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> MatchRead:
+    """Claim received quantity for a draft bill's line. Posting then settles the claim."""
+    with tenant_session(tenant_id, actor) as session:
+        order = _order(session, tenant_id, cmd.order_no)
+        line = session.scalar(
+            select(PurchaseOrderLine).where(
+                PurchaseOrderLine.order_id == order.id,
+                PurchaseOrderLine.line_no == cmd.order_line_no,
+            )
+        )
+        if line is None:
+            raise AppError(
+                ErrorCode.PROC_LINE_INVALID,
+                f"order {order.order_no} has no line {cmd.order_line_no}",
+            )
+        document = session.scalar(
+            select(ApDocument).where(
+                ApDocument.tenant_id == tenant_id, ApDocument.document_no == cmd.document_no
+            )
+        )
+        if document is None:
+            raise AppError(ErrorCode.FIN_AP_DOCUMENT_UNKNOWN, f"bill {cmd.document_no} does not exist")
+        bill_line = session.scalar(
+            select(ApLine).where(ApLine.document_id == document.id, ApLine.line_no == cmd.document_line_no)
+        )
+        if bill_line is None:
+            raise AppError(
+                ErrorCode.PROC_MATCH_INVALID,
+                f"bill {document.document_no} has no line {cmd.document_line_no}",
+            )
+        match = InvoiceMatch(
+            id=uuid7(),
+            tenant_id=tenant_id,
+            document_id=document.id,
+            document_line_id=bill_line.id,
+            order_line_id=line.id,
+            quantity=cmd.quantity,
+            matched_by=actor.user_id,
+        )
+        session.add(match)
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.match.create",
+            entity_type="prc.invoice_match",
+            entity_id=match.id,
+            correlation_id=correlation_id,
+            detail={
+                "order_no": order.order_no,
+                "order_line_no": line.line_no,
+                "document_no": document.document_no,
+                "document_line_no": bill_line.line_no,
+                "quantity": str(match.quantity),
+            },
+        )
+        matched_at = session.scalar(select(InvoiceMatch.matched_at).where(InvoiceMatch.id == match.id))
+        return MatchRead(
+            id=match.id,
+            order_no=order.order_no,
+            order_line_no=line.line_no,
+            document_no=document.document_no,
+            document_line_no=bill_line.line_no,
+            quantity=match.quantity,
+            matched_at=matched_at,  # type: ignore[arg-type]
+            matched_by=match.matched_by,
+        )
+
+
+def unmatched(tenant_id: uuid.UUID) -> UnmatchedReport:
+    """Goods here with no bill, and bills that name no order — the two exceptions worth a screen."""
+    with tenant_session(tenant_id) as session:
+        received_not_billed = [
+            UnmatchedLine(
+                order_no=row.order_no,
+                order_line_no=row.line_no,
+                description=row.description,
+                quantity=row.outstanding,
+            )
+            for row in session.execute(
+                select(
+                    PurchaseOrder.order_no,
+                    PurchaseOrderLine.line_no,
+                    PurchaseOrderLine.description,
+                    (PurchaseOrderLine.received_quantity - PurchaseOrderLine.billed_quantity).label(
+                        "outstanding"
+                    ),
+                )
+                .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
+                .where(
+                    PurchaseOrderLine.tenant_id == tenant_id,
+                    PurchaseOrderLine.received_quantity > PurchaseOrderLine.billed_quantity,
+                )
+                .order_by(PurchaseOrder.order_no, PurchaseOrderLine.line_no)
+            )
+        ]
+        billed_not_ordered = [
+            UnmatchedBillLine(
+                document_no=row.document_no,
+                document_line_no=row.line_no,
+                document_date=row.document_date,
+                status=row.status,
+                amount=row.amount,
+            )
+            for row in session.execute(
+                select(
+                    ApDocument.document_no,
+                    ApLine.line_no,
+                    ApDocument.document_date,
+                    ApDocument.status,
+                    ApLine.amount,
+                )
+                .join(ApLine, ApLine.document_id == ApDocument.id)
+                .where(
+                    ApDocument.tenant_id == tenant_id,
+                    ApDocument.status == "POSTED",
+                    ~select(InvoiceMatch.id).where(InvoiceMatch.document_line_id == ApLine.id).exists(),
+                )
+                .order_by(ApDocument.document_date.desc(), ApDocument.document_no)
+            )
+        ]
+        return UnmatchedReport(
+            received_not_billed=received_not_billed,
+            billed_not_ordered=billed_not_ordered,
+            matching_required=matching_required(session, tenant_id),
+        )

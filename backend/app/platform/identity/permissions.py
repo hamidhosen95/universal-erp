@@ -51,6 +51,12 @@ class Permission(StrEnum):
     APPROVAL_REQUEST = "platform.approval.request"
     APPROVAL_DECIDE = "platform.approval.decide"
     APPROVAL_MANAGE = "platform.approval.manage"
+    # --- procurement (epic E08) ------------------------------------------
+    ORDERS_READ = "procurement.order.read"
+    ORDERS_DRAFT = "procurement.order.draft"
+    ORDERS_APPROVE = "procurement.order.approve"
+    ORDERS_MANAGE = "procurement.order.manage"
+    RECEIPT_POST = "procurement.receipt.post"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -86,6 +92,11 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         # machine could satisfy would make the whole control decorative.
         Permission.APPROVAL_DECIDE,
         Permission.APPROVAL_MANAGE,
+        # ADR-0008 for procurement: a machine may draft an order from a quotation, and may never
+        # release the commitment, confirm that goods arrived, or close what remains.
+        Permission.ORDERS_APPROVE,
+        Permission.ORDERS_MANAGE,
+        Permission.RECEIPT_POST,
     }
 )
 

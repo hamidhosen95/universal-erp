@@ -10,19 +10,27 @@ invoices that post through that same engine, receipts that settle them, an aging
 reconciliation that refuses when the subledger and the ledger disagree — **E06** payables:
 supplier bills, payments (with optional withholding), supplier credits, duplicate detection and the
 same aging/reconciliation pair, built so that **one trigger function implements each invariant for
-both sides** rather than two copies of it — and **E07** the approval kernel: a tenant declares a
+both sides** rather than two copies of it — **E07** the approval kernel: a tenant declares a
 threshold, and above it **a maker can never be the checker**, refused by the database with the
-service bypassed.
+service bypassed — and **E08** procurement slice 1: a purchase order, a goods receipt and an **exact
+three-way match**, so a bill can no longer be paid for goods that were never ordered, never arrived
+or arrived at a different price.
 
 The approval kernel is **slice 1** of `PLT-16`: one request, one decision, tenant-wide thresholds.
 There is no organisation model, so there is no routing by company, branch or cost centre, no
 delegation and no escalation — and the product ships **zero** policies, because a control limit is
 the tenant's decision, not ours.
 
-**No operational module exists yet** (no sales orders, purchase, inventory or payroll; receivables
-and payables are finance subledgers, not sales or purchase modules, and there is no three-way
-matching — a bill is typed in, not matched to an order) and nothing
-here is `PRODUCTION_READY`. The statements are produced from a tenant's own mapping and
+Procurement is **slice 1 too**, and it says so everywhere: no item master and no unit of measure, so
+no stock and no valuation; no tolerance, so a bill a paisa off the agreed price is refused rather
+than passed; and **no GR/IR accrual**, so goods received but not yet invoiced stay off the balance
+sheet until the bill posts (**D-55**). Matching is **off by default** — a tenant writes
+`procurement.matching_required` to turn the posting gate on, the same "no control limit in code"
+stance as the zero approval policies. The order never posts a journal: the bill remains the only
+thing that creates a liability.
+
+**No operational module exists beyond that slice** (no sales orders, no inventory, no payroll)
+and nothing here is `PRODUCTION_READY`. The statements are produced from a tenant's own mapping and
 classification, but no mapping, caption or cash-flow category has been validated by an
 accountant, so no statutory value is claimed.
 
@@ -70,6 +78,11 @@ accountant, so no statutory value is claimed.
 | `POST/GET /api/v1/platform/approval-requests`, `/pending`, `/{id}` | token + `platform.approval.request` / `.read` | ask for approval, read the queue (only what the caller may decide), read one request |
 | `POST …/approval-requests/{id}/{approve,reject,cancel}` | token + `platform.approval.decide` (human only); cancel is the requester's | the one decision — refusal of the maker, of an AI actor and of a second decision is enforced in the database |
 | `GET /api/v1/platform/approval-gate` | token + `platform.approval.read` | preview: would this action need approval, and does one exist? |
+| `GET/POST /api/v1/procurement/orders`, `GET/PUT /orders/{no}` | token + `procurement.order.read` / `.draft` | list, draft and read a purchase order; replace a **draft's** lines (an approved order is frozen) |
+| `POST …/orders/{no}/{approve,cancel,close}` | token + `procurement.order.approve` / `.manage` (human only) | release the commitment (through the E07 gate when a threshold applies), cancel an unreceived order, or close with a written reason |
+| `GET …/orders/{no}/match`, `GET /api/v1/procurement/receipts/unmatched` | token + `procurement.order.read` | the three-way line (ordered / received / billed) and the two exception lists |
+| `GET/POST /api/v1/procurement/receipts` | token + `procurement.order.read` / `procurement.receipt.post` (human only) | list deliveries and record one, in the receiver's own name; a correction is an opposite receipt |
+| `POST /api/v1/procurement/matches` | token + `finance.ap.draft` | claim received quantity for a **draft** bill line; posting settles the claim, and the gate refuses the over-bill |
 
 Interactive docs: run the app and open `/docs` (disabled when `ERP_ENV` is `staging`/`prod`).
 
@@ -114,6 +127,7 @@ app/platform/tenancy/            tenant registry, settings, lifecycle
 app/platform/identity/           passwords, tokens, permission catalogue, users, roles
 app/platform/audit/              append-only audit trail
 app/platform/approval/           the gate: policy, request, decision — maker≠checker enforced in the database
+app/procurement/                 purchase orders, goods receipts, the three-way match (epic E08)
 app/finance/                     posting engine, chart of accounts, periods, R&D dimension
 app/finance/reporting.py         statement mapping, P&L, balance sheet, equity, cash flow, drill-down, close, imports
 app/platform/api/deps.py         authentication and authorisation guards (one place)
