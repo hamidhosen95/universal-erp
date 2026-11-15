@@ -6,8 +6,8 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger) and E04b (statements, close, opening balances) implemented** |
-| Next phase | **E04c** (cash-flow, equity statement, notes, comparatives) and **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision); localisation validation is blocking for real data |
+| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances) and E04c (equity, cash flow, comparatives, drill-down) implemented** |
+| Next phase | **Notes/schedules** (the part of E04c deliberately not built) and **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision); localisation validation is blocking for real data |
 | Branch | `arena/c8f799af-universal-erp` (from `main` @ `cd05755`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
@@ -35,24 +35,31 @@ platform software**:
   sheet is checked against the accounting equation; a period closes through a recorded
   four-step checklist; opening balances arrive as a staged, validated batch that posts through
   the same engine.
+* **E04c — equity, cash flow, comparatives, drill-down:** cash is a declared flag on an asset
+  account, never a guess from a name; the cash-flow statement is indirect and reconciles to the
+  movement on those accounts or refuses (`FIN-CASHFLOW-UNRECONCILED`); the statement of changes
+  in equity rolls each equity account forward and ties it to the result; comparatives are the
+  same engine over a second range; every amount drills down to its posted lines. Closing is now
+  **period-scoped** — the entry names its period, a period closes once (defect D-19 fixed).
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **197 tests passing without a database**, **49 integration tests passing on real
-PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **44 ledger**
-and **39 reporting assertions** executed against PostgreSQL 18.6, with **27 negative-control
-assertions** across the three harnesses. Raw output in `evidence/platform/` and
+**Evidence:** **216 tests passing without a database**, **60 integration tests passing on real
+PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **44 ledger**,
+**39 reporting** and **18 analytics assertions** executed against PostgreSQL 18.6, with **46
+negative-control assertions** across the four harnesses. Raw output in `evidence/platform/` and
 `evidence/finance/`.
 
 **What that means commercially:** there is now a double-entry engine that produces a profit and
-loss and a balance sheet from tenant-defined mappings, closes a period through a recorded
+loss, a balance sheet, a statement of changes in equity and a reconciled cash-flow statement
+from tenant-defined mappings and classifications, closes one period at a time through a recorded
 checklist, and takes opening balances through a validated import — behind an authorisation
 boundary that refuses machine authority over money. It still cannot be sold as an ERP: **0 of
 187 modules are `PRODUCTION_READY`**, no operational module (sales, purchase, inventory) exists,
-there is **no cash-flow statement, no VAT return and no history import**, and **no chart of
-accounts, statement mapping, VAT treatment or fiscal calendar has been validated by a named
-Bangladesh accountant** — that review blocks real data.
+there are **no notes/schedules, no VAT return and no history import**, and **no chart of
+accounts, statement mapping, cash-flow classification, VAT treatment or fiscal calendar has been
+validated by a named Bangladesh accountant** — that review blocks real data.
 
 ## 2. How to resume (read this first, in this order)
 
@@ -118,10 +125,11 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E04c — richer reporting** (cash-flow, statement of changes in equity, notes/schedules,
-comparative periods, drill-down from a statement line to its entries) in
-`docs/reviews/EPIC_E04B.md` §5. The ledger now renders two statements; the gap an accountant
-will name next is the third statement and the comparatives.
+**Notes and schedules** — the one piece of the E04c scope deliberately not built
+(`docs/reviews/EPIC_E04C.md` §4, defects D-26/D-30). The ledger now renders all four statements
+with comparatives and a drill-down; what is still missing from a complete set of financial
+statements is the notes and the disclosure text behind them, which needs a validated statutory
+note list rather than an invented one.
 
 Three things run alongside it and none is optional:
 
@@ -129,14 +137,19 @@ Three things run alongside it and none is optional:
    accounts, the **12-section statement skeleton and every account mapping**, VAT treatment and
    the fiscal calendar before any real data is entered (`docs/reviews/EPIC_E04B.md`, owner
    decisions 1–2). The code assumes **nothing** about the fiscal year, deliberately.
-2. **Fiscal-year definition** — closing entries are cumulative until a calendar is decided
-   (defect D-19). This is a business decision with an accounting consequence.
+2. **Fiscal-year definition** — closing is now period-scoped (defect D-19 fixed in E04c), so the
+   calendar decides *which* periods exist rather than whether a closing is safe. Still a business
+   decision, and still needed before "prior year" can be derived automatically.
 2. **Owner decision on email provider** — still blocks MFA, verification, invitations and
    password reset (defects D-3/D-5 in `docs/reviews/EPIC_E02.md`).
+4. **Cash-flow classification and equity components** — owner decisions 1–3 in
+   `docs/reviews/EPIC_E04C.md` §6. The statement reconciles whatever the categories are, but a
+   firm has to say which category each section belongs in, and whether equity needs a component
+   model.
 
-CI is green on PR #2 (3/3 jobs, including PostgreSQL 16 integration), and both the integration
-suite and the PostgreSQL 16 harness run locally without Docker
-(`tools/run_pg_integration_checks.sh`, `tools/run_platform_checks.sh`).
+CI is green on `main` after the E04b merge (`db8ba42`), and both the integration suite and the
+PostgreSQL 16 harness run locally without Docker (`tools/run_pg_integration_checks.sh`,
+`tools/run_platform_checks.sh`).
 
 ## 7. Do not do these (violations are treated as defects)
 
@@ -164,8 +177,9 @@ suite and the PostgreSQL 16 harness run locally without Docker
 | Statutory rules verified | **0** (by design — none invented) |
 | Permissions defined | 9 (5 human-only, 4 AI-permitted) |
 | System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
-| Backend tests | 98 passing without a database + 7 integration tests passing on PostgreSQL 16.2 |
-| CI | 3 jobs green on PR #2: lint/types/tests, isolation evidence, PostgreSQL 16 integration |
+| Backend tests | 276 passing on PostgreSQL 16.2; 216 passing / 60 skipped without a database |
+| Finance API routes | 32 (chart, ledger, statements, close, imports, classification, drill-down) |
+| CI | 3 jobs green on `main` (`db8ba42`): lint/types/tests, isolation evidence, PostgreSQL 16 integration |
 | Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |
 | ADRs | 16 (0001–0016) |
 

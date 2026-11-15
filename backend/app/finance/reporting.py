@@ -1,4 +1,4 @@
-"""Statements, period close and opening balances (epic E04b).
+"""Statements, period close and opening balances (epics E04b and E04c).
 
 The ledger (epic E04) cannot be wrong. This module makes it *readable* and *closeable*
 without inventing a statutory value:
@@ -10,6 +10,16 @@ without inventing a statutory value:
 * a period closes through a **recorded checklist**, not by flipping a date;
 * opening balances arrive as a **staged, balanced batch** that posts through the same engine
   as every other entry.
+
+Epic E04c reads the same ledger three more ways, under the same rule — no invented figure:
+
+* the **statement of changes in equity** rolls each equity account forward and ties the change
+  to the result for the period;
+* the **cash-flow statement** is indirect, and reconciles to the movement on the accounts the
+  tenant flagged as cash. A section nobody classified blocks the statement instead of being
+  swept into "operating";
+* **comparatives** are the same model run over a second date range, not a second code path;
+* every reported amount **drills down** to the posted lines behind it.
 """
 
 from __future__ import annotations
@@ -29,17 +39,24 @@ from app.finance.models import (
     AccountMapping,
     CloseRun,
     CloseStep,
+    FiscalPeriod,
     ImportBatch,
     ImportRow,
     JournalEntry,
     StatementSection,
 )
 from app.finance.schemas import (
+    AccountLedgerOut,
+    CashFlowLineOut,
+    CashFlowOut,
     CloseRunRead,
     CloseStepRead,
+    EquityRowOut,
+    EquityStatementOut,
     ImportCreate,
     ImportRead,
     ImportRowRead,
+    LedgerRowOut,
     MappingRead,
     MappingSet,
     SectionCreate,
@@ -59,19 +76,23 @@ BS_TYPES = ("ASSET", "LIABILITY", "EQUITY")
 #: The skeleton installed by `bootstrap_sections`. Structure only: generic captions, no
 #: statutory wording, no amounts, no form numbers. It is **unverified** until a named
 #: Bangladesh accountant approves the mapping (ADR-0013, owner decision 1 in EPIC_E04.md).
-DEFAULT_SECTIONS: tuple[tuple[str, str, str, str, int, bool, bool], ...] = (
-    ("BS", "BS-ASSET-NONCURRENT", "Non-current assets", "DEBIT", 10, False, False),
-    ("BS", "BS-ASSET-CURRENT", "Current assets", "DEBIT", 20, False, False),
-    ("BS", "BS-LIABILITY-NONCURRENT", "Non-current liabilities", "CREDIT", 30, False, False),
-    ("BS", "BS-LIABILITY-CURRENT", "Current liabilities", "CREDIT", 40, False, False),
-    ("BS", "BS-EQUITY", "Share capital and reserves", "CREDIT", 50, False, False),
-    ("BS", "BS-EQUITY-RETAINED", "Retained earnings", "CREDIT", 55, True, False),
-    ("BS", "BS-EQUITY-RESULT", "Current period result", "CREDIT", 60, False, True),
-    ("PL", "PL-INCOME", "Operating income", "CREDIT", 10, False, False),
-    ("PL", "PL-OTHER-INCOME", "Other income", "CREDIT", 20, False, False),
-    ("PL", "PL-COGS", "Cost of sales", "DEBIT", 30, False, False),
-    ("PL", "PL-EXPENSE", "Operating expenses", "DEBIT", 40, False, False),
-    ("PL", "PL-FINANCE", "Finance costs", "DEBIT", 50, False, False),
+#: The trailing value is the section's **default cash-flow category** (epic E04c): also a
+#: default, also unverified, and changeable per tenant through
+#: `POST /finance/sections/{code}/cashflow-category`. It decides presentation only — the
+#: statement reconciles to the cash accounts whatever the categories are.
+DEFAULT_SECTIONS: tuple[tuple[str, str, str, str, int, bool, bool, str | None], ...] = (
+    ("BS", "BS-ASSET-NONCURRENT", "Non-current assets", "DEBIT", 10, False, False, "INVESTING"),
+    ("BS", "BS-ASSET-CURRENT", "Current assets", "DEBIT", 20, False, False, "OPERATING"),
+    ("BS", "BS-LIABILITY-NONCURRENT", "Non-current liabilities", "CREDIT", 30, False, False, "FINANCING"),
+    ("BS", "BS-LIABILITY-CURRENT", "Current liabilities", "CREDIT", 40, False, False, "OPERATING"),
+    ("BS", "BS-EQUITY", "Share capital and reserves", "CREDIT", 50, False, False, "FINANCING"),
+    ("BS", "BS-EQUITY-RETAINED", "Retained earnings", "CREDIT", 55, True, False, "FINANCING"),
+    ("BS", "BS-EQUITY-RESULT", "Current period result", "CREDIT", 60, False, True, None),
+    ("PL", "PL-INCOME", "Operating income", "CREDIT", 10, False, False, None),
+    ("PL", "PL-OTHER-INCOME", "Other income", "CREDIT", 20, False, False, None),
+    ("PL", "PL-COGS", "Cost of sales", "DEBIT", 30, False, False, None),
+    ("PL", "PL-EXPENSE", "Operating expenses", "DEBIT", 40, False, False, None),
+    ("PL", "PL-FINANCE", "Finance costs", "DEBIT", 50, False, False, None),
 )
 
 
@@ -92,6 +113,8 @@ class Movement:
     statement: str | None = None
     is_retained_earnings: bool = False
     is_current_result: bool = False
+    is_cash: bool = False
+    cashflow_category: str | None = None
 
     @property
     def moved(self) -> bool:
@@ -117,8 +140,95 @@ def build_statement(
     as_of: datetime.date,
     period_start: datetime.date | None = None,
     computed_section: tuple[str, str, str, int] | None = None,
+    prior: list[Movement] | None = None,
 ) -> StatementOut:
-    """Render a statement, or refuse. Never omit a balance silently."""
+    """Render a statement, or refuse. Never omit a balance silently.
+
+    `prior` renders the same statement over the comparison period and merges the two sets of
+    figures into `prior_amount`/`prior_total`. The comparison period goes through exactly the
+    same validation, so a prior period with an unmapped balance refuses just as loudly.
+    """
+    current = _build_single(
+        statement,
+        movements,
+        currency=currency,
+        as_of=as_of,
+        period_start=period_start,
+        computed_section=computed_section,
+    )
+    if prior is None:
+        return current
+    previous = _build_single(
+        statement,
+        prior,
+        currency=currency,
+        as_of=as_of,
+        period_start=period_start,
+        computed_section=computed_section,
+    )
+    return _with_comparatives(current, previous)
+
+
+def _with_comparatives(current: StatementOut, previous: StatementOut) -> StatementOut:
+    """Union of both periods' lines: a line that only moved last period still has to appear."""
+    cur_sections = {s.section_code: s for s in current.sections}
+    prev_sections = {s.section_code: s for s in previous.sections}
+    merged: list[SectionTotalOut] = []
+    for code in sorted(
+        set(cur_sections) | set(prev_sections),
+        key=lambda c: ((cur_sections.get(c) or prev_sections[c]).sort_order, c),
+    ):
+        cur = cur_sections.get(code)
+        prev = prev_sections.get(code)
+        meta = cur or prev
+        assert meta is not None
+        cur_lines = {line.account_code: line for line in (cur.lines if cur else [])}
+        prev_lines = {line.account_code: line for line in (prev.lines if prev else [])}
+        lines = [
+            StatementLineOut(
+                account_code=account,
+                account_name=(cur_lines.get(account) or prev_lines[account]).account_name,
+                amount=cur_lines[account].amount if account in cur_lines else Decimal("0"),
+                prior_amount=prev_lines[account].amount if account in prev_lines else Decimal("0"),
+            )
+            for account in sorted(set(cur_lines) | set(prev_lines))
+        ]
+        # A computed section (the current-period result line) has no lines of its own: its
+        # total comes from the statement, not from summing an empty list.
+        total = (
+            cur.total
+            if cur is not None and not cur.lines
+            else sum((line.amount for line in lines), Decimal("0"))
+        )
+        prior_total = (
+            prev.total
+            if prev is not None and not prev.lines
+            else sum((line.prior_amount or Decimal("0") for line in lines), Decimal("0"))
+        )
+        merged.append(
+            SectionTotalOut(
+                section_code=code,
+                section_name=meta.section_name,
+                side=meta.side,
+                sort_order=meta.sort_order,
+                lines=lines,
+                total=total,
+                prior_total=prior_total,
+            )
+        )
+    return current.model_copy(update={"sections": merged, "prior_net_result": previous.net_result})
+
+
+def _build_single(
+    statement: str,
+    movements: list[Movement],
+    *,
+    currency: str,
+    as_of: datetime.date,
+    period_start: datetime.date | None = None,
+    computed_section: tuple[str, str, str, int] | None = None,
+) -> StatementOut:
+    """The statement engine itself, for one period and one set of movements."""
     if statement not in ("BS", "PL"):
         raise AppError(ErrorCode.VALIDATION_FAILED, f"unknown statement {statement}")
 
@@ -279,6 +389,7 @@ def create_section(
             sort_order=cmd.sort_order,
             is_retained_earnings=cmd.is_retained_earnings,
             is_current_result=cmd.is_current_result,
+            cashflow_category=cmd.cashflow_category,
             created_by=actor.user_id,
         )
         session.add(section)
@@ -315,7 +426,7 @@ def bootstrap_sections(
             for s in session.scalars(select(StatementSection).where(StatementSection.tenant_id == tenant_id))
         }
         created = 0
-        for statement, code, name, side, order, retained, computed in DEFAULT_SECTIONS:
+        for statement, code, name, side, order, retained, computed, category in DEFAULT_SECTIONS:
             if (statement, code) in existing:
                 continue
             session.add(
@@ -329,6 +440,7 @@ def bootstrap_sections(
                     sort_order=order,
                     is_retained_earnings=retained,
                     is_current_result=computed,
+                    cashflow_category=category,
                     created_by=actor.user_id,
                 )
             )
@@ -470,6 +582,75 @@ def list_mappings(tenant_id: uuid.UUID) -> list[MappingRead]:
         ]
 
 
+def set_cashflow_category(
+    tenant_id: uuid.UUID,
+    section_code: str,
+    category: str | None,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> StatementSection:
+    """Classify a balance-sheet section as operating, investing or financing (tenant data)."""
+    if category not in (None, "OPERATING", "INVESTING", "FINANCING"):
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"unknown cash-flow category {category}")
+    with tenant_session(tenant_id) as session:
+        section = _section_of(session, tenant_id, section_code)
+        if section.statement != "BS":
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "only a balance-sheet section carries a cash-flow category",
+            )
+        previous = section.cashflow_category
+        section.cashflow_category = category
+        session.flush()
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.section.cashflow_category",
+            entity_type="fin.statement_section",
+            entity_id=section.id,
+            correlation_id=correlation_id,
+            detail={"section": section.code, "from": previous, "to": category},
+        )
+        session.refresh(section)
+        session.expunge(section)
+        return section
+
+
+def set_cash_flag(
+    tenant_id: uuid.UUID,
+    account_code: str,
+    is_cash: bool,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> Account:
+    """Declare (or un-declare) an asset account as cash."""
+    with tenant_session(tenant_id) as session:
+        account = _account_of(session, tenant_id, account_code)
+        if is_cash and account.account_type != "ASSET":
+            raise AppError(
+                ErrorCode.FIN_CASH_ACCOUNT_INVALID,
+                f"account {account.code} is a {account.account_type} account; only assets can be cash",
+            )
+        account.is_cash = is_cash
+        session.flush()
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="finance.account.cash_flag",
+            entity_type="fin.account",
+            entity_id=account.id,
+            correlation_id=correlation_id,
+            detail={"account": account.code, "is_cash": is_cash},
+        )
+        session.refresh(account)
+        session.expunge(account)
+        return account
+
+
 # ------------------------------------------------------------------------ statements
 _MOVEMENT_SQL = """
 WITH movement AS (
@@ -488,7 +669,8 @@ SELECT a.code, a.name, a.account_type,
        COALESCE(mv.debit, 0)  AS debit,
        COALESCE(mv.credit, 0) AS credit,
        s.code, s.name, s.side, s.sort_order, s.statement,
-       COALESCE(s.is_retained_earnings, false), COALESCE(s.is_current_result, false)
+       COALESCE(s.is_retained_earnings, false), COALESCE(s.is_current_result, false),
+       a.is_cash, s.cashflow_category
   FROM fin.account a
   LEFT JOIN movement mv ON mv.account_id = a.id
   LEFT JOIN fin.account_mapping m ON m.account_id = a.id AND m.tenant_id = a.tenant_id
@@ -519,6 +701,8 @@ def _load_movements(
             statement=statement,
             is_retained_earnings=retained,
             is_current_result=computed,
+            is_cash=is_cash,
+            cashflow_category=cashflow_category,
         )
         for (
             code,
@@ -533,6 +717,8 @@ def _load_movements(
             statement,
             retained,
             computed,
+            is_cash,
+            cashflow_category,
         ) in rows
     ]
 
@@ -554,11 +740,26 @@ def profit_and_loss(
     start: datetime.date,
     end: datetime.date,
     currency: str = "BDT",
+    prior_start: datetime.date | None = None,
+    prior_end: datetime.date | None = None,
 ) -> StatementOut:
+    """Profit and loss for a range, optionally with the comparison period beside it."""
     if end < start:
         raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
+    if (prior_start is None) != (prior_end is None):
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "a comparison period needs both a start and an end",
+        )
+    if prior_start is not None and prior_end is not None and prior_end < prior_start:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "the comparison period end precedes its start")
     with tenant_session(tenant_id) as session:
         movements = _load_movements(session, tenant_id, start=start, end=end)
+        prior = (
+            _load_movements(session, tenant_id, start=prior_start, end=prior_end)
+            if prior_start is not None and prior_end is not None
+            else None
+        )
     return build_statement(
         "PL",
         movements,
@@ -566,13 +767,33 @@ def profit_and_loss(
         as_of=end,
         period_start=start,
         computed_section=None,
+        prior=prior,
     )
 
 
-def balance_sheet(tenant_id: uuid.UUID, *, as_of: datetime.date, currency: str = "BDT") -> StatementOut:
+def balance_sheet(
+    tenant_id: uuid.UUID,
+    *,
+    as_of: datetime.date,
+    currency: str = "BDT",
+    prior_as_of: datetime.date | None = None,
+) -> StatementOut:
+    """Balance sheet as of a date, optionally with the comparison date beside it."""
     with tenant_session(tenant_id) as session:
         movements = _load_movements(session, tenant_id, start=None, end=as_of)
         computed = _computed_line(session, tenant_id)
+        prior = (
+            _load_movements(session, tenant_id, start=None, end=prior_as_of)
+            if prior_as_of is not None
+            else None
+        )
+    if prior is not None:
+        # Both columns must balance on their own before they are put next to each other.
+        assert_balanced(
+            build_statement(
+                "BS", prior, currency=currency, as_of=prior_as_of or as_of, computed_section=computed
+            )
+        )
     return assert_balanced(
         build_statement(
             "BS",
@@ -580,8 +801,377 @@ def balance_sheet(tenant_id: uuid.UUID, *, as_of: datetime.date, currency: str =
             currency=currency,
             as_of=as_of,
             computed_section=computed,
+            prior=prior,
         )
     )
+
+
+# ----------------------------------------------------- statement of changes in equity (E04c)
+def _signed(account_type: str, debit: Decimal, credit: Decimal) -> Decimal:
+    """Balance-sheet sign: a debit increases an asset and reduces everything else."""
+    if account_type in PL_TYPES:
+        return credit - debit
+    if account_type == "ASSET":
+        return debit - credit
+    return credit - debit
+
+
+def equity_statement(
+    tenant_id: uuid.UUID,
+    *,
+    start: datetime.date,
+    end: datetime.date,
+    currency: str = "BDT",
+) -> EquityStatementOut:
+    if end < start:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
+    with tenant_session(tenant_id) as session:
+        opening_movements = _load_movements(
+            session, tenant_id, start=None, end=start - datetime.timedelta(days=1)
+        )
+        range_movements = _load_movements(session, tenant_id, start=start, end=end)
+    return build_equity_statement(opening_movements, range_movements, currency=currency, start=start, end=end)
+
+
+def build_equity_statement(
+    opening_movements: list[Movement],
+    range_movements: list[Movement],
+    *,
+    currency: str,
+    start: datetime.date,
+    end: datetime.date,
+) -> EquityStatementOut:
+    """Roll every equity account forward, and tie the change to the result for the period.
+
+    Two independent groupings have to agree before this renders:
+
+    * the *ledger* balances over the range (sum of base debits equals sum of base credits);
+    * every account sits in a section of the statement its own type belongs to. When those
+      disagree the numbers below would still add up while meaning nothing, which is the exact
+      failure this epic is built to make impossible.
+    """
+    unmapped = _unmapped(range_movements)
+    if unmapped:
+        raise AppError(
+            ErrorCode.FIN_MAPPING_INCOMPLETE,
+            f"{len(unmapped)} account(s) with a movement are not mapped: {', '.join(unmapped[:20])}",
+            extra={"accounts": unmapped},
+        )
+    unmapped_opening = _unmapped(opening_movements)
+    if unmapped_opening:
+        raise AppError(
+            ErrorCode.FIN_MAPPING_INCOMPLETE,
+            "an opening balance is not mapped: " + ", ".join(unmapped_opening[:20]),
+            extra={"accounts": unmapped_opening},
+        )
+
+    def pl_result(movements: list[Movement]) -> Decimal:
+        income = sum((m.amount for m in movements if m.moved and m.account_type == "INCOME"), Decimal("0"))
+        expense = sum((m.amount for m in movements if m.moved and m.account_type == "EXPENSE"), Decimal("0"))
+        return income - expense
+
+    equity_types = ("EQUITY",)
+    opening: dict[str, Decimal] = {}
+    names: dict[str, str] = {}
+    for movement in opening_movements:
+        if movement.account_type in equity_types:
+            names[movement.account_code] = movement.account_name
+            opening[movement.account_code] = (
+                opening.get(movement.account_code, Decimal("0")) + movement.amount
+            )
+    movement_in_equity: dict[str, Decimal] = {}
+    for row_movement in range_movements:
+        if row_movement.account_type in equity_types:
+            names[row_movement.account_code] = row_movement.account_name
+            movement_in_equity[row_movement.account_code] = (
+                movement_in_equity.get(row_movement.account_code, Decimal("0")) + row_movement.amount
+            )
+
+    rows: list[EquityRowOut] = []
+    for code in sorted(set(opening) | set(movement_in_equity)):
+        opening_balance = opening.get(code, Decimal("0"))
+        change = movement_in_equity.get(code, Decimal("0"))
+        closing_balance = opening_balance + change
+        if opening_balance == 0 and change == 0:
+            continue
+        rows.append(
+            EquityRowOut(
+                account_code=code,
+                account_name=names[code],
+                opening_balance=opening_balance,
+                movement=change,
+                closing_balance=closing_balance,
+            )
+        )
+
+    opening_equity = sum((row.opening_balance for row in rows), Decimal("0"))
+    closing_equity = sum((row.closing_balance for row in rows), Decimal("0"))
+    movements_in_equity = sum((row.movement for row in rows), Decimal("0"))
+
+    # Control 1: the ledger must balance over the range, in base currency.
+    ledger_net = sum((m.debit - m.credit for m in range_movements if m.moved), Decimal("0"))
+    # Control 2: an account must not report into the other statement's sections. Computed
+    # from account types and section statements, which are independent facts.
+    conflicts = sorted(
+        {
+            m.account_code
+            for m in range_movements
+            if m.moved and m.statement is not None and (m.account_type in PL_TYPES) != (m.statement == "PL")
+        }
+    )
+    reconciled = ledger_net == 0 and not conflicts
+    if not reconciled:
+        raise AppError(
+            ErrorCode.FIN_EQUITY_UNRECONCILED,
+            "the equity movement does not agree with the ledger; the statement is withheld",
+            extra={
+                "ledger_net": str(ledger_net),
+                "cross_statement_accounts": conflicts[:20],
+            },
+        )
+
+    return EquityStatementOut(
+        currency=currency,
+        period_start=start,
+        period_end=end,
+        rows=rows,
+        opening_equity=opening_equity,
+        closing_equity=closing_equity,
+        movements_in_equity=movements_in_equity,
+        result_for_period=pl_result(range_movements),
+        unclosed_result_at_start=pl_result(opening_movements),
+        unclosed_result_at_end=pl_result(opening_movements) + pl_result(range_movements),
+        reconciled=reconciled,
+    )
+
+
+# ---------------------------------------------------------------- cash-flow statement (E04c)
+def cash_flow_statement(
+    tenant_id: uuid.UUID,
+    *,
+    start: datetime.date,
+    end: datetime.date,
+    currency: str = "BDT",
+) -> CashFlowOut:
+    if end < start:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
+    with tenant_session(tenant_id) as session:
+        movements = _load_movements(session, tenant_id, start=start, end=end)
+    return build_cash_flow_statement(movements, currency=currency, start=start, end=end)
+
+
+def build_cash_flow_statement(
+    movements: list[Movement],
+    *,
+    currency: str,
+    start: datetime.date,
+    end: datetime.date,
+) -> CashFlowOut:
+    """Indirect-method cash flow, reconciled against the movement on cash accounts.
+
+    The statement is assembled from three tenant facts and nothing else: which accounts are
+    cash, which balance-sheet section each account reports into, and which cash-flow category
+    the tenant gave that section. A section with a balance and no category blocks the
+    statement (`FIN-CASHFLOW-UNCLASSIFIED`) rather than being pushed into operating.
+    """
+    mapped = [m for m in movements if m.moved]
+    unmapped = _unmapped(mapped)
+    if unmapped:
+        raise AppError(
+            ErrorCode.FIN_MAPPING_INCOMPLETE,
+            f"{len(unmapped)} account(s) with a movement are not mapped: {', '.join(unmapped[:20])}",
+            extra={"accounts": unmapped},
+        )
+
+    cash = [m for m in mapped if m.is_cash]
+    if not cash:
+        raise AppError(
+            ErrorCode.FIN_CASHFLOW_NO_CASH,
+            "no account is flagged as cash, so a cash-flow statement has nothing to reconcile to",
+        )
+
+    non_cash_bs = [m for m in mapped if m.account_type in BS_TYPES and not m.is_cash]
+    unclassified = sorted({str(m.section_code) for m in non_cash_bs if m.cashflow_category is None})
+    if unclassified:
+        raise AppError(
+            ErrorCode.FIN_CASHFLOW_UNCLASSIFIED,
+            "these balance-sheet sections moved but have no cash-flow category: " + ", ".join(unclassified),
+            extra={"sections": unclassified},
+        )
+
+    grouped: dict[tuple[str, str, str], Decimal] = {}
+    for movement in non_cash_bs:
+        key = (
+            str(movement.cashflow_category),
+            str(movement.section_code),
+            str(movement.section_name),
+        )
+        # Cash impact of a balance-sheet movement: a net debit consumes cash, a net credit
+        # provides it — the same sign rule for an asset increase and a liability increase.
+        impact = -(movement.debit - movement.credit)
+        grouped[key] = grouped.get(key, Decimal("0")) + impact
+
+    def lines_for(category: str) -> list[CashFlowLineOut]:
+        return [
+            CashFlowLineOut(
+                section_code=section_code,
+                section_name=section_name,
+                category=category,  # type: ignore[arg-type]
+                amount=amount,
+            )
+            for (cat, section_code, section_name), amount in sorted(
+                grouped.items(), key=lambda item: (item[0][1], item[0][2])
+            )
+            if cat == category
+        ]
+
+    operating = lines_for("OPERATING")
+    investing = lines_for("INVESTING")
+    financing = lines_for("FINANCING")
+
+    income = sum((m.amount for m in mapped if m.account_type == "INCOME"), Decimal("0"))
+    expense = sum((m.amount for m in mapped if m.account_type == "EXPENSE"), Decimal("0"))
+    result_for_period = income - expense
+
+    net_operating = sum((line.amount for line in operating), Decimal("0"))
+    net_investing = sum((line.amount for line in investing), Decimal("0"))
+    net_financing = sum((line.amount for line in financing), Decimal("0"))
+    net_cash_flow = result_for_period + net_operating + net_investing + net_financing
+
+    cash_movement = sum((m.debit - m.credit for m in cash), Decimal("0"))
+    reconciled = net_cash_flow == cash_movement
+    if not reconciled:
+        raise AppError(
+            ErrorCode.FIN_CASHFLOW_UNRECONCILED,
+            "the cash-flow statement does not reconcile to the movement on cash accounts",
+            extra={
+                "net_cash_flow": str(net_cash_flow),
+                "cash_movement": str(cash_movement),
+                "difference": str(net_cash_flow - cash_movement),
+            },
+        )
+
+    return CashFlowOut(
+        currency=currency,
+        period_start=start,
+        period_end=end,
+        result_for_period=result_for_period,
+        operating=operating,
+        investing=investing,
+        financing=financing,
+        net_operating=net_operating,
+        net_investing=net_investing,
+        net_financing=net_financing,
+        net_cash_flow=net_cash_flow,
+        cash_movement=cash_movement,
+        reconciled=reconciled,
+        cash_accounts=sorted({m.account_code for m in cash}),
+    )
+
+
+# --------------------------------------------------------------------- drill-down (E04c)
+LEDGER_ROW_LIMIT = 2000
+
+_LEDGER_SQL = """
+SELECT l.entry_id, e.entry_no, e.entry_date, e.description, e.source_type, e.status,
+       l.debit, l.credit, l.base_debit, l.base_credit, l.currency,
+       p.code AS rd_project_code, l.memo
+  FROM fin.journal_line l
+  JOIN fin.journal_entry e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
+  LEFT JOIN fin.rd_project p ON p.id = l.rd_project_id AND p.tenant_id = l.tenant_id
+ WHERE l.tenant_id = :tenant AND l.account_id = :account_id
+   AND e.status IN ('POSTED', 'REVERSED')
+   AND e.entry_date BETWEEN :start_date AND :end_date
+ ORDER BY e.entry_date, e.entry_no, l.line_no
+"""
+
+
+def account_ledger(
+    tenant_id: uuid.UUID,
+    account_code: str,
+    *,
+    start: datetime.date,
+    end: datetime.date,
+    currency: str = "BDT",
+) -> AccountLedgerOut:
+    """The posted lines behind one account's movement — the drill-down behind every line."""
+    if end < start:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
+    with tenant_session(tenant_id) as session:
+        account = session.scalar(
+            select(Account).where(Account.tenant_id == tenant_id, Account.code == account_code)
+        )
+        if account is None:
+            raise AppError(ErrorCode.FIN_ACCOUNT_UNKNOWN, f"no account with code {account_code}")
+        rows = session.execute(
+            text(_LEDGER_SQL),
+            {
+                "tenant": str(tenant_id),
+                "account_id": str(account.id),
+                "start_date": start,
+                "end_date": end,
+            },
+        ).all()
+        prior = session.execute(
+            text(
+                """
+                SELECT COALESCE(SUM(l.base_debit), 0), COALESCE(SUM(l.base_credit), 0)
+                  FROM fin.journal_line l
+                  JOIN fin.journal_entry e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
+                 WHERE l.tenant_id = :tenant AND l.account_id = :account_id
+                   AND e.status IN ('POSTED', 'REVERSED')
+                   AND e.entry_date < :start_date
+                """
+            ),
+            {"tenant": str(tenant_id), "account_id": str(account.id), "start_date": start},
+        ).one()
+        details = AccountLedgerOut(
+            account_code=account.code,
+            account_name=account.name,
+            account_type=account.account_type,
+            currency=currency,
+            period_start=start,
+            period_end=end,
+            opening_balance=Decimal(prior[0]) - Decimal(prior[1]),
+            rows=[
+                LedgerRowOut(
+                    entry_id=entry_id,
+                    entry_no=entry_no,
+                    entry_date=entry_date,
+                    description=description,
+                    source_type=source_type,
+                    status=entry_status,
+                    debit=Decimal(debit),
+                    credit=Decimal(credit),
+                    base_debit=Decimal(base_debit),
+                    base_credit=Decimal(base_credit),
+                    currency=line_currency,
+                    rd_project_code=project_code,
+                    memo=memo,
+                )
+                for (
+                    entry_id,
+                    entry_no,
+                    entry_date,
+                    description,
+                    source_type,
+                    entry_status,
+                    debit,
+                    credit,
+                    base_debit,
+                    base_credit,
+                    line_currency,
+                    project_code,
+                    memo,
+                ) in rows[:LEDGER_ROW_LIMIT]
+            ],
+            total_debit=sum((Decimal(row[6]) for row in rows), Decimal("0")),
+            total_credit=sum((Decimal(row[7]) for row in rows), Decimal("0")),
+            closing_balance=Decimal("0"),
+            truncated=len(rows) > LEDGER_ROW_LIMIT,
+        )
+    details.closing_balance = details.opening_balance + details.total_debit - details.total_credit
+    return details
 
 
 # --------------------------------------------------------------------- period close
@@ -741,19 +1331,48 @@ def run_close(
 def post_closing_entries(
     tenant_id: uuid.UUID,
     *,
-    as_of: datetime.date,
+    period_id: uuid.UUID,
     actor: Principal,
     description: str | None = None,
     correlation_id: str | None = None,
 ) -> JournalEntry:
-    """Zero every profit-and-loss account into retained earnings, in one posted entry."""
+    """Zero one period's profit-and-loss accounts into retained earnings.
+
+    The period is the unit of closing. Epic E04b closed everything up to a date, which
+    silently carried earlier periods' result into the same entry (defect D-19); the entry now
+    names the period it closes, the database holds one live closing entry per period, and the
+    range it clears is the period's own range.
+    """
     with tenant_session(tenant_id) as session:
-        movements = _load_movements(session, tenant_id, start=None, end=as_of)
+        period = session.scalar(
+            select(FiscalPeriod).where(FiscalPeriod.tenant_id == tenant_id, FiscalPeriod.id == period_id)
+        )
+        if period is None:
+            raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "no such fiscal period")
+        if period.status != "OPEN":
+            raise AppError(
+                ErrorCode.FIN_PERIOD_CLOSED,
+                f"period {period.code} is {period.status}; a closing entry needs an open period",
+            )
+        existing = session.scalar(
+            select(JournalEntry).where(
+                JournalEntry.tenant_id == tenant_id,
+                JournalEntry.closes_period_id == period_id,
+                JournalEntry.status != "REVERSED",
+            )
+        )
+        if existing is not None:
+            # Idempotent replay: the key `closing:{period_id}` exists for exactly this. A
+            # second *different* closing entry is impossible — the unique index says so.
+            session.refresh(existing)
+            session.expunge(existing)
+            return existing
+        movements = _load_movements(session, tenant_id, start=period.starts_on, end=period.ends_on)
         pl_movements = [m for m in movements if m.moved and m.account_type in PL_TYPES]
         if not pl_movements:
             raise AppError(
                 ErrorCode.FIN_CLOSE_BLOCKED,
-                f"there are no profit-and-loss balances to close as of {as_of.isoformat()}",
+                f"period {period.code} has no profit-and-loss movement to close",
             )
         target = session.scalar(
             select(Account)
@@ -769,6 +1388,9 @@ def post_closing_entries(
                 ErrorCode.FIN_RETAINED_EARNINGS_MISSING,
                 "no account is mapped to a section flagged is_retained_earnings",
             )
+        target_code = target.code
+        period_code = period.code
+        period_ends_on = period.ends_on
 
     lines: list[dict[str, object]] = []
     total_debit = Decimal("0")
@@ -785,22 +1407,28 @@ def post_closing_entries(
     # The profit-and-loss lines already carry debits = original credits and credits = original
     # debits. A net profit (credits exceed debits) is therefore a credit to retained earnings.
     if total_debit > total_credit:
-        lines.append({"account_code": target.code, "credit": total_debit - total_credit})
+        lines.append({"account_code": target_code, "credit": total_debit - total_credit})
     elif total_credit > total_debit:
-        lines.append({"account_code": target.code, "debit": total_credit - total_debit})
+        lines.append({"account_code": target_code, "debit": total_credit - total_debit})
 
     from app.finance.schemas import JournalEntryCreate, JournalLineIn
 
     cmd = JournalEntryCreate(
-        entry_date=as_of,
+        entry_date=period_ends_on,
         currency="BDT",
         fx_rate=Decimal("1"),
-        description=(description or f"Year-end closing to retained earnings as of {as_of.isoformat()}")[:500],
+        description=(description or f"Closing entry for period {period_code} to retained earnings")[:500],
         source_type="CLOSING",
-        idempotency_key=f"closing:{as_of.isoformat()}",
+        idempotency_key=f"closing:{period_id}",
         lines=[JournalLineIn(**line) for line in lines],  # type: ignore[arg-type]
     )
-    return ledger.post_entry(tenant_id, cmd, actor=actor, correlation_id=correlation_id)
+    return ledger.post_entry(
+        tenant_id,
+        cmd,
+        actor=actor,
+        correlation_id=correlation_id,
+        closes_period_id=period_id,
+    )
 
 
 def _detach(session: Session, obj: object) -> None:

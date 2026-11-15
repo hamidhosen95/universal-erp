@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS fin.statement_section (
     sort_order           integer     NOT NULL DEFAULT 100,
     is_retained_earnings boolean     NOT NULL DEFAULT false,
     is_current_result    boolean     NOT NULL DEFAULT false,
+    cashflow_category    text,
     is_active            boolean     NOT NULL DEFAULT true,
     created_at           timestamptz NOT NULL DEFAULT now(),
     created_by           uuid,

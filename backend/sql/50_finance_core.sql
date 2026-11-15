@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS fin.account (
     normal_side  text        NOT NULL,
     parent_id    uuid        REFERENCES fin.account (id) ON DELETE RESTRICT,
     is_postable  boolean     NOT NULL DEFAULT true,
+    is_cash      boolean     NOT NULL DEFAULT false,
     is_active    boolean     NOT NULL DEFAULT true,
     created_at   timestamptz NOT NULL DEFAULT now(),
     created_by   uuid,
@@ -143,6 +144,8 @@ CREATE TABLE IF NOT EXISTS fin.journal_entry (
     posted_at       timestamptz,
     posted_by       uuid,
     correlation_id  text,
+    -- name the period a closing entry closes (epic E04c); NULL for every other entry
+    closes_period_id uuid        REFERENCES fin.fiscal_period (id) ON DELETE RESTRICT,
     created_at      timestamptz NOT NULL DEFAULT now(),
     created_by      uuid,
     version         integer     NOT NULL DEFAULT 1,
@@ -154,6 +157,9 @@ CREATE TABLE IF NOT EXISTS fin.journal_entry (
     CONSTRAINT entry_posted_consistency_chk CHECK ((status = 'POSTED') <= (posted_at IS NOT NULL)),
     CONSTRAINT entry_reversal_chk CHECK (
         (source_type = 'REVERSAL') = (reversal_of_id IS NOT NULL)
+    ),
+    CONSTRAINT entry_closing_target_chk CHECK (
+        (source_type = 'CLOSING') = (closes_period_id IS NOT NULL)
     )
 );
 

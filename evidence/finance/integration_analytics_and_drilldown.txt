@@ -1,0 +1,25 @@
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 11 items
+
+tests/integration/test_analytics_and_drilldown.py::test_cash_flow_reconciles_to_the_movement_on_the_bank_account PASSED [  9%]
+tests/integration/test_analytics_and_drilldown.py::test_cash_flow_refuses_an_unclassified_section PASSED [ 18%]
+tests/integration/test_analytics_and_drilldown.py::test_only_an_asset_can_be_flagged_as_cash PASSED [ 27%]
+tests/integration/test_analytics_and_drilldown.py::test_equity_ties_to_the_result_before_and_after_closing PASSED [ 36%]
+tests/integration/test_analytics_and_drilldown.py::test_closing_one_period_does_not_close_another PASSED [ 45%]
+tests/integration/test_analytics_and_drilldown.py::test_a_closing_entry_must_name_its_period PASSED [ 54%]
+tests/integration/test_analytics_and_drilldown.py::test_comparatives_put_two_periods_side_by_side PASSED [ 63%]
+tests/integration/test_analytics_and_drilldown.py::test_comparative_balance_sheet_balances_on_both_columns PASSED [ 72%]
+tests/integration/test_analytics_and_drilldown.py::test_drilldown_shows_the_entries_behind_a_statement_line PASSED [ 81%]
+tests/integration/test_analytics_and_drilldown.py::test_drilldown_is_scoped_to_the_tenant PASSED [ 90%]
+tests/integration/test_analytics_and_drilldown.py::test_drilldown_refuses_an_inverted_range PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 11 passed, 1 warning in 2.83s =========================

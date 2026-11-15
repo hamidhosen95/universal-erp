@@ -1,0 +1,35 @@
+## purpose
+Alembic 0005 against a brand-new database: the DDL chain reaches head and the three
+epic E04c columns exist. Captured 2026-11-15T03:28:55Z.
+
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## alembic upgrade head (empty database)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001, 0001 — tenancy foundation
+INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, 0002 — identity, roles, permissions and the audit trail (epic E02)
+INFO  [alembic.runtime.migration] Running upgrade 0002 -> 0003, 0003 — accounting core: chart of accounts, ledger, periods, R&D dimension (epic E04)
+INFO  [alembic.runtime.migration] Running upgrade 0003 -> 0004, 0004 — statements, period close and opening balances (epic E04b)
+INFO  [alembic.runtime.migration] Running upgrade 0004 -> 0005, 0005 — equity, cash flow, comparatives and drill-down (epic E04c)
+
+## resulting columns
+    table_name     |    column_name    | data_type | is_nullable 
+-------------------+-------------------+-----------+-------------
+ account           | is_cash           | boolean   | NO
+ journal_entry     | closes_period_id  | uuid      | YES
+ statement_section | cashflow_category | text      | YES
+(3 rows)
+
+## alembic head
+0005
+
+## indexes created by 0005
+          indexname           
+------------------------------
+ closing_entry_one_per_period
+ entry_status_date_idx
+ line_account_entry_idx
+(3 rows)
+

@@ -445,3 +445,42 @@ Two rules are worth remembering when extending this layer:
    be softened into a warning.
 2. **Compute the accounting equation from account types, not from captions.** Tenants may rename
    sections; the equation cannot be renamed.
+
+## 18. Equity, cash flow, comparatives and drill-down (epic E04c, 14 November 2026)
+
+E04b answered "what is the balance and what did we earn". E04c answers the three questions a
+reader asks next — *what changed in equity, where did the cash come from, and what is behind this
+line* — without adding a single hard-coded figure. Each answer is a different **grouping of the
+same posted lines**, and each one has to survive a control before it is returned.
+
+| Section | How it is computed | What refuses |
+|---|---|---|
+| Changes in equity | Every equity account: opening balance at `start − 1`, movement inside the range, closing = opening + movement. The result for the period is reported separately, with the unclosed result at both ends of the range | `FIN-EQUITY-UNRECONCILED` when the range does not balance, or when any account reports into the other statement's sections |
+| Cash flow (indirect) | `result_for_period` + the cash effect of each non-cash balance-sheet section, grouped by the section's `cashflow_category`; compared against the movement on the accounts whose `is_cash` is true | `FIN-CASHFLOW-UNCLASSIFIED` (a moved section has no category), `FIN-CASHFLOW-NO-CASH-ACCOUNTS`, `FIN-CASHFLOW-UNRECONCILED` |
+| Comparatives | The same engine run twice; the two periods' lines are merged by account code, so a line that only moved last period appears with `0` now | the same refusals as the standalone statement — the comparison column is validated too |
+| Drill-down | The posted lines of one account in a range, with entry number, date, description, source type, original and base amounts, R&D project and memo, plus opening/closing balance | `FIN-ACCOUNT-UNKNOWN`, and a cap of 2 000 rows flagged as `truncated` |
+
+Three decisions are worth recording, because each of them was a fork in the road:
+
+1. **Cash is a flag, not a name.** No regular expression over an account code decides what is
+   cash. A human flags an asset account; the database refuses the flag on anything else
+   (`account_cash_chk`). Every cash-based report therefore shares one definition.
+2. **Classification is tenant data; the reconciliation is not.** A tenant may move a section
+   between operating, investing and financing — the totals move, the `net_cash_flow` does not,
+   because it is computed from the ledger and then *checked* against the cash accounts. That is
+   why control B in `analytics_negative_controls.txt` matters: without the vocabulary constraint
+   a tenant could store a category the engine cannot read.
+3. **A closing entry closes a period, not a date.** The E04b signature took `as_of` and zeroed
+   every profit-and-loss balance up to that date — defect D-19. The entry now carries
+   `closes_period_id`, is dated the period end, clears only that period's range, and a unique
+   index makes a second live closing entry for the same period impossible.
+
+The sign convention that keeps the cash-flow statement readable: for every non-cash balance-sheet
+account the cash effect is `−(debit − credit)` in the range. A receivable increase consumes cash,
+a payable increase provides it, and a loan repayment consumes it — one rule, applied once. The
+statement then balances by construction *if and only if* the ledger does, which is exactly what
+makes `FIN-CASHFLOW-UNRECONCILED` a meaningful refusal rather than a decorative assertion.
+
+**Not built in this epic:** notes and schedules (D-30). A complete set of financial statements has
+notes; they need a validated statutory note list, and inventing one would violate ADR-0004 in
+spirit even though it contains no numbers.

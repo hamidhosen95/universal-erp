@@ -17,7 +17,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.finance import api as finance_api
-from app.finance.schemas import StatementOut
+from app.finance.schemas import AccountLedgerOut, CashFlowOut, EquityStatementOut, StatementOut
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import AI
@@ -38,6 +38,7 @@ def _section() -> SimpleNamespace:
         is_retained_earnings=False,
         is_current_result=False,
         is_active=True,
+        cashflow_category="OPERATING",
     )
 
 
@@ -80,6 +81,76 @@ def _stubbed_reporting(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda tenant_id, **kw: _statement(),
     )
     monkeypatch.setattr(finance_api.reporting, "balance_sheet", lambda tenant_id, **kw: _statement())
+    monkeypatch.setattr(
+        finance_api.reporting,
+        "equity_statement",
+        lambda tenant_id, **kw: EquityStatementOut(
+            currency="BDT",
+            period_start=datetime.date(2026, 11, 1),
+            period_end=datetime.date(2026, 11, 30),
+            rows=[],
+            opening_equity=Decimal("0"),
+            closing_equity=Decimal("0"),
+            movements_in_equity=Decimal("0"),
+            result_for_period=Decimal("0"),
+            unclosed_result_at_start=Decimal("0"),
+            unclosed_result_at_end=Decimal("0"),
+            reconciled=True,
+        ),
+    )
+    monkeypatch.setattr(
+        finance_api.reporting,
+        "cash_flow_statement",
+        lambda tenant_id, **kw: CashFlowOut(
+            currency="BDT",
+            period_start=datetime.date(2026, 11, 1),
+            period_end=datetime.date(2026, 11, 30),
+            result_for_period=Decimal("0"),
+            operating=[],
+            investing=[],
+            financing=[],
+            net_operating=Decimal("0"),
+            net_investing=Decimal("0"),
+            net_financing=Decimal("0"),
+            net_cash_flow=Decimal("0"),
+            cash_movement=Decimal("0"),
+            reconciled=True,
+            cash_accounts=[],
+        ),
+    )
+    monkeypatch.setattr(
+        finance_api.reporting,
+        "account_ledger",
+        lambda tenant_id, account_code, **kw: AccountLedgerOut(
+            account_code=account_code,
+            account_name="Cash",
+            account_type="ASSET",
+            currency="BDT",
+            period_start=datetime.date(2026, 11, 1),
+            period_end=datetime.date(2026, 11, 30),
+            opening_balance=Decimal("0"),
+            rows=[],
+            total_debit=Decimal("0"),
+            total_credit=Decimal("0"),
+            closing_balance=Decimal("0"),
+        ),
+    )
+    monkeypatch.setattr(finance_api.reporting, "set_cashflow_category", lambda *a, **k: _section())
+    monkeypatch.setattr(
+        finance_api.reporting,
+        "set_cash_flag",
+        lambda *a, **k: SimpleNamespace(
+            id=uuid.uuid4(),
+            code="1010",
+            name="Cash",
+            account_type="ASSET",
+            normal_side="DEBIT",
+            parent_id=None,
+            is_postable=True,
+            is_active=True,
+            is_cash=True,
+        ),
+    )
     monkeypatch.setattr(
         finance_api.reporting,
         "run_close",
@@ -155,7 +226,17 @@ def _import_body() -> dict[str, Any]:
         ("put", "/api/v1/finance/mappings", {"account_code": "1010", "section_code": "BS-ASSET-CURRENT"}),
         ("delete", "/api/v1/finance/mappings/1010", None),
         ("post", f"/api/v1/finance/periods/{PERIOD_ID}/close-run", None),
-        ("post", "/api/v1/finance/closing-entries", {"as_of": "2026-11-30"}),
+        (
+            "post",
+            "/api/v1/finance/closing-entries",
+            {"period_id": "0193f2b6-0000-7000-8000-000000000000"},
+        ),
+        (
+            "post",
+            "/api/v1/finance/sections/BS-ASSET-CURRENT/cashflow-category",
+            {"cashflow_category": "INVESTING"},
+        ),
+        ("post", "/api/v1/finance/accounts/1010/cash-flag", {"is_cash": True}),
         ("post", f"/api/v1/finance/imports/{BATCH_ID}/post", None),
     ],
 )
@@ -193,6 +274,36 @@ def test_a_reader_can_see_the_statements(client: TestClient, as_principal: Any) 
         == 200
     )
     assert client.get("/api/v1/finance/statements/balance-sheet").status_code == 200
+    for path in ("/api/v1/finance/statements/equity", "/api/v1/finance/statements/cash-flow"):
+        assert client.get(path, params={"start": "2026-11-01", "end": "2026-11-30"}).status_code == 200, path
+    assert (
+        client.get(
+            "/api/v1/finance/accounts/1010/ledger",
+            params={"start": "2026-11-01", "end": "2026-11-30"},
+        ).status_code
+        == 200
+    )
+
+
+def test_a_human_may_define_how_the_reports_are_read(client: TestClient, as_principal: Any) -> None:
+    """Classification is a human act on tenant data, not an AI inference."""
+    as_principal(principal(permissions={Permission.ACCOUNT_MANAGE, Permission.ACCOUNT_READ}))
+    section = client.post(
+        "/api/v1/finance/sections/BS-ASSET-CURRENT/cashflow-category",
+        json={"cashflow_category": "INVESTING"},
+    )
+    assert section.status_code == 200
+    assert section.json()["cashflow_category"] == "OPERATING"  # the stub's value
+
+    flagged = client.post("/api/v1/finance/accounts/1010/cash-flag", json={"is_cash": True})
+    assert flagged.status_code == 200
+    assert flagged.json()["is_cash"] is True
+
+    bad = client.post(
+        "/api/v1/finance/sections/BS-ASSET-CURRENT/cashflow-category",
+        json={"cashflow_category": "SOMEWHERE"},
+    )
+    assert bad.status_code == 422
 
 
 def test_a_reader_cannot_define_sections(client: TestClient, as_principal: Any) -> None:

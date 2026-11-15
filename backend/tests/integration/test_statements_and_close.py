@@ -37,6 +37,7 @@ from sqlalchemy import text
 pytestmark = pytest.mark.integration
 
 TODAY = datetime.date(2026, 11, 15)
+PERIOD_END = datetime.date(2026, 11, 30)
 MONTH_START = datetime.date(2026, 11, 1)
 
 
@@ -219,14 +220,22 @@ def test_closing_entry_moves_the_result_to_retained_earnings(books) -> None:  # 
     _post(books, "1010", "4000", "1000")
     _post(books, "5000", "1010", "400")
 
-    entry = reporting.post_closing_entries(books["tenant"], as_of=TODAY, actor=books["actor"])
+    entry = reporting.post_closing_entries(
+        books["tenant"], period_id=books["period"].id, actor=books["actor"]
+    )
     assert entry.source_type == "CLOSING"
     assert entry.status == "POSTED"
+    assert entry.closes_period_id == books["period"].id, "the entry names the period it closes"
 
-    after = reporting.profit_and_loss(books["tenant"], start=MONTH_START, end=TODAY)
+    # Scoped closing (epic E04c, defect D-19): the entry is dated the period end, so a
+    # profit-and-loss report that stops mid-period still shows the period's trading.
+    part_period = reporting.profit_and_loss(books["tenant"], start=MONTH_START, end=TODAY)
+    assert part_period.net_result == Decimal("600.0000")
+
+    after = reporting.profit_and_loss(books["tenant"], start=MONTH_START, end=PERIOD_END)
     assert after.net_result == Decimal("0"), "the P&L must be empty after closing"
 
-    sheet = reporting.balance_sheet(books["tenant"], as_of=TODAY)
+    sheet = reporting.balance_sheet(books["tenant"], as_of=PERIOD_END)
     assert sheet.balanced is True
     sections = {s.section_code: s for s in sheet.sections}
     assert sections["BS-EQUITY-RETAINED"].total == Decimal("600.0000")
@@ -235,8 +244,9 @@ def test_closing_entry_moves_the_result_to_retained_earnings(books) -> None:  # 
 
 def test_closing_entry_is_idempotent(books) -> None:  # type: ignore[no-untyped-def]
     _post(books, "1010", "4000", "100")
-    first = reporting.post_closing_entries(books["tenant"], as_of=TODAY, actor=books["actor"])
-    second = reporting.post_closing_entries(books["tenant"], as_of=TODAY, actor=books["actor"])
+    period_id = books["period"].id
+    first = reporting.post_closing_entries(books["tenant"], period_id=period_id, actor=books["actor"])
+    second = reporting.post_closing_entries(books["tenant"], period_id=period_id, actor=books["actor"])
     assert first.id == second.id
     assert fin.count_posted(books["tenant"]) == 2, "the sale and one closing entry"
 
@@ -261,8 +271,9 @@ def test_closing_requires_a_retained_earnings_target(tenant, actor) -> None:  # 
     reporting.set_mapping(tenant, MappingSet(account_code="1010", section_code="BS-CASH"), actor=me)
     reporting.set_mapping(tenant, MappingSet(account_code="4000", section_code="PL-REV"), actor=me)
     _post({"tenant": tenant, "actor": me}, "1010", "4000", "10")
+    period = fin.list_periods(tenant)[0]
     with pytest.raises(AppError) as exc:
-        reporting.post_closing_entries(tenant, as_of=TODAY, actor=me)
+        reporting.post_closing_entries(tenant, period_id=period.id, actor=me)
     assert exc.value.code is ErrorCode.FIN_RETAINED_EARNINGS_MISSING
 
 

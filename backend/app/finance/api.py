@@ -16,9 +16,13 @@ from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from app.finance import reporting, service
 from app.finance.schemas import (
     AccountCreate,
+    AccountLedgerOut,
     AccountRead,
+    CashFlagUpdate,
+    CashFlowOut,
     CloseRunRead,
     ClosingEntryCreate,
+    EquityStatementOut,
     ImportCreate,
     ImportRead,
     JournalEntryCreate,
@@ -32,6 +36,7 @@ from app.finance.schemas import (
     RdProjectRead,
     SectionCreate,
     SectionRead,
+    SectionUpdate,
     StatementOut,
     TrialBalance,
 )
@@ -301,6 +306,50 @@ def bootstrap_sections(
     return [SectionRead.model_validate(s) for s in rows]
 
 
+@router.post(
+    "/sections/{section_code}/cashflow-category",
+    response_model=SectionRead,
+    summary="Classify a balance-sheet section for the cash-flow statement (human-only)",
+)
+def set_cashflow_category(
+    section_code: Annotated[str, Path(max_length=60)],
+    cmd: SectionUpdate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_MANAGE))],
+) -> SectionRead:
+    assert principal.tenant_id is not None
+    section = reporting.set_cashflow_category(
+        principal.tenant_id,
+        section_code,
+        cmd.cashflow_category,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    return SectionRead.model_validate(section)
+
+
+@router.post(
+    "/accounts/{account_code}/cash-flag",
+    response_model=AccountRead,
+    summary="Declare an asset account as cash (human-only)",
+)
+def set_cash_flag(
+    account_code: Annotated[str, Path(max_length=40)],
+    cmd: CashFlagUpdate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_MANAGE))],
+) -> AccountRead:
+    assert principal.tenant_id is not None
+    account = reporting.set_cash_flag(
+        principal.tenant_id,
+        account_code,
+        cmd.is_cash,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    return AccountRead.model_validate(account)
+
+
 @router.get("/mappings", response_model=list[MappingRead], summary="Account to statement-line map")
 def list_mappings(
     principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_READ))],
@@ -351,9 +400,13 @@ def profit_and_loss(
     principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
     start: Annotated[datetime.date, Query()],
     end: Annotated[datetime.date, Query()],
+    prior_start: Annotated[datetime.date | None, Query(description="comparison period start")] = None,
+    prior_end: Annotated[datetime.date | None, Query(description="comparison period end")] = None,
 ) -> StatementOut:
     assert principal.tenant_id is not None
-    return reporting.profit_and_loss(principal.tenant_id, start=start, end=end)
+    return reporting.profit_and_loss(
+        principal.tenant_id, start=start, end=end, prior_start=prior_start, prior_end=prior_end
+    )
 
 
 @router.get(
@@ -364,9 +417,55 @@ def profit_and_loss(
 def balance_sheet(
     principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
     as_of: Annotated[datetime.date | None, Query()] = None,
+    prior_as_of: Annotated[datetime.date | None, Query(description="comparison date")] = None,
 ) -> StatementOut:
     assert principal.tenant_id is not None
-    return reporting.balance_sheet(principal.tenant_id, as_of=as_of or datetime.date.today())
+    return reporting.balance_sheet(
+        principal.tenant_id, as_of=as_of or datetime.date.today(), prior_as_of=prior_as_of
+    )
+
+
+@router.get(
+    "/statements/equity",
+    response_model=EquityStatementOut,
+    summary="Statement of changes in equity (refuses when it does not tie to the ledger)",
+)
+def equity_statement(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    start: Annotated[datetime.date, Query()],
+    end: Annotated[datetime.date, Query()],
+) -> EquityStatementOut:
+    assert principal.tenant_id is not None
+    return reporting.equity_statement(principal.tenant_id, start=start, end=end)
+
+
+@router.get(
+    "/statements/cash-flow",
+    response_model=CashFlowOut,
+    summary="Indirect cash-flow statement (reconciles to the movement on cash accounts)",
+)
+def cash_flow_statement(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    start: Annotated[datetime.date, Query()],
+    end: Annotated[datetime.date, Query()],
+) -> CashFlowOut:
+    assert principal.tenant_id is not None
+    return reporting.cash_flow_statement(principal.tenant_id, start=start, end=end)
+
+
+@router.get(
+    "/accounts/{account_code}/ledger",
+    response_model=AccountLedgerOut,
+    summary="The posted lines behind one account's movement (drill-down)",
+)
+def account_ledger(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    account_code: Annotated[str, Path(max_length=40)],
+    start: Annotated[datetime.date, Query()],
+    end: Annotated[datetime.date, Query()],
+) -> AccountLedgerOut:
+    assert principal.tenant_id is not None
+    return reporting.account_ledger(principal.tenant_id, account_code, start=start, end=end)
 
 
 # ------------------------------------------------------------------ close & imports
@@ -390,7 +489,7 @@ def close_run(
     "/closing-entries",
     response_model=JournalEntryRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Post the year-end closing entry to retained earnings (human-only)",
+    summary="Close one fiscal period's result into retained earnings (human-only)",
 )
 def closing_entry(
     cmd: ClosingEntryCreate,
@@ -400,7 +499,7 @@ def closing_entry(
     assert principal.tenant_id is not None
     entry = reporting.post_closing_entries(
         principal.tenant_id,
-        as_of=cmd.as_of,
+        period_id=cmd.period_id,
         actor=principal,
         description=cmd.description,
         correlation_id=correlation_of(request),
