@@ -560,3 +560,47 @@ Known limitations, recorded as defects rather than fixed quietly: an unapplied c
 in the bucket of its own due date (D-37), tax is document-level only (D-38), a draft cannot be
 voided (D-39), subledger-only set-offs are not period-controlled (D-40), and exactly one control
 account per party type exists (D-41).
+
+## 21. Payables (epic E06, 14 November 2026)
+
+E06 answers the question E05 left open: when the other side of the same invariant arrives, is it a
+copy? The answer taken was **no copy** — two sets of tables, **one implementation per invariant**.
+
+| Section | How it works | What refuses |
+|---|---|---|
+| Bill and supplier credit (`fin.ap_document`) | `BILL` or `CREDIT_NOTE` with a supplier, dates, currency, computed totals, one tax **amount**, one tax account, one signed open amount (negative while owed) and the supplier's own invoice number. Posting writes one ordinary journal (`source_type = 'AP_DOCUMENT'`) through the ledger's primitives | `FIN-AP-DOCUMENT-INVALID` (no lines, lines that do not sum, no declared control account, a foreign currency, re-posting, **posting without the supplier reference**), `FIN-AP-DOCUMENT-NO-TAKEN`, `FIN-AP-IMMUTABLE` (any change after posting, reference included) |
+| Lines (`fin.ap_line`) | The debit side of the bill: expense or asset accounts only | `FIN-AP-LINE-INVALID` (income, a summary account, a retired account, another tenant's account) |
+| Payment (`fin.ap_allocation`, kind `PAYMENT`) | `DR` control gross, `CR` the account the money left net, and — optionally — `CR` withholding payable. The bill is settled **gross**, so a withheld amount does not leave the bill open | `FIN-AP-ALLOCATION-INVALID` (cross-supplier, draft target, no journal, a withholding amount without its account, withholding ≥ the payment; the database also refuses withholding on anything that is not a payment, so the service's `VALIDATION_FAILED` is the polite version of the same rule), `FIN-AP-OVER-ALLOCATED` |
+| Supplier credit set-off (kind `CREDIT_NOTE`) | Posts **nothing**: both documents are already in the ledger, so the allocation is the whole event | the same two codes; a credit note cannot be the target of an allocation |
+| Write-off (kind `WRITE_OFF`) | `DR` the control account, `CR` an expense; cannot withhold | `FIN-AP-ALLOCATION-INVALID` (no journal), `VALIDATION_FAILED` (withholding on a write-off) |
+| Duplicate detection | Partial unique index on `(tenant_id, party_id, supplier_reference)` for **posted** bills, a pre-post check in the service, and `GET /ap/duplicates` (the same supplier reference, plus same supplier and same amount within ±30 days, reported but not blocked) | `FIN-AP-DUPLICATE-BILL` (409) — the same paper invoice posted twice |
+| Control account | The `SUPPLIER` row of `fin.ar_control`: declared by a human, postable and active, `LIABILITY`, distinct from the receivable account, immovable once bills exist | `FIN-AP-CONTROL-MISSING`, `FIN-AP-CONTROL-INVALID` |
+| Reconciliation and aging | `SUM(open_amount)` against the control account's `SUM(debit − credit)`, computed two ways; aging reuses the tenant's edges on due dates | `FIN-AP-UNRECONCILED` (422) — and `/ap/aging` will not print while it stands |
+| Referential refusal | A bill whose party is not a supplier, the tenant's own currency only, one supplier's bill per reference | `FIN-AP-DOCUMENT-INVALID`, `FIN-CURRENCY-MISMATCH`, `FIN-PARTY-UNKNOWN` |
+
+Decisions worth recording:
+
+1. **One trigger function, two tables, and a test that proves it.** Six bodies serve both sides; the
+   side arrives as `TG_ARGV[0]` because PostgreSQL forbids declared arguments on a `RETURNS trigger`
+   function. The parity harness compares `pg_proc` oids rather than names, so drift is a test
+   failure — that is the whole difference between Option B and two copies that look alike today.
+2. **No table was renamed to make payables feel symmetric.** `fin.ar_control` keeps its name and
+   holds both sides' declarations; `fin.ar_aging` holds the tenant's one set of edges. Renaming them
+   to `subledger_*` was considered and rejected: it would have rewritten E05's schema and every
+   reference to it to buy nothing but tidiness.
+3. **A payable is a negative open amount.** The subledger sums to a liability; the API reports
+   `open_amount` (signed, for the reconciliation) *and* `amount_due` (positive, for a human), so the
+   sign convention never has to be guessed at a call site.
+4. **Withholding is a leg, not a rate.** The payment carries the amount and the account it is owed
+   to; no 5%, no 7.5%, no VDS certificate and no return (D-48). The arithmetic is proven; the
+   statutory rate is not ours to choose (ADR-0013).
+5. **Duplicate detection is a database constraint plus an advisory query.** The unique index refuses
+   a second posting of the same reference; the amount-window query *reports* a suspicion and blocks
+   nothing, because a genuine monthly retainer looks exactly like a double payment.
+
+Known limitations, recorded as defects rather than fixed quietly: **no three-way matching** (D-44 —
+the epic's headline limitation, and the reason payables records obligations without controlling
+payments), no supplier advances (D-45), a debit note folded into the credit note (D-46), supplier
+creation still on `finance.party.manage` (D-47), withholding as an entered amount (D-48), **no
+payment approval / maker-checker** (D-49), and settlement inside a closed period permitted for a
+set-off that posts nothing (D-50).

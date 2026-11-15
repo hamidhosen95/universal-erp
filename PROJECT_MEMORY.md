@@ -6,9 +6,9 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package) and E05 (parties, invoices, receipts, aging, reconciliation — the first operational finance subledger) implemented** |
-| Next phase | **E06 — payables** (`FIN-06`, the mirror of E05 on the supplier side) or **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision). Tax treatment on invoices, note **content** and localisation validation are still blocking for real data |
-| Branch | `arena/3eda5766-universal-erp` (from `main` @ `f369606`) |
+| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation) and E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides) implemented** |
+| Next phase | **E02b** (MFA, verification, reset, invitations — blocked on an email-provider decision), **procurement** (`PRC-07` goods receipt, `PRC-10` invoice matching — the only route to three-way matching, D-44) or **`PLT-16`** workflow (without it `AP-8` payment approval cannot be answered). Tax treatment on documents, note **content** and localisation validation are still blocking for real data |
+| Branch | `arena/42fa9d6d-universal-erp` (from `main` @ `4fd01c7`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -54,15 +54,26 @@ platform software**:
   human** (`fin.ar_control`) — never inferred from a code prefix. The reconciliation compares the
   subledger with the ledger two ways and **refuses** the aging report on any difference
   (`FIN-AR-UNRECONCILED`). A posted invoice is history: corrections are credit notes.
+* **E06 — payables:** the same mechanism on the other side, built so that there is **one
+  implementation per invariant rather than two copies**. Six `fin.*_subledger_*` trigger functions
+  take the side as `TG_ARGV[0]` and are attached to both sets of tables; the six E05 per-side
+  bodies are dropped in the same migration, and a parity harness proves both sides resolve to the
+  same `pg_proc` oid. Supplier bills post one ordinary journal, payments settle them by allocation
+  (optionally withholding tax), supplier credits set off without posting at all, duplicate supplier
+  references are refused on posted bills, and open amounts stay derived. **No table was renamed**:
+  payables reuse the `SUPPLIER` row of `fin.ar_control` and the tenant's one set of aging edges.
+  What it does **not** do is control disbursement — no three-way matching (D-44), no payment
+  approval (D-49), no statutory withholding rate (D-48).
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **314 tests passing without a database**, **112 integration tests passing on real
-PostgreSQL 16.2** with the runtime role (so RLS applies), **46 tenant-isolation**, **44 ledger**,
-**39 reporting**, **18 analytics**, **23 notes** and **41 receivables assertions** executed against
-PostgreSQL 18.6, with **84 negative-control assertions** across the six harnesses. Raw output in
-`evidence/platform/` and `evidence/finance/`.
+**Evidence:** **357 tests passing without a database**, **144 integration tests passing on real
+PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **43 ledger**,
+**38 reporting**, **18 analytics**, **23 notes**, **41 receivables**, **35 payables** and **21
+subledger-parity assertions** executed against PostgreSQL 16.2, with **94 negative-control
+assertions** across the seven harnesses. Raw output in `evidence/platform/` and
+`evidence/finance/`.
 
 **What that means commercially:** there is now a double-entry engine that produces a profit and
 loss, a balance sheet, a statement of changes in equity, a reconciled cash-flow statement and a
@@ -71,7 +82,7 @@ classifications, closes one period at a time through a recorded checklist, and t
 balances through a validated import — behind an authorisation
 boundary that refuses machine authority over money. It still cannot be sold as an ERP: **0 of
 187 modules are `PRODUCTION_READY`**, no operational module (sales orders, purchase, inventory)
-exists — receivables is a finance subledger, not a sales module —
+exists — receivables and payables are finance subledgers, not sales or purchase modules —
 there is **no note *content*** (the mechanism exists; the statutory note list and its wording
 must come from an accountant), **no VAT return and no history import**, and **no chart of
 accounts, statement mapping, cash-flow classification, note list, VAT treatment or fiscal
@@ -141,11 +152,12 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**A first operational module** (`FIN-05` receivables / `INV-14` sales) — the reporting stack is
-now closed: four statements, comparatives, drill-down, notes and the package
-(`docs/reviews/EPIC_E04C.md`, `docs/reviews/EPIC_E04D.md`). The next thing that makes the system
-useful to a business is a document that creates a journal — an invoice — rather than one more
-report over an empty ledger.
+**Procurement, or the workflow engine.** Both subledgers now exist and both refuse to disagree
+with the ledger (`docs/reviews/EPIC_E05.md`, `docs/reviews/EPIC_E06.md`). The two largest recorded
+control gaps are not finance code at all: paying for goods that were never received (D-44 — needs
+`PRC-07` goods receipt and `PRC-10` invoice matching) and one human both entering and paying a bill
+(D-49 — needs `PLT-16` workflow for a maker-checker threshold). Either one, or `E02b` if the
+email-provider decision lands first.
 
 Three things run alongside it and none is optional:
 
