@@ -49,7 +49,7 @@ Phase 0 design
   docs/plan/                       backlog · roadmap · budget · team & AI-agent workflow · risk register
   docs/qa/                         test strategy, 20 invariants, 14-step acceptance journey, evidence protocol
   docs/legal/                      verified licence inventory · IP risk register
-  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d/E05/E06 records
+  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d/E05/E06 records · the next epic's scope gate
   docs/governance/                 module status rules
 
 Phase 1 platform (E01 + E02) and the accounting core (E04 + E04b + E04c + E04d + E05 + E06)
