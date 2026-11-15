@@ -20,6 +20,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0014](ADR-0014-schema-source-of-truth.md) | Canonical SQL migrations executed through Alembic | PROPOSED | No |
 | [0015](ADR-0015-isolation-evidence.md) | Security controls proven on a real engine, with a negative control | PROPOSED | No |
 | [0016](ADR-0016-identity-and-ai-authority.md) | First-party identity with database-enforced AI authority | PROPOSED | **Yes** (ADR-0008 policy) |
+| [0017](ADR-0017-approval-semantics.md) | Approval semantics: one record, one decision, enforced by the database | ACCEPTED | **Yes** (the `app.actor_id` transaction contract, and the four gated actions) |
 
 ## Status vocabulary
 

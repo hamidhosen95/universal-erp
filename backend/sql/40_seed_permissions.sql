@@ -45,3 +45,13 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('finance.ap.pay',            'finance', 'Pay a bill, or apply a supplier credit to it',           true),
     ('finance.ap.manage',         'finance', 'Declare the payable control account and create suppliers', true)
 ON CONFLICT (code) DO NOTHING;
+
+-- Approval kernel (epic E07). Requesting is delegable — an AI may prepare an ask, exactly as it may
+-- draft the document the ask is about (ADR-0008). Deciding and setting the threshold are human-only:
+-- an approval a machine can give is not an approval.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('platform.approval.read',    'platform', 'Read approval policies and requests',                 false),
+    ('platform.approval.request', 'platform', 'Ask for approval of a consequential action',         false),
+    ('platform.approval.decide',  'platform', 'Approve or reject a request made by someone else',    true),
+    ('platform.approval.manage',  'platform', 'Declare the approval threshold for an action',         true)
+ON CONFLICT (code) DO NOTHING;

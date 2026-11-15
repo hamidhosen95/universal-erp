@@ -6,9 +6,9 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation) and E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides) implemented** |
-| Next phase | **E07 — approval kernel** (`PLT-16` slice 1: maker-checker enforced in the database, closes D-49): scope gate written, **awaiting your approval** (`docs/reviews/EPIC_E07_APPROVAL_PLAN.md`, decisions E07-1…E07-8). The full `PLT-16` engine needs `ORG-01`, which does not exist, and `ORG-01` carries the multi-company question (E07-8). Tax treatment on documents, note **content** and localisation validation are still blocking for real data |
-| Branch | `arena/42fa9d6d-universal-erp` (from `main` @ `4fd01c7`) |
+| Current phase | **P1 Platform foundation + accounting core + approval kernel — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation), E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides) and E07 (the approval kernel: maker-checker enforced in the database on four consequential actions) implemented** |
+| Next phase | **E07 delivered — awaiting your review** (`docs/reviews/EPIC_E07.md`). It closes **D-49** for the four gated actions *for tenants who declare a threshold*: the product ships **zero** policies (E07-3), so nothing changes until a tenant writes one. Still blocking for real data: localisation validation, tax treatment on documents, note **content**. Still open and needing you: **E07-8** (multi-company, which `ORG-01` carries) and whether procurement (D-44 three-way matching) is the next epic |
+| Branch | `arena/25d5ae00-universal-erp` (from `main` @ `c63ddee`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -64,15 +64,29 @@ platform software**:
   payables reuse the `SUPPLIER` row of `fin.ar_control` and the tenant's one set of aging edges.
   What it does **not** do is control disbursement — no three-way matching (D-44), no payment
   approval (D-49), no statutory withholding rate (D-48).
+* **E07 — approval kernel (`PLT-16` slice 1):** two tables (`platform.approval_policy`,
+  `platform.approval_request`), four trigger functions and the acting user in the transaction
+  scope (`app.actor_id`, the only change to ADR-0003's contract). A tenant declares "above this
+  amount, in this currency, this action needs a second human"; the gate then refuses the payment,
+  the bill post, the journal post or the period close until a **different human** holding the
+  policy's permission has said yes. **A maker is never the checker, refused by the database with
+  the service bypassed**; an AI identity cannot decide; a decision is final; the amount and subject
+  are frozen at ask time and a bill that grows needs a new approval; and a rejection has to say
+  why. The product ships **zero policies** — a control limit is the tenant's decision, not ours
+  (ADR-0013) — so with no policy row every action behaves exactly as it did before this epic
+  (ADR-0017). It is **not** the workflow engine: no org routing (D-51), no delegation, no
+  escalation, no multi-step chain.
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **359 tests passing without a database** (142 skipped), **144 integration tests passing on real
+**Evidence:** **396 tests passing without a database** (171 skipped), **567 tests passing on real
 PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **43 ledger**,
-**38 reporting**, **18 analytics**, **23 notes**, **41 receivables**, **35 payables** and **21
-subledger-parity assertions** executed against PostgreSQL 16.2, with **94 negative-control
-assertions** across the seven harnesses. Raw output in `evidence/platform/` and
+**38 reporting**, **18 analytics**, **23 notes**, **41 receivables**, **35 payables**, **33
+approval-kernel** and **21 subledger-parity assertions** executed against PostgreSQL 16.2 and 18.6
+(PGlite runs the same DDL), with **114 negative-control assertions** across the seven
+guard-negative-control harnesses (`ledger` 10, `reporting` 11, `analytics` 19, `notes` 16,
+`receivables` 22, `payables` 16, `approval` 20). Raw output in `evidence/platform/` and
 `evidence/finance/`.
 
 **What that means commercially:** there is now a double-entry engine that produces a profit and
@@ -152,15 +166,21 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E07 — approval kernel, awaiting approval.** Both subledgers exist and both refuse to disagree
-with the ledger (`docs/reviews/EPIC_E05.md`, `docs/reviews/EPIC_E06.md`). The largest control gap
-finance code can still close is D-49 — one human both entering and paying a bill — and the gate in
-`docs/reviews/EPIC_E07_APPROVAL_PLAN.md` proposes the smallest mechanism that closes it: an
-`action_kind` + threshold policy, one request record per subject, one decision, and maker≠checker
-enforced by a trigger using the acting user (`app.actor_id`), 3 pw. The full `PLT-16` engine (8 pw)
-is *not* 3 weeks' work: it requires `ORG-01` (5 pw) and the ABAC scopes that `PLT-04` did not
-build — and `ORG-01` carries the multi-company decision (E07-8) that is cheapest to take before
-more documents accumulate. D-44 (three-way matching) still needs procurement, not finance.
+**E07 is delivered and awaiting your review** (`docs/reviews/EPIC_E07.md`, ADR-0017). The largest
+control gap finance code could close on its own — **D-49**, one human both entering and paying a
+bill — is now closable *by a tenant that declares a threshold*, and the refusal is enforced by a
+trigger with the service bypassed. Two things follow from how it was built:
+
+1. **E07-8 is the decision that now has a deadline.** Approval policies are **tenant-wide**
+   (defect D-51) because there is no organisation model: no company, branch, department or cost
+   centre anywhere in the ledger. If a group needs "Dhaka approves Chittagong's payments", that is
+   `ORG-01` (5–8 pw) — and the cheapest moment to add a company dimension is before more documents
+   accumulate. Answering E07-8 is the next architectural decision, and it is yours.
+2. **What E07 deliberately did not build**: the full `PLT-16` engine (designer, routing,
+   delegation, escalation, simulation — 8 pw, and it needs `ORG-01` and the ABAC scopes `PLT-04`
+   never built), and **three-way matching (D-44)**, which needs procurement (`PRC-07`/`PRC-10`),
+   not finance. A payables ledger without matching still records obligations rather than
+   controlling disbursement.
 
 Three things run alongside it and none is optional:
 
@@ -209,10 +229,11 @@ PostgreSQL 16 harness run locally without Docker (`tools/run_pg_integration_chec
 | Full programme cost | ≈ $2.73M (±50%) |
 | Deployment ledger lines tested | 100M (target) |
 | Statutory rules verified | **0** (by design — none invented) |
-| Permissions defined | 9 (5 human-only, 4 AI-permitted) |
+| Permissions defined | 34 (20 human-only, 14 AI-permitted) |
 | System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
-| Backend tests | 424 passing on PostgreSQL 16.2; 314 passing / 110 skipped without a database |
-| Finance API routes | 37 (chart, ledger, statements, notes, package, close, imports, classification, drill-down) |
+| Backend tests | 567 passing on PostgreSQL 16.2; 396 passing / 171 skipped without a database |
+| Finance API routes | 66 under `/api/v1/finance` (chart, ledger, statements, notes, package, close, imports, classification, drill-down, parties, receivables, payables) |
+| Platform routes | 98 business routes in total, 11 of them the approval kernel (`/api/v1/platform/approval-*`) |
 | CI | 3 jobs green on `main` (`db8ba42`): lint/types/tests, isolation evidence, PostgreSQL 16 integration |
 | Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |
 | ADRs | 16 (0001–0016) |

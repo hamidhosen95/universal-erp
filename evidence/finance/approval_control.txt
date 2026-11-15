@@ -1,0 +1,25 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  the schema ships no default threshold
+PASS  a tenant with no declared threshold has none
+PASS  a policy for an action nobody gates is refused  [new row for relation "approval_policy" violates check constraint "approval_policy_action_chk"]
+PASS  a currency that is not a currency code is refused  [new row for relation "approval_policy" violates check constraint "approval_policy_currency_chk"]
+PASS  a negative threshold is refused  [new row for relation "approval_policy" violates check constraint "approval_policy_threshold_chk"]
+PASS  zero is a legal threshold: every entry needs a second human  [{"threshold_amount":"0.0000","requires_second_human":true}]
+PASS  a second human is the default, not an opt-in
+PASS  the same action, currency and date cannot carry two thresholds  [duplicate key value violates unique constraint "approval_policy_live_uniq"]
+PASS  a tenant that keeps books in two currencies declares two thresholds
+PASS  a change of terms is a new row, and the newest in force wins  [{"threshold_amount":"25000.0000"}]
+PASS  a retired threshold stays on the record, with a version  [{"is_active":false,"version":2}]
+PASS  a retirement cannot sneak in a permission a machine may hold  [APPROVAL-POLICY-INVALID: platform.approval.request is not a human-only permission, so a machine could give the approval]
+PASS  the runtime role cannot delete a threshold at all  [permission denied for table approval_policy]
+PASS  exactly four approval permissions are seeded  [platform.approval.decide,platform.approval.manage,platform.approval.read,platform.approval.request]
+PASS  exactly two of them are human-only: decide and manage  [platform.approval.decide,platform.approval.manage]
+PASS  asking and reading may be delegated to an agent
+PASS  the four permissions extend the catalogue rather than replace it  [n=34]
+PASS  a request must name a subject that exists, so a below-threshold amount cannot be parked as a row  [APPROVAL-SUBJECT-UNKNOWN: fin.ap_document 7c8d2eaa-0b00-4388-a22c-bc07a318b1b6 does not exist in this tenant]
+PASS  the request stores the amount it was asked about, untouched  [{"amount":"0.0001"}]
+PASS  a threshold cannot be declared without a tenant in scope  [new row violates row-level security policy for table "approval_policy"]
+
+RESULT: PASS (the threshold is the tenant's, not the product's)

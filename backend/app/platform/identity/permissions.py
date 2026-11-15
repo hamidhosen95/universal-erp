@@ -46,6 +46,11 @@ class Permission(StrEnum):
     AP_POST = "finance.ap.post"
     AP_PAY = "finance.ap.pay"
     AP_MANAGE = "finance.ap.manage"
+    # --- approval kernel (epic E07) --------------------------------------
+    APPROVAL_READ = "platform.approval.read"
+    APPROVAL_REQUEST = "platform.approval.request"
+    APPROVAL_DECIDE = "platform.approval.decide"
+    APPROVAL_MANAGE = "platform.approval.manage"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -77,6 +82,10 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         Permission.AP_POST,
         Permission.AP_PAY,
         Permission.AP_MANAGE,
+        # ADR-0008 for approvals: a machine may ask, only a human may answer. A threshold that a
+        # machine could satisfy would make the whole control decorative.
+        Permission.APPROVAL_DECIDE,
+        Permission.APPROVAL_MANAGE,
     }
 )
 

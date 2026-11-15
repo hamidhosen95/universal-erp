@@ -1,0 +1,44 @@
+# approval kernel (epic E07)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 29 items
+
+tests/integration/test_approval_flow.py::test_with_no_policy_a_payment_needs_no_approval PASSED [  3%]
+tests/integration/test_approval_flow.py::test_above_the_threshold_the_payment_is_refused_with_a_reason PASSED [  6%]
+tests/integration/test_approval_flow.py::test_below_the_threshold_the_payment_still_happens PASSED [ 10%]
+tests/integration/test_approval_flow.py::test_a_policy_declared_for_the_future_does_not_apply_today PASSED [ 13%]
+tests/integration/test_approval_flow.py::test_a_second_human_approves_and_the_payment_then_succeeds PASSED [ 17%]
+tests/integration/test_approval_flow.py::test_the_requester_may_execute_what_a_checker_approved PASSED [ 20%]
+tests/integration/test_approval_flow.py::test_the_checker_may_also_execute_it PASSED [ 24%]
+tests/integration/test_approval_flow.py::test_an_approval_for_one_bill_does_not_authorise_another PASSED [ 27%]
+tests/integration/test_approval_flow.py::test_a_self_approval_is_refused_by_the_service PASSED [ 31%]
+tests/integration/test_approval_flow.py::test_a_second_decision_is_refused PASSED [ 34%]
+tests/integration/test_approval_flow.py::test_a_rejection_leaves_the_bill_unpaid_and_unmoved PASSED [ 37%]
+tests/integration/test_approval_flow.py::test_a_requester_may_withdraw_their_own_request PASSED [ 41%]
+tests/integration/test_approval_flow.py::test_someone_else_cannot_cancel_your_request PASSED [ 44%]
+tests/integration/test_approval_flow.py::test_a_second_open_request_for_the_same_subject_is_refused PASSED [ 48%]
+tests/integration/test_approval_flow.py::test_a_bill_that_grows_after_approval_needs_a_new_approval PASSED [ 51%]
+tests/integration/test_approval_flow.py::test_a_request_about_a_subject_that_does_not_exist_is_refused PASSED [ 55%]
+tests/integration/test_approval_flow.py::test_a_checker_without_the_named_permission_cannot_approve PASSED [ 58%]
+tests/integration/test_approval_flow.py::test_an_ai_actor_cannot_decide PASSED [ 62%]
+tests/integration/test_approval_flow.py::test_a_policy_cannot_name_a_permission_a_machine_may_hold PASSED [ 65%]
+tests/integration/test_approval_flow.py::test_the_database_refuses_a_self_approval_with_the_service_bypassed PASSED [ 68%]
+tests/integration/test_approval_flow.py::test_the_database_refuses_a_decision_recorded_by_nobody PASSED [ 72%]
+tests/integration/test_approval_flow.py::test_the_database_refuses_a_decision_in_somebody_elses_name PASSED [ 75%]
+tests/integration/test_approval_flow.py::test_the_database_refuses_a_request_made_in_somebody_elses_name PASSED [ 79%]
+tests/integration/test_approval_flow.py::test_the_amount_and_subject_are_frozen_after_the_ask PASSED [ 82%]
+tests/integration/test_approval_flow.py::test_a_manual_journal_can_require_approval_before_it_reaches_the_ledger PASSED [ 86%]
+tests/integration/test_approval_flow.py::test_closing_a_period_can_require_approval PASSED [ 89%]
+tests/integration/test_approval_flow.py::test_retiring_the_policy_returns_the_tenant_to_the_default PASSED [ 93%]
+tests/integration/test_approval_flow.py::test_the_request_and_the_decision_are_audited PASSED [ 96%]
+tests/integration/test_approval_flow.py::test_the_pending_queue_is_the_set_the_reader_can_decide PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 29 passed, 1 warning in 9.02s =========================

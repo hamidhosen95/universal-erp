@@ -1,0 +1,51 @@
+## approval tests (unit + API, no database)
+date: 2026-11-15T09:34:09Z
+
+============================= test session starts ==============================
+collecting ... collected 37 items
+
+tests/unit/test_approval_maths.py::test_the_action_kinds_match_the_database_constraint PASSED [  2%]
+tests/unit/test_approval_maths.py::test_every_action_kind_names_the_table_its_subject_lives_in PASSED [  5%]
+tests/unit/test_approval_maths.py::test_the_approval_permissions_are_human_only_where_they_must_be PASSED [  8%]
+tests/unit/test_approval_maths.py::test_requests_have_exactly_four_states_and_one_of_them_is_open PASSED [ 10%]
+tests/unit/test_approval_maths.py::test_no_policy_means_no_change PASSED [ 13%]
+tests/unit/test_approval_maths.py::test_below_the_threshold_no_approval_is_needed PASSED [ 16%]
+tests/unit/test_approval_maths.py::test_the_threshold_is_inclusive PASSED [ 18%]
+tests/unit/test_approval_maths.py::test_a_currency_the_policy_does_not_cover_is_not_covered PASSED [ 21%]
+tests/unit/test_approval_maths.py::test_an_unapproved_request_refuses_the_action_with_its_status PASSED [ 24%]
+tests/unit/test_approval_maths.py::test_a_rejected_request_does_not_authorise_anything PASSED [ 27%]
+tests/unit/test_approval_maths.py::test_an_approval_for_a_smaller_amount_does_not_cover_a_grown_action PASSED [ 29%]
+tests/unit/test_approval_maths.py::test_an_approval_for_the_same_amount_lets_the_action_through PASSED [ 32%]
+tests/unit/test_approval_maths.py::test_the_refusal_quotes_both_the_amount_and_the_threshold PASSED [ 35%]
+tests/unit/test_approval_maths.py::test_requires_approval_returns_the_policy_that_governs PASSED [ 37%]
+tests/unit/test_approval_maths.py::test_policy_selection_is_effective_dated_on_the_given_day PASSED [ 40%]
+tests/unit/test_approval_maths.py::test_zero_threshold_governs_every_amount_including_zero PASSED [ 43%]
+tests/unit/test_approval_maths.py::test_the_nine_approval_codes_are_distinct_and_prefixed PASSED [ 45%]
+tests/unit/test_approval_maths.py::test_a_rejection_requires_a_reason_in_the_database PASSED [ 48%]
+tests/unit/test_approval_maths.py::test_an_open_request_is_unique_per_subject PASSED [ 51%]
+tests/unit/test_approval_maths.py::test_nothing_may_be_deleted PASSED    [ 54%]
+tests/api/test_approval_authorisation.py::test_an_approval_does_not_grant_the_posting_permission PASSED [ 56%]
+tests/api/test_approval_authorisation.py::test_an_ai_actor_cannot_set_a_threshold_or_decide[put-/api/v1/platform/approval-policies-body0] PASSED [ 59%]
+tests/api/test_approval_authorisation.py::test_an_ai_actor_cannot_set_a_threshold_or_decide[post-/api/v1/platform/approval-requests/0192f0dd-0000-7000-8000-0000000000c1/approve-body1] PASSED [ 62%]
+tests/api/test_approval_authorisation.py::test_an_ai_actor_cannot_set_a_threshold_or_decide[post-/api/v1/platform/approval-requests/0192f0dd-0000-7000-8000-0000000000c1/reject-body2] PASSED [ 64%]
+tests/api/test_approval_authorisation.py::test_an_ai_actor_may_ask_for_approval PASSED [ 67%]
+tests/api/test_approval_authorisation.py::test_a_reader_can_see_the_queue_but_not_decide PASSED [ 70%]
+tests/api/test_approval_authorisation.py::test_a_decider_cannot_set_the_threshold_they_are_judged_by PASSED [ 72%]
+tests/api/test_approval_authorisation.py::test_a_self_approval_is_a_403_with_its_own_code PASSED [ 75%]
+tests/api/test_approval_authorisation.py::test_a_pending_approval_is_a_409_quoting_the_threshold PASSED [ 78%]
+tests/api/test_approval_authorisation.py::test_the_gate_preview_says_what_would_happen PASSED [ 81%]
+tests/api/test_approval_authorisation.py::test_a_policy_declared_for_another_currency_round_trips PASSED [ 83%]
+tests/api/test_approval_authorisation.py::test_a_lower_case_currency_is_refused_by_the_contract PASSED [ 86%]
+tests/api/test_approval_authorisation.py::test_a_negative_threshold_is_refused_by_the_contract PASSED [ 89%]
+tests/api/test_approval_authorisation.py::test_an_unknown_action_kind_is_refused_by_the_contract PASSED [ 91%]
+tests/api/test_approval_authorisation.py::test_an_already_decided_request_is_a_409 PASSED [ 94%]
+tests/api/test_approval_authorisation.py::test_a_rejection_without_a_reason_is_refused PASSED [ 97%]
+tests/api/test_approval_authorisation.py::test_the_queue_reports_what_the_reader_may_decide PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 37 passed, 1 warning in 4.03s =========================

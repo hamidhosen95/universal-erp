@@ -77,6 +77,8 @@ if command -v node >/dev/null 2>&1; then
   runf "payables invariants on real PostgreSQL" ap_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_ap.test.mjs"
   runf "payables negative controls" ap_negative_controls.txt bash -c "cd '$BACKEND/tests/rls' && node rls_ap_control.test.mjs"
   runf "subledger parity, one implementation two sides" subledger_parity.txt bash -c "cd '$BACKEND/tests/rls' && node rls_subledger_parity.test.mjs"
+  runf "approval kernel on real PostgreSQL" approval_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_approval.test.mjs"
+  runf "approval control, the threshold is the tenant's" approval_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_approval_control.test.mjs"
 else
   echo "== isolation evidence =="; echo "   SKIP — node not installed"
 fi
