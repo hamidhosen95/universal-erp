@@ -23,6 +23,9 @@ from app.platform.identity.models import (
 )
 from app.finance.models import (
     Account,
+    ApAllocation,
+    ApDocument,
+    ApLine,
     ArAging,
     ArAllocation,
     ArControl,
@@ -43,11 +46,18 @@ from app.finance.models import (
     StatementSection,
 )
 from app.platform.tenancy.models import Tenant, TenantSetting
+from app.procurement.models import (
+    GoodsReceipt,
+    GoodsReceiptLine,
+    InvoiceMatch,
+    PurchaseOrder,
+    PurchaseOrderLine,
+)
 
 DDL = "\n".join(p.read_text(encoding="utf-8") for p in sql_files())
 NORMALISED = re.sub(r"\s+", " ", DDL)
 TABLE_BLOCK = re.compile(
-    r"CREATE TABLE IF NOT EXISTS (?P<schema>platform|fin)\.(?P<table>\w+)\s*\((?P<body>.*?)\n\);",
+    r"CREATE TABLE IF NOT EXISTS (?P<schema>platform|fin|prc)\.(?P<table>\w+)\s*\((?P<body>.*?)\n\);",
     re.DOTALL,
 )
 #: ("schema", "table") -> body of the CREATE TABLE
@@ -119,6 +129,14 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("fin", ArDocument),
         ("fin", ArLine),
         ("fin", ArAllocation),
+        ("fin", ApDocument),
+        ("fin", ApLine),
+        ("fin", ApAllocation),
+        ("prc", PurchaseOrder),
+        ("prc", PurchaseOrderLine),
+        ("prc", GoodsReceipt),
+        ("prc", GoodsReceiptLine),
+        ("prc", InvoiceMatch),
     ],
 )
 def test_orm_matches_sql(schema: str, model: type) -> None:

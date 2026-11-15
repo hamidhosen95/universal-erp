@@ -25,6 +25,19 @@ echo
 FINDIR="$ROOT/evidence/finance"
 mkdir -p "$FINDIR"
 
+PROCDIR="$ROOT/evidence/procurement"
+mkdir -p "$PROCDIR"
+
+runp() { # same as runf(), but the artefact belongs to the procurement evidence set (epic E08)
+  local label="$1" file="$2"; shift 2
+  echo "== $label =="
+  if "$@" >"$PROCDIR/$file" 2>&1; then
+    echo "   PASS -> evidence/procurement/$file"
+  else
+    echo "   FAIL -> evidence/procurement/$file"; FAIL=1
+  fi
+}
+
 runf() { # same as run(), but the artefact belongs to the accounting evidence set
   local label="$1" file="$2"; shift 2
   echo "== $label =="
@@ -79,11 +92,15 @@ if command -v node >/dev/null 2>&1; then
   runf "subledger parity, one implementation two sides" subledger_parity.txt bash -c "cd '$BACKEND/tests/rls' && node rls_subledger_parity.test.mjs"
   runf "approval kernel on real PostgreSQL" approval_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_approval.test.mjs"
   runf "approval control, the threshold is the tenant's" approval_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_approval_control.test.mjs"
+  runp "procurement invariants on real PostgreSQL" procurement_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_procurement.test.mjs"
+  runp "procurement control, matching is the tenant's" procurement_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_procurement_control.test.mjs"
 else
   echo "== isolation evidence =="; echo "   SKIP — node not installed"
 fi
 
-runf "accounting tests (unit + API)" pytest_accounting.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/unit/test_notes_maths.py tests/unit/test_ar_maths.py tests/unit/test_ap_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/api/test_ar_authorisation.py tests/api/test_ap_authorisation.py tests/unit/test_schema_model_drift.py"
+runf "accounting tests (unit + API)" pytest_accounting.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/unit/test_notes_maths.py tests/unit/test_ar_maths.py tests/unit/test_ap_maths.py tests/unit/test_approval_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/api/test_ar_authorisation.py tests/api/test_ap_authorisation.py tests/unit/test_schema_model_drift.py"
+
+runp "procurement tests (contracts, orders, receipts, matching, API)" pytest_procurement.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_procurement_maths.py tests/unit/test_procurement_api.py tests/integration/test_procurement_orders.py tests/integration/test_procurement_receipts.py tests/integration/test_procurement_matching.py"
 
 echo "== live API smoke test =="
 (

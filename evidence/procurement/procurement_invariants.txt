@@ -1,0 +1,57 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  five procurement tables exist  [5]
+PASS  RLS is enabled and forced on goods_receipt
+PASS  exactly one policy on goods_receipt  [n=1]
+PASS  RLS is enabled and forced on goods_receipt_line
+PASS  exactly one policy on goods_receipt_line  [n=1]
+PASS  RLS is enabled and forced on invoice_match
+PASS  exactly one policy on invoice_match  [n=1]
+PASS  RLS is enabled and forced on purchase_order
+PASS  exactly one policy on purchase_order  [n=1]
+PASS  RLS is enabled and forced on purchase_order_line
+PASS  exactly one policy on purchase_order_line  [n=1]
+PASS  an order is never deleted  [INSERT,SELECT,UPDATE]
+PASS  a draft's lines may be replaced  [DELETE,INSERT,SELECT]
+PASS  a receipt is append-only  [INSERT,SELECT]
+PASS  a match is append-only  [INSERT,SELECT]
+PASS  without tenant context no order is visible  [{"n":0}]
+PASS  a draft order commits nothing and derives its own amount  [{"status":"DRAFT","quantity":"100.0000","unit_price":"120.0000","amount":"12000.0000","received_quantity":"0.0000","billed_quantity":"0.0000"}]
+PASS  an order cannot be created already released  [PROC-ORDER-INVALID: an order is created as a draft and released separately]
+PASS  a purchase order goes to a supplier, not a customer  [PROC-ORDER-INVALID: a purchase order goes to a supplier, not to a customer]
+PASS  an order line buys an expense or an asset, never income  [PROC-LINE-INVALID: an order line buys an expense or an asset, not income]
+PASS  nothing is received against a draft order  [PROC-RECEIPT-INVALID: an order must be approved before goods are received (it is draft)]
+PASS  an approved order names who released it  [{"status":"APPROVED","approved_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
+PASS  an approved order cannot be edited  [PROC-ORDER-IMMUTABLE: an approved order cannot be edited; cancel it and raise a new one]
+PASS  an approved order takes no new lines  [PROC-ORDER-IMMUTABLE: lines may only be added to a draft order]
+PASS  an approved order cannot go back to draft  [PROC-ORDER-INVALID: an approved order becomes closed or cancelled, not DRAFT]
+PASS  an order with no lines cannot be released  [PROC-ORDER-INVALID: an order with no lines commits nothing]
+PASS  an approved order’s release is not re-signed by a second approval  [PROC-ORDER-IMMUTABLE: the release of an approved order is not re-signed]
+PASS  a receipt is recorded in the receiver’s own name  [PROC-RECEIPT-INVALID: a receipt is recorded in the receiver's own name]
+PASS  a partial receipt raises the derived received quantity  [{"received_quantity":"40.0000"}]
+PASS  receiving more than the order leaves outstanding is refused  [PROC-RECEIPT-OVER: receiving 1.0000 more would exceed the 100.0000 ordered]
+PASS  receipts accumulate to exactly the ordered quantity  [{"received_quantity":"100.0000","quantity":"100.0000","billed_quantity":"0.0000"}]
+PASS  a further receipt beyond a fully received order is refused  [PROC-RECEIPT-OVER: receiving 1.0000 more would exceed the 100.0000 ordered]
+PASS  a receipt is never edited — the grant itself is absent  [permission denied for table goods_receipt]
+PASS  a negative quantity that corrects nothing is refused  [PROC-RECEIPT-INVALID: a negative quantity is a correction; name the receipt it corrects]
+PASS  a correction receipt carries the quantity back down  [{"received_quantity":"90.0000"}]
+PASS  a correction receipt carries only negative quantities  [PROC-RECEIPT-INVALID: a correction receipt carries only negative quantities]
+PASS  the order is whole again after the re-receipt  [{"received_quantity":"100.0000"}]
+PASS  a receipt into a closed period is refused  [PROC-PERIOD-CLOSED: 2026-11-05 falls in a closed fiscal period]
+PASS  a bill cannot be matched to another supplier’s order  [PROC-MATCH-PARTY: the bill is for a different supplier than the order]
+PASS  billing more than was received is refused  [PROC-MATCH-OVER: billing 120.0000 exceeds the 100.0000 received and not yet billed]
+PASS  a price other than the order’s is refused  [PROC-MATCH-PRICE: the bill implies 150.0000 per unit, the order agreed 120.0000]
+PASS  a match names the actor who made it  [PROC-MATCH-INVALID: a match is recorded in the matcher's own name]
+PASS  a match records the claim but bills nothing until the bill posts  [{"billed_quantity":"0.0000"}]
+PASS  one bill line carries one claim only  [duplicate key value violates unique constraint "invoice_match_line_uniq"]
+PASS  posting the bill turns the claim into billed quantity  [{"billed_quantity":"100.0000","received_quantity":"100.0000"}]
+PASS  the billed line has nothing left to bill  [PROC-MATCH-INVALID: a match is made while the bill is a draft (it is posted)]
+PASS  two drafts may each look billable — the posting gate is what decides
+PASS  the first of them bills the delivery  [{"billed_quantity":"10.0000"}]
+PASS  the second cannot post against a delivery already billed  [PROC-MATCH-OVER: the bill claims 20.0000 against 10.0000 received on that line]
+PASS  a tenant that requires matching cannot post a bill that names no order  [PROC-UNMATCHED-BILL: this tenant requires matching and 1 line(s) name no order line]
+PASS  a tenant sees only its own orders  [{"n":0}]
+PASS  a receipt cannot point at another tenant's order  [PROC-ORDER-UNKNOWN: order 8e569a0c-8ae0-4a74-8365-fe507f39c93b does not exist in this tenant]
+
+RESULT: PASS (the procurement guards hold)

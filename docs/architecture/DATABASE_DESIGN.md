@@ -51,6 +51,7 @@ deleted_by     UUID
 | `ref` | currencies, countries, UoM classes, HS codes, tax categories (shared, non-tenant) | `PA-02`, `PA-03` | no (read-only to all tenants) |
 | `mod_org` | organisation tree, parties, product, price lists, dimensions, calendars | L1 | yes |
 | `fin` (**as implemented**, E04) | the accounting spine: accounts, periods, R&D dimension, journal entries and lines, entry numbering | `FIN-01/02`, `FIN-05` next | yes (all six tables, ENABLE + FORCE) |
+| `prc` (**as implemented**, E08) | procurement slice 1: purchase orders and lines, goods receipts and lines, the invoice match | `PRC-01…PRC-05` slice 1 | yes (all five tables, ENABLE + FORCE) |
 | `mod_fin_gl` | COA, books, periods, vouchers, lines, posting rules, balances (the design target this epic starts) | `FIN-01/02/03/28` | yes |
 | `mod_fin_ap`, `mod_fin_ar` | subledgers, open items, aging | `FIN-04/05` | yes |
 | `mod_fin_cash`, `mod_fin_bank` | cash/bank accounts, cheques, statements, reconciliation | `FIN-09/10/11/13` | yes |
@@ -506,6 +507,40 @@ payable one — and that is deliberate: a caller must be able to tell which side
 The two `fin.ar_control` guards stay AR-specific in name but validate **both** rows, including the
 payable one (`party_type = 'SUPPLIER'` must be a postable, active `LIABILITY` account, distinct from
 the receivable account, and immovable once posted bills exist).
+
+
+### 4.13 As implemented in E08 (`backend/sql/96_procurement.sql`)
+
+Procurement adds **one schema, five tables and not one column on an existing table**. The only
+statements outside `prc` are two `ALTER TABLE … DROP/ADD CONSTRAINT` pairs that widen the approval
+kernel's closed vocabulary (`PURCHASE_ORDER`, `prc.purchase_order`) and are narrowed back on
+downgrade.
+
+| Table | Key | Holds | Guards |
+|---|---|---|---|
+| `prc.purchase_order` | `id`; unique `(tenant_id, order_no)` | Supplier, currency, order date, promised date, terms, `DRAFT`/`APPROVED`/`CLOSED`/`CANCELLED`, `approved_by`/`approved_at`, `closed_by`/`closed_at`/`close_reason`, memo | `assert_order_valid()` (a draft is created as a draft; a release names a human and needs a line; forward-only transitions; **nothing but the release/closure columns moves after release**; a second approval may not re-sign; closing with quantity outstanding needs a reason; the party is an active `SUPPLIER`), `touch_versioned` |
+| `prc.purchase_order_line` | `(order_id, line_no)` | Description, account, `quantity`, `unit_price`, `amount` **generated** as `round(quantity * unit_price, 4)`, and two derived quantities `received_quantity`/`billed_quantity` | `assert_order_line_insert()` (both derived columns are **overwritten on insert**, so a client cannot type them), `assert_order_line_valid()` (draft-only add/remove, account is an active postable `EXPENSE` or `ASSET`, a line with receipts cannot be re-quantified; `DELETE` reads `OLD`), `recount_order_line()` |
+| `prc.goods_receipt` | `id`; unique `(tenant_id, receipt_no)` | Order, `received_by`, date, note, `corrects_id` → another receipt | `assert_receipt_valid()` (an actor is in scope and it is the receiver; the order is `APPROVED`; **never edited**; not in a closed period). `INSERT, SELECT` only — no `UPDATE`, no `DELETE` |
+| `prc.goods_receipt_line` | `(receipt_id, order_line_id)` | Order line, `quantity` (**negative on a correction**) | `assert_receipt_line_valid()` (same order, sign and `corrects_id` agree, cumulative receipts never exceed the ordered quantity, never below zero, never below what is already billed), `apply_goods_receipt_line()` → `recount_order_line()` |
+| `prc.invoice_match` | `id`; unique `(document_line_id)` | Bill line → order line, `quantity`, `matched_by`, `matched_at` | `assert_match_valid()` (an actor is in scope and it is the matcher; the bill is a **draft**; the bill's supplier is the order's; `quantity ≤ received − billed`; the implied unit price equals the order's), `apply_invoice_match()` → `recount_order_line()`. `INSERT, SELECT` only |
+
+**Two derived quantities, two consumptions.** This is the pattern E08 adds to the three the
+repository already had: receipts consume the *ordered* quantity and posted bills consume the
+*received* one. `prc.recount_order_line()` is the single writer of both columns and is
+`SECURITY DEFINER` **only** because `app_rw` holds no `UPDATE` on the line table — the derived
+columns are not a client's to write. It is reachable from three triggers and is keyed by primary
+key, so it cannot be steered at a row the caller may not see.
+
+**The gate that crosses documents.** `prc.assert_bill_matched()` runs **before** the transition to
+`POSTED` on `fin.ap_document` and sums the claim on each order line across *all posted bills plus
+this one*; `prc.apply_bill_posting()` runs **after** it and recomputes `billed_quantity`. A match
+made while the bill was a draft reserves nothing, which is why the check cannot live in the match
+trigger alone: two drafts may each look billable and only one may post. That is what closes
+**D-44**.
+
+**What is deliberately absent.** No item, no unit of measure, no stock ledger, no valuation, no
+tolerance, no `GR/IR` accrual (**D-55**), no inspection, no blocked bill, no amendment, and no
+scheduler. The order never posts a journal: the bill remains the only thing that creates a liability.
 
 
 ## 5. Platform tables (abridged)

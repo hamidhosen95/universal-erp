@@ -55,3 +55,14 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('platform.approval.decide',  'platform', 'Approve or reject a request made by someone else',    true),
     ('platform.approval.manage',  'platform', 'Declare the approval threshold for an action',         true)
 ON CONFLICT (code) DO NOTHING;
+
+-- Procurement (epic E08). Drafting an order from a supplier's quotation is the AI task worth having;
+-- releasing a commitment, confirming that goods arrived and closing what remains are human-only,
+-- because a machine that can receive goods it ordered can invoice itself.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('procurement.order.read',    'procurement', 'Read purchase orders, receipts and matches',        false),
+    ('procurement.order.draft',   'procurement', 'Draft a purchase order and its lines',              false),
+    ('procurement.order.approve', 'procurement', 'Release a purchase order as a commitment',          true),
+    ('procurement.order.manage',  'procurement', 'Cancel or close an order, and declare the terms',   true),
+    ('procurement.receipt.post',  'procurement', 'Record that goods arrived against an order',        true)
+ON CONFLICT (code) DO NOTHING;

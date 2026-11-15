@@ -137,6 +137,15 @@ The 187-module catalogue is a *functional* catalogue; the specification's cross-
 
 A module that needs an engine it does not depend on is a design defect; CI's dependency check will reject the import.
 
+**Procurement slice 1 (`prc`, E08) adds no engine and binds to three.** It reads the chart of
+accounts (`fin.account`: a line buys an expense or an asset, never income), it hangs the posting gate
+off `fin.ap_document` rather than owning the bill, and it uses `PLT-16`'s kernel as a fifth
+`action_kind` instead of an approval of its own. The rule this slice keeps: **the order never posts a
+journal** — the bill remains the only thing that creates a liability — so procurement cannot become a
+second source of truth for what is owed. `UoM` (`PA-03`) and `Pricing` (`CRM-05`) are deliberately
+*not* bound: slice 1 has no item master, so a line is a description, an account, a quantity and a
+price (ADR-0018).
+
 The approval kernel is the one engine with a **transaction-contract** obligation: it reads the acting
 user from `app.actor_id`, which `tenant_session()` sets alongside `app.tenant_id` (ADR-0017). A
 session that writes an approval request or a decision without an actor is refused, so a future

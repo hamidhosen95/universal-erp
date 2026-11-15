@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session
 
 from app.finance import ar
 from app.finance import service as ledger
+from app.procurement import service as procurement
 from app.finance.models import (
     Account,
     ApAllocation,
@@ -98,6 +99,12 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("FIN-ACCOUNT-UNKNOWN", ErrorCode.FIN_ACCOUNT_UNKNOWN),
     ("FIN-ACCOUNT-NOT-POSTABLE", ErrorCode.FIN_ACCOUNT_NOT_POSTABLE),
     ("FIN-ACCOUNT-INACTIVE", ErrorCode.FIN_ACCOUNT_INACTIVE),
+    # The procurement gate hangs off this table (E08), so its refusals surface here too — a bill that
+    # cannot be matched is refused by the database, and the client still needs the code.
+    ("PROC-UNMATCHED-BILL", ErrorCode.PROC_UNMATCHED_BILL),
+    ("PROC-MATCH-INVALID", ErrorCode.PROC_MATCH_INVALID),
+    ("PROC-MATCH-PRICE", ErrorCode.PROC_MATCH_PRICE),
+    ("PROC-MATCH-OVER", ErrorCode.PROC_MATCH_OVER),
 )
 
 
@@ -521,6 +528,9 @@ def post_document(
             amount=document.total_amount,
             currency=document.currency,
         )
+        # E08: the third leg of the match. Read here so the refusal names the lines; the trigger on
+        # this table is what actually holds the arithmetic.
+        procurement.assert_bill_postable(session, tenant_id, document.id)
         party = session.get(Party, document.party_id)
         assert party is not None
         _post_in_session(session, tenant_id, document, party, actor, correlation_id)

@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS platform.approval_policy (
     updated_by          uuid,
     version             integer     NOT NULL DEFAULT 1,
     CONSTRAINT approval_policy_action_chk CHECK (
-        action_kind IN ('AP_PAYMENT', 'AP_BILL_POST', 'JOURNAL_POST', 'PERIOD_CLOSE')
+        action_kind IN ('AP_PAYMENT', 'AP_BILL_POST', 'JOURNAL_POST', 'PERIOD_CLOSE',
+                        'PURCHASE_ORDER')
     ),
     CONSTRAINT approval_policy_threshold_chk CHECK (threshold_amount >= 0),
     CONSTRAINT approval_policy_currency_chk CHECK (currency ~ '^[A-Z]{3}$')
@@ -78,10 +79,12 @@ CREATE TABLE IF NOT EXISTS platform.approval_request (
     decision_reason text,
     version         integer     NOT NULL DEFAULT 1,
     CONSTRAINT approval_request_action_chk CHECK (
-        action_kind IN ('AP_PAYMENT', 'AP_BILL_POST', 'JOURNAL_POST', 'PERIOD_CLOSE')
+        action_kind IN ('AP_PAYMENT', 'AP_BILL_POST', 'JOURNAL_POST', 'PERIOD_CLOSE',
+                        'PURCHASE_ORDER')
     ),
     CONSTRAINT approval_request_subject_chk CHECK (
-        subject_table IN ('fin.ap_document', 'fin.journal_entry', 'fin.fiscal_period')
+        subject_table IN ('fin.ap_document', 'fin.journal_entry', 'fin.fiscal_period',
+                          'prc.purchase_order')
     ),
     CONSTRAINT approval_request_status_chk CHECK (
         status IN ('REQUESTED', 'APPROVED', 'REJECTED', 'CANCELLED')

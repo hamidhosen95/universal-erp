@@ -213,7 +213,9 @@ check(
     'platform.approval.read,platform.approval.request',
 );
 const permissionTotal = await db.query(`select count(*)::int as n from platform.permission`);
-check('the four permissions extend the catalogue rather than replace it', permissionTotal.rows[0].n === 34, `n=${permissionTotal.rows[0].n}`);
+// 34 after E07's four; 39 after E08's five procurement permissions. The assertion is about the
+// catalogue growing, never being replaced — the number moves with each epic that adds one.
+check('the four permissions extend the catalogue rather than replace it', permissionTotal.rows[0].n === 39, `n=${permissionTotal.rows[0].n}`);
 
 // ------------------------------------------------------ 7. the gate, not the table, compares
 await asActor(A, MAKER, async () => {

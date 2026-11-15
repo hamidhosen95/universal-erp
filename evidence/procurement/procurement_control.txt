@@ -1,0 +1,26 @@
+PASS  a tenant that declares nothing posts a bill with no order at all  [posted]
+PASS  and the same bill is refused the moment the tenant asks for matching  [PROC-UNMATCHED-BILL: this tenant requires matching and 1 line(s) name no order line]
+PASS  the declaration is read from the tenant, not from code
+PASS  and the function agrees that matching is now required
+PASS  an order releases with no approval policy at all  [released]
+PASS  the widened vocabulary accepts PURCHASE_ORDER as a policy subject  [accepted]
+PASS  and accepts an order as the subject of an approval  [accepted]
+PASS  a subject table outside the closed list is still refused  [APPROVAL-SUBJECT-UNKNOWN: prc.goods_receipt d4f3a86d-4fff-4b66-9a95-51c3f7102bc0 does not exist in this tenant]
+PASS  and the closed list has exactly four members, one of them an order  [CHECK ((subject_table = ANY (ARRAY['fin.ap_document'::text, 'fin.journal_entry'::text, 'fin.fiscal_period'::text, 'prc.purchase_order'::text])))]
+PASS  E08 grants nothing on an existing finance table  [INSERT,SELECT,UPDATE]
+PASS  and nothing on an existing platform table beyond what it already held  [app_user:INSERT,SELECT,UPDATE approval_policy:INSERT,SELECT,UPDATE approval_request:INSERT,SELECT audit_event:INSERT,SELECT permission:SELECT refresh_token:INSERT,SELECT,UPDATE role:INSERT,SELECT,UPDATE role_permission:INSERT,SELECT,UPDATE tenant:INSERT,SELECT,UPDATE tenant_setting:INSERT,SELECT,UPDATE user_role:DELETE,INSERT,SELECT]
+PASS  E08 adds no platform table
+PASS  the only deletable procurement rows are a draft order’s lines  [purchase_order_line]
+PASS  five procurement permissions exist and no more  [n=5]
+PASS  an over-receipt — refused at baseline  [PROC-RECEIPT-OVER: receiving 1.0000 more would exceed the 100.0000 ordered]
+PASS  with trg_goods_receipt_line_valid gone, the received-quantity CHECK refuses the same statement  [new row for relation "purchase_order_line" violates check constraint "purchase_order_line_received_chk"]
+PASS  a bill for 120 against 100 received — refused at baseline  [PROC-MATCH-OVER: billing 120.0000 exceeds the 100.0000 received and not yet billed]
+PASS  with trg_invoice_match_valid gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  a price other than the order’s — refused at baseline  [PROC-MATCH-PRICE: the bill implies 144.0000 per unit, the order agreed 120.0000]
+PASS  with trg_invoice_match_valid gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  a bill from another supplier — refused at baseline  [PROC-MATCH-PARTY: the bill is for a different supplier than the order]
+PASS  with trg_invoice_match_valid gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  an approved order being edited — refused at baseline  [PROC-ORDER-IMMUTABLE: an approved order cannot be edited; cancel it and raise a new one]
+PASS  with trg_purchase_order_valid gone, the same statement goes through  [accepted — it is load-bearing]
+
+RESULT: PASS (the controls are declarations, not decoration; every guard is load-bearing)

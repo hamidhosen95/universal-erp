@@ -1,0 +1,203 @@
+"""Contracts for procurement (epic E08).
+
+Amounts are strings on the wire (`Decimal` in, `Decimal` out) for the reason ADR-0005 gives: binary
+floating point never touches money, and a quantity is money's cousin. Every refusal in this module
+names the numbers it refused, because "over the limit" is not an answer a clerk can act on.
+"""
+
+from __future__ import annotations
+
+import datetime
+import uuid
+from decimal import Decimal
+from enum import StrEnum
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class OrderStatus(StrEnum):
+    """One value list, declared once in `96_procurement.sql` and mirrored here."""
+
+    DRAFT = "DRAFT"
+    APPROVED = "APPROVED"
+    CLOSED = "CLOSED"
+    CANCELLED = "CANCELLED"
+
+
+def _upper_currency(value: str) -> str:
+    if value != value.upper():
+        raise ValueError("currency must be an upper-case ISO code")
+    return value
+
+
+# ------------------------------------------------------------------ orders
+class OrderLineIn(BaseModel):
+    description: str = Field(min_length=1, max_length=400)
+    account_code: str = Field(min_length=1, max_length=32)
+    quantity: Decimal = Field(gt=0)
+    unit_price: Decimal = Field(gt=0)
+
+
+class OrderCreate(BaseModel):
+    order_no: str = Field(min_length=1, max_length=40)
+    party_code: str = Field(min_length=1, max_length=32)
+    order_date: datetime.date
+    expected_on: datetime.date | None = None
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    terms: str | None = Field(default=None, max_length=400)
+    memo: str | None = Field(default=None, max_length=2000)
+    lines: list[OrderLineIn] = Field(min_length=1)
+
+    @field_validator("currency")
+    @classmethod
+    def _currency(cls, value: str | None) -> str | None:
+        return None if value is None else _upper_currency(value)
+
+
+class OrderReplace(BaseModel):
+    """A draft's lines, replaced wholesale. An approved order takes no replacement."""
+
+    lines: list[OrderLineIn] = Field(min_length=1)
+
+
+class OrderClose(BaseModel):
+    reason: str | None = Field(default=None, max_length=400)
+
+
+class OrderLineRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    line_no: int
+    description: str
+    account_code: str
+    quantity: Decimal
+    unit_price: Decimal
+    amount: Decimal
+    received_quantity: Decimal
+    billed_quantity: Decimal
+    billable_quantity: Decimal
+
+
+class OrderRead(BaseModel):
+    id: uuid.UUID
+    order_no: str
+    party_code: str
+    party_name: str
+    currency: str
+    order_date: datetime.date
+    expected_on: datetime.date | None
+    terms: str | None
+    memo: str | None
+    status: str
+    total_amount: Decimal
+    approved_at: datetime.datetime | None
+    approved_by: uuid.UUID | None
+    closed_at: datetime.datetime | None
+    closed_by: uuid.UUID | None
+    close_reason: str | None
+    lines: list[OrderLineRead]
+    version: int
+
+
+# ------------------------------------------------------------------ receipts
+class ReceiptLineIn(BaseModel):
+    order_line_no: int = Field(ge=1)
+    quantity: Decimal
+
+    @field_validator("quantity")
+    @classmethod
+    def _non_zero(cls, value: Decimal) -> Decimal:
+        if value == 0:
+            raise ValueError("a receipt line of zero records nothing")
+        return value
+
+
+class ReceiptCreate(BaseModel):
+    receipt_no: str = Field(min_length=1, max_length=40)
+    received_on: datetime.date
+    note: str | None = Field(default=None, max_length=1000)
+    #: The receipt this one corrects. A correction carries negative quantities.
+    corrects_receipt_no: str | None = Field(default=None, max_length=40)
+    lines: list[ReceiptLineIn] = Field(min_length=1)
+
+
+class ReceiptLineRead(BaseModel):
+    order_line_no: int
+    description: str
+    quantity: Decimal
+
+
+class ReceiptRead(BaseModel):
+    id: uuid.UUID
+    receipt_no: str
+    order_no: str
+    received_on: datetime.date
+    received_by: uuid.UUID
+    note: str | None
+    corrects_receipt_no: str | None
+    lines: list[ReceiptLineRead]
+
+
+# ------------------------------------------------------------------ the match
+class MatchCreate(BaseModel):
+    order_no: str = Field(min_length=1, max_length=40)
+    order_line_no: int = Field(ge=1)
+    document_no: str = Field(min_length=1, max_length=40)
+    document_line_no: int = Field(ge=1)
+    quantity: Decimal = Field(gt=0)
+
+
+class MatchRead(BaseModel):
+    id: uuid.UUID
+    order_no: str
+    order_line_no: int
+    document_no: str
+    document_line_no: int
+    quantity: Decimal
+    matched_at: datetime.datetime
+    matched_by: uuid.UUID
+
+
+# ------------------------------------------------------------------ reports
+class OrderMatchLine(BaseModel):
+    """One line of the three-way picture: what was ordered, what arrived, what has been billed."""
+
+    line_no: int
+    description: str
+    ordered: Decimal
+    received: Decimal
+    billed: Decimal
+    billable: Decimal
+
+
+class OrderMatchReport(BaseModel):
+    order_no: str
+    party_code: str
+    status: str
+    currency: str
+    ordered_total: Decimal
+    lines: list[OrderMatchLine]
+
+
+class UnmatchedLine(BaseModel):
+    order_no: str
+    order_line_no: int
+    description: str
+    quantity: Decimal
+
+
+class UnmatchedBillLine(BaseModel):
+    document_no: str
+    document_line_no: int
+    document_date: datetime.date
+    status: str
+    amount: Decimal
+
+
+class UnmatchedReport(BaseModel):
+    """The exceptions a controller actually opens: goods here with no bill, bills with no order."""
+
+    received_not_billed: list[UnmatchedLine]
+    billed_not_ordered: list[UnmatchedBillLine]
+    matching_required: bool
