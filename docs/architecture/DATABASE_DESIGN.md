@@ -425,6 +425,25 @@ computed period result — is enforced in `app/finance/reporting.py`, where it c
 message an operator can act on. The split is deliberate: the database blocks what would be
 *wrong data*; the application blocks what would be a *misleading report*.
 
+### 4.9 As implemented in E04c (`backend/sql/70_finance_analytics.sql`)
+
+Epic E04c added no tables. It added the three facts that let one ledger be read as an equity
+statement and a cash-flow statement, plus the indexes those reports scan.
+
+| Object | Kind | Why |
+|---|---|---|
+| `fin.account.is_cash` (`account_cash_chk`) | column + check | Cash is declared by a human and can only be an asset. Nothing infers it from code or name |
+| `fin.statement_section.cashflow_category` (`section_cashflow_chk`, `section_cashflow_statement_chk`) | column + 2 checks | OPERATING / INVESTING / FINANCING — NULL means "not classified", which blocks the statement; a profit-and-loss section cannot take part |
+| `fin.journal_entry.closes_period_id` (`entry_closing_target_chk`) | column + check | A closing entry names the period it closes; an ordinary entry cannot claim one (fixes D-19) |
+| `closing_entry_one_per_period` | partial unique index | One **live** closing entry per period; a reversed one no longer blocks a re-run |
+| `entry_status_date_idx`, `line_account_entry_idx` | indexes | Ranged aggregation over posted entries; drill-down by account and date |
+
+Two notes on the migration: the columns are declared in the base DDL (`50_finance_core.sql`,
+`60_finance_reporting.sql`) **and** added by `70_finance_analytics.sql` with `IF NOT EXISTS`, so a
+fresh database and an existing one converge on the same shape. The drift test
+(`tests/unit/test_schema_model_drift.py`) compares the ORM against the base DDL and therefore sees
+the columns where a reader would look for them.
+
 ## 5. Platform tables (abridged)
 
 | Table | Notes |

@@ -1,4 +1,4 @@
-# Accounting evidence — epics E04 (ledger) and E04b (statements, close, imports)
+# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports) and E04c (equity, cash flow, drill-down)
 
 Everything in this directory is **raw captured output**. Nothing is written by hand; each file
 is the complete stdout of the command named in the table below, captured on 14 November 2026.
@@ -7,11 +7,15 @@ is the complete stdout of the command named in the table below, captured on 14 N
 |---|---|---|---|
 | `ledger_invariants.txt` | `node rls_finance.test.mjs` (`tools/run_platform_checks.sh`) | PostgreSQL **18.6** (PGlite, WASM) | **44 assertions, all PASS** |
 | `ledger_negative_controls.txt` | `node rls_finance_control.test.mjs` | PostgreSQL **18.6** (PGlite, WASM) | **11 assertions** — each guard is proven load-bearing |
-| `pytest_accounting.txt` | `pytest tests/unit/test_finance_contracts.py tests/api/test_finance_authorisation.py tests/unit/test_schema_model_drift.py` | none (no database) | **71 passed** |
+| `pytest_accounting.txt` | `pytest tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/unit/test_schema_model_drift.py` | none (no database) | **130 passed** |
 | `integration_accounting_core.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **23 passed** |
 | `reporting_invariants.txt` | `node rls_reporting.test.mjs` | PostgreSQL **18.6** (PGlite) | **39 assertions, all PASS** |
 | `reporting_negative_controls.txt` | `node rls_reporting_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **12 assertions** — each reporting guard is proven load-bearing |
 | `integration_statements_and_close.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **19 passed** |
+| `analytics_invariants.txt` | `node rls_analytics.test.mjs` | PostgreSQL **18.6** (PGlite) | **18 assertions, all PASS** |
+| `analytics_negative_controls.txt` | `node rls_analytics_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **19 assertions** — each new guard is proven load-bearing |
+| `integration_analytics_and_drilldown.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **11 passed** |
+| `migration_0005.txt` | `alembic upgrade head` on an empty database | PostgreSQL **16.2** | **0001 → 0005**, three columns and three indexes |
 
 ## What is proven, and how
 
@@ -35,12 +39,23 @@ The exact PASS line is in the files above.
 | **A period closes only through a checklist** | `reporting.run_close` records four steps and locks the period only if all pass, in one transaction | integration `…is_refused_while_drafts_exist`, `…while_balances_are_unmapped`, `…locks_the_period_when_clean` |
 | **One closure per period** | partial unique index `close_run_one_closed_idx` | `reporting_invariants.txt::a period cannot be closed twice`; `reporting_negative_controls.txt` control C |
 | **Opening balances enter through the engine** | staged batch → validated → posted as a normal journal with idempotency; a posted batch is history | integration `…stage_then_post`, `…cannot_be_posted_twice`; `reporting_invariants.txt` (posted-batch immutability) |
+| **Cash is a declared fact** | `fin.account.is_cash` + `account_cash_chk`; the service refuses a non-asset with `FIN-CASH-ACCOUNT-INVALID` | `analytics_invariants.txt::a liability cannot be flagged as cash`; `analytics_negative_controls.txt` control A; `integration_analytics_and_drilldown.txt::test_only_an_asset_can_be_flagged_as_cash` |
+| **Cash flow reconciles to the bank** | `build_cash_flow_statement` compares its own arithmetic against the movement on `is_cash` accounts and refuses with `FIN-CASHFLOW-UNRECONCILED` | `integration_analytics_and_drilldown.txt::test_cash_flow_reconciles_to_the_movement_on_the_bank_account` (checked against a raw SQL sum); `pytest_accounting.txt` (analytic-maths cases) |
+| **An unclassified section blocks the statement** | `FIN-CASHFLOW-UNCLASSIFIED`, never a silent default | `…::test_cash_flow_refuses_an_unclassified_section`; `analytics_invariants.txt` (a section may stay unclassified) |
+| **Equity ties to the result** | `build_equity_statement` checks the range balances and that no account reports into the other statement; refuses with `FIN-EQUITY-UNRECONCILED` | `…::test_equity_ties_to_the_result_before_and_after_closing`; `pytest_accounting.txt` (both refusal paths) |
+| **A closing entry closes one period** | `closes_period_id` + `entry_closing_target_chk` + unique `closing_entry_one_per_period`; the entry is dated the period end | `…::test_closing_one_period_does_not_close_another` (defect D-19), `…::test_a_closing_entry_must_name_its_period`; `analytics_negative_controls.txt` controls D and E |
+| **Every amount drills down** | `reporting.account_ledger` reads the posted lines of one account; its closing balance equals the statement line | `…::test_drilldown_shows_the_entries_behind_a_statement_line` (report and drill-down compared) |
+| **Comparatives are validated too** | the comparison column runs through the same engine and the same refusals | `pytest_accounting.txt::test_comparatives_*`; `…::test_comparatives_put_two_periods_side_by_side` |
 
 ## Negative controls — why the guards matter
 
 `ledger_negative_controls.txt` disables one guard at a time inside a transaction that is rolled
 back, shows the forbidden operation **succeeds** while it is disabled, and shows it is refused
 again afterwards:
+
+`analytics_negative_controls.txt` does the same for the E04c guards: the cash flag, the cash-flow
+vocabulary, the statement boundary, the one-closing-per-period index, and the period on a closing
+entry (control E is defect D-19 returning).
 
 * **A** — drop `trg_entry_immutable` → a posted entry can be rewritten (`description=tampered`).
 * **B** — drop the balance triggers → an entry with debits 100 / credits 90 posts.

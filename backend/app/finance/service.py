@@ -90,6 +90,7 @@ def create_account(
             parent_id=cmd.parent_id,
             is_postable=cmd.is_postable,
             is_active=cmd.is_active,
+            is_cash=cmd.is_cash,
             created_by=actor.user_id,
         )
         session.add(account)
@@ -410,6 +411,7 @@ def post_entry(
     *,
     actor: Principal,
     correlation_id: str | None = None,
+    closes_period_id: uuid.UUID | None = None,
 ) -> JournalEntry:
     """Create an entry and, when `post` is true, commit it to the ledger.
 
@@ -447,6 +449,7 @@ def post_entry(
             status="DRAFT",
             idempotency_key=cmd.idempotency_key,
             correlation_id=correlation_id,
+            closes_period_id=closes_period_id,
             created_by=actor.user_id,
         )
         session.add(entry)

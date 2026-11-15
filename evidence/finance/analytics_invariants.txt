@@ -1,0 +1,23 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  the three new columns exist  [account.is_cash,journal_entry.closes_period_id,statement_section.cashflow_category]
+PASS  is_cash is NOT NULL and defaults to false  [{"table_name":"account","column_name":"is_cash","is_nullable":"NO","column_default":"false"}]
+PASS  cashflow_category is nullable (unclassified is a real state)
+PASS  index fin.closing_entry_one_per_period exists  [closing_entry_one_per_period,entry_status_date_idx,line_account_entry_idx]
+PASS  index fin.entry_status_date_idx exists  [closing_entry_one_per_period,entry_status_date_idx,line_account_entry_idx]
+PASS  index fin.line_account_entry_idx exists  [closing_entry_one_per_period,entry_status_date_idx,line_account_entry_idx]
+PASS  a liability cannot be flagged as cash  [new row for relation "account" violates check constraint "account_cash_chk"]
+PASS  exactly the bank account is cash  [accounts=1]
+PASS  a profit-and-loss section cannot carry a cash-flow category  [new row for relation "statement_section" violates check constraint "section_cashflow_statement_chk"]
+PASS  an invented cash-flow category is refused  [new row for relation "statement_section" violates check constraint "section_cashflow_chk"]
+PASS  a section can be left unclassified, which blocks the statement rather than guessing  [sections=2]
+PASS  a closing entry without a period is refused  [new row for relation "journal_entry" violates check constraint "entry_closing_target_chk"]
+PASS  an ordinary entry cannot claim to close a period  [new row for relation "journal_entry" violates check constraint "entry_closing_target_chk"]
+PASS  the same period cannot be closed twice  [duplicate key value violates unique constraint "closing_entry_one_per_period"]
+PASS  exactly one closing entry exists for the period  [entries=1]
+PASS  a tenant cannot read another tenant’s cash-flow classification  [visible=0]
+PASS  a tenant cannot reclassify another tenant’s section  [rows=0]
+PASS  a tenant cannot un-flag another tenant’s cash account  [rows=0]
+
+RESULT: PASS

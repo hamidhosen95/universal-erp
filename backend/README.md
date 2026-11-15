@@ -3,11 +3,13 @@
 Phase 1: **E01** tenancy and row-level-security isolation, **E02** identity,
 authorisation, the AI-authority boundary and the audit trail, **E04** the accounting core —
 chart of accounts, one posting engine, an immutable ledger, fiscal periods and the R&D
-dimension — and **E04b** statements, period close and opening balances.
+dimension — **E04b** statements, period close and opening balances, and **E04c** the
+statement of changes in equity, the indirect cash-flow statement, comparatives and drill-down.
 
 **No operational module exists yet** (no sales, purchase, inventory or payroll) and nothing
-here is `PRODUCTION_READY`. No financial statement is produced and no statutory value has
-been validated.
+here is `PRODUCTION_READY`. The statements are produced from a tenant's own mapping and
+classification, but no mapping, caption or cash-flow category has been validated by an
+accountant, so no statutory value is claimed.
 
 ## What it does
 
@@ -39,9 +41,12 @@ been validated.
 | `GET /api/v1/finance/entries`, `/{id}`, `/trial-balance` | token + `finance.entry.read` | read the books |
 | `GET/POST /api/v1/finance/sections`, `POST …/sections/bootstrap` | token + `finance.account.read/manage` (manage human only) | statement line definitions |
 | `GET/PUT /api/v1/finance/mappings`, `DELETE …/mappings/{code}` | token + `finance.account.read/manage` | account → statement-line map |
-| `GET /api/v1/finance/statements/profit-and-loss`, `/balance-sheet` | token + `finance.entry.read` | the two statements (each refuses while a balance is unmapped) |
+| `GET /api/v1/finance/statements/profit-and-loss`, `/balance-sheet` | token + `finance.entry.read` | the two statements (each refuses while a balance is unmapped); both accept a comparison period |
+| `GET /api/v1/finance/statements/equity`, `/cash-flow` | token + `finance.entry.read` | changes in equity (tied to the result) and the indirect cash-flow statement (reconciled to the cash accounts) |
+| `GET /api/v1/finance/accounts/{code}/ledger` | token + `finance.entry.read` | drill-down: the posted lines behind an account's movement |
+| `POST /api/v1/finance/sections/{code}/cashflow-category`, `POST …/accounts/{code}/cash-flag` | token + `finance.account.manage` (human only) | classify a section for cash flow, declare an account as cash |
 | `POST /api/v1/finance/periods/{id}/close-run` | token + `finance.period.close` (human only) | close a period through the recorded checklist |
-| `POST /api/v1/finance/closing-entries` | token + `finance.period.close` (human only) | year-end closing to retained earnings |
+| `POST /api/v1/finance/closing-entries` | token + `finance.period.close` (human only) | close **one period's** result into retained earnings (the entry names the period) |
 | `POST /api/v1/finance/imports/opening`, `POST …/imports/{id}/post` | token + `finance.entry.draft`, then `finance.entry.post` (human only) | stage an opening-balance batch, then post it |
 
 Interactive docs: run the app and open `/docs` (disabled when `ERP_ENV` is `staging`/`prod`).
@@ -87,7 +92,7 @@ app/platform/tenancy/            tenant registry, settings, lifecycle
 app/platform/identity/           passwords, tokens, permission catalogue, users, roles
 app/platform/audit/              append-only audit trail
 app/finance/                     posting engine, chart of accounts, periods, R&D dimension
-app/finance/reporting.py         statement mapping, P&L, balance sheet, close, imports
+app/finance/reporting.py         statement mapping, P&L, balance sheet, equity, cash flow, drill-down, close, imports
 app/platform/api/deps.py         authentication and authorisation guards (one place)
 sql/                             canonical schema, roles, RLS policies, triggers, seeds
 migrations/                      Alembic revisions over that SQL
@@ -122,15 +127,15 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 cd backend
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/mypy
-../.venv/bin/python -m pytest                     # 197 passed, 49 skipped without a database
-cd tests/rls && npm install && npm test           # isolation, ledger invariants and two negative controls
+../.venv/bin/python -m pytest                     # 216 passed, 60 skipped without a database
+cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics invariants and four negative controls
 ```
 
 The integration suite needs a live PostgreSQL. Without Docker, use the bundled one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt
-./tools/run_pg_integration_checks.sh              # 49 tests on real PostgreSQL 16
+./tools/run_pg_integration_checks.sh              # 60 tests on real PostgreSQL 16
 ```
 
 Or everything at once from the repository root: `./tools/run_platform_checks.sh`.
@@ -148,10 +153,16 @@ Or everything at once from the repository root: `./tools/run_platform_checks.sh`
   allocations, a replay of an idempotency key does not post twice, and money stays exact to
   four decimals. Each is asserted on a real engine, with a negative control showing the guard
   is what stops it (`evidence/finance/`).
-* **Proven here:** the 30 integration tests run on real PostgreSQL 16.2 through
+* **Proven for equity, cash flow and drill-down:** the cash-flow statement reconciles to the
+  movement on the accounts declared as cash (checked against a raw SQL sum), equity ties to the
+  result before and after a closing entry, an unclassified section blocks the statement, a
+  closing entry closes exactly one period, and a drill-down balance equals the statement line.
+  Five negative controls show each new guard is load-bearing (`evidence/finance/`).
+* **Proven here:** the 60 integration tests run on real PostgreSQL 16.2 through
   `tools/run_pg_integration_checks.sh`, connected as the runtime role so RLS applies.
 * **Not implemented:** every operational module (sales, purchase, inventory, manufacturing,
-  payroll), cash-flow and equity statements, notes/schedules, comparatives, VAT returns,
+  payroll), notes/schedules and the disclosure text of a full set of financial statements,
+  equity component analysis (capital/reserves/dividends as separate columns), VAT returns,
   history import, reporting-currency translation, SSO/OIDC federation, MFA, email delivery,
   the ops console, and per-tenant encryption keys.
 * **Not verified:** no chart of accounts, statement mapping, VAT treatment or fiscal calendar

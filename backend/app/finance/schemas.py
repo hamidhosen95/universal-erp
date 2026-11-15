@@ -26,6 +26,7 @@ class AccountCreate(BaseModel):
     parent_id: uuid.UUID | None = None
     is_postable: bool = True
     is_active: bool = True
+    is_cash: bool = False
 
     @model_validator(mode="after")
     def _normal_side_matches_type(self) -> AccountCreate:
@@ -51,6 +52,7 @@ class AccountRead(BaseModel):
     parent_id: uuid.UUID | None
     is_postable: bool
     is_active: bool
+    is_cash: bool
 
 
 class PeriodCreate(BaseModel):
@@ -217,6 +219,7 @@ class SectionCreate(BaseModel):
     sort_order: Annotated[int, Field(ge=0, le=9999)] = 100
     is_retained_earnings: bool = False
     is_current_result: bool = False
+    cashflow_category: Literal["OPERATING", "INVESTING", "FINANCING"] | None = None
 
     @model_validator(mode="after")
     def _special_lines(self) -> SectionCreate:
@@ -244,6 +247,7 @@ class SectionRead(BaseModel):
     is_retained_earnings: bool
     is_current_result: bool
     is_active: bool
+    cashflow_category: str | None = None
 
 
 class MappingSet(BaseModel):
@@ -266,6 +270,7 @@ class StatementLineOut(BaseModel):
     account_code: str
     account_name: str
     amount: Decimal
+    prior_amount: Decimal | None = None
 
 
 class SectionTotalOut(BaseModel):
@@ -275,6 +280,7 @@ class SectionTotalOut(BaseModel):
     sort_order: int
     lines: list[StatementLineOut]
     total: Decimal
+    prior_total: Decimal | None = None
 
 
 class StatementOut(BaseModel):
@@ -289,6 +295,7 @@ class StatementOut(BaseModel):
     total_credit: Decimal
     net_result: Decimal
     balanced: bool
+    prior_net_result: Decimal | None = None
 
 
 # --------------------------------------------------------------------- period close
@@ -315,9 +322,15 @@ class CloseRunRead(BaseModel):
 
 
 class ClosingEntryCreate(BaseModel):
+    """Close the result of one fiscal period into retained earnings.
+
+    The period *is* the scope: an arbitrary date is what made epic E04b's closing cumulative
+    and unsafe (defect D-19). A period end is data the tenant defined.
+    """
+
     model_config = ConfigDict(extra="forbid")
 
-    as_of: datetime.date
+    period_id: uuid.UUID
     description: Annotated[str | None, Field(max_length=200)] = None
 
 
@@ -372,3 +385,101 @@ class ImportRead(BaseModel):
     failure_detail: str | None
     posted_at: datetime.datetime | None
     rows: list[ImportRowRead] = []
+
+
+# ------------------------------------------------------- equity, cash flow, drill-down (E04c)
+class EquityRowOut(BaseModel):
+    account_code: str
+    account_name: str
+    opening_balance: Decimal
+    movement: Decimal
+    closing_balance: Decimal
+
+
+class EquityStatementOut(BaseModel):
+    """Statement of changes in equity, tied back to the statement of profit or loss."""
+
+    currency: str
+    period_start: datetime.date
+    period_end: datetime.date
+    rows: list[EquityRowOut]
+    opening_equity: Decimal
+    closing_equity: Decimal
+    movements_in_equity: Decimal
+    result_for_period: Decimal
+    unclosed_result_at_start: Decimal
+    unclosed_result_at_end: Decimal
+    reconciled: bool
+
+
+class CashFlowLineOut(BaseModel):
+    section_code: str
+    section_name: str
+    category: Literal["OPERATING", "INVESTING", "FINANCING"]
+    amount: Decimal
+
+
+class CashFlowOut(BaseModel):
+    """Indirect cash-flow statement. `reconciled` is false only when the ledger disagrees."""
+
+    currency: str
+    period_start: datetime.date
+    period_end: datetime.date
+    result_for_period: Decimal
+    operating: list[CashFlowLineOut]
+    investing: list[CashFlowLineOut]
+    financing: list[CashFlowLineOut]
+    net_operating: Decimal
+    net_investing: Decimal
+    net_financing: Decimal
+    net_cash_flow: Decimal
+    cash_movement: Decimal
+    reconciled: bool
+    cash_accounts: list[str]
+
+
+class LedgerRowOut(BaseModel):
+    entry_id: uuid.UUID
+    entry_no: int
+    entry_date: datetime.date
+    description: str
+    source_type: str
+    status: str
+    debit: Decimal
+    credit: Decimal
+    base_debit: Decimal
+    base_credit: Decimal
+    currency: str
+    rd_project_code: str | None
+    memo: str | None
+
+
+class AccountLedgerOut(BaseModel):
+    account_code: str
+    account_name: str
+    account_type: str
+    currency: str
+    period_start: datetime.date
+    period_end: datetime.date
+    opening_balance: Decimal
+    rows: list[LedgerRowOut]
+    total_debit: Decimal
+    total_credit: Decimal
+    closing_balance: Decimal
+    truncated: bool = False
+
+
+class SectionUpdate(BaseModel):
+    """Classify how a balance-sheet section moves cash. Tenant data, not statutory text."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cashflow_category: Literal["OPERATING", "INVESTING", "FINANCING"] | None
+
+
+class CashFlagUpdate(BaseModel):
+    """Declare an asset account to be cash. Nothing infers this from a name or a code."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    is_cash: bool
