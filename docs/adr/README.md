@@ -24,6 +24,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0018](ADR-0018-procurement-slice-1.md) | Procurement slice 1: an order is a commitment, matching is exact | ACCEPTED | No |
 | [0019](ADR-0019-gr-ir-accrual.md) | Goods received, not invoiced: a perpetual GR/IR accrual proven from the documents | ACCEPTED | **Yes** (the account a liability is parked in) |
 | [0020](ADR-0020-job-semantics.md) | Job semantics: at-least-once, a lock that is an index, a dead letter that stays | ACCEPTED | **Yes** (`platform.job.manage` is human-only) |
+| [0021](ADR-0021-notification-semantics.md) | Notification semantics: a message is a fact, a channel is a job, a recipient is a permission | ACCEPTED | **Yes** (`platform.notification.monitor` is human-only) |
 
 ## Status vocabulary
 

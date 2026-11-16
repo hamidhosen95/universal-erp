@@ -28,6 +28,7 @@ from app.platform.jobs import cron as cronmod
 from app.platform.jobs.handlers import HANDLERS
 from app.platform.jobs.models import Job, JobRun
 from app.platform.jobs.schemas import JobCreate, JobRead, JobRunRead, JobUpdate
+from app.platform.notifications import service as notifications
 
 #: Database refusals that mean something a caller can act on. The sentence in the SQL is kept — it was
 #: written for a person — and the code is what a client switches on.
@@ -611,6 +612,19 @@ def fail_run(
                 "error_detail": detail[:400],
                 "retry_at": retry_at.isoformat() if retry_at else None,
             },
+        )
+        # The alarm has to reach a person (epic E12). Written in *this* transaction, so there is no
+        # committed state in which the run is dead and nobody was told. The message names the job, the
+        # instant, the attempt and the code — never the handler's detail, which may hold amounts.
+        notifications.announce_job_outcome(
+            session,
+            tenant_id=tenant_id,
+            job_code=job.code,
+            run_id=row.id,
+            attempt=row.attempt,
+            scheduled_for=row.scheduled_for,
+            error_code=code,
+            spent=spent,
         )
         return "DEAD" if spent else "FAILED"
 

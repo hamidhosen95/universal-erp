@@ -63,6 +63,9 @@ class Permission(StrEnum):
     # --- the scheduler (epic E11) ----------------------------------------
     JOB_READ = "platform.job.read"
     JOB_MANAGE = "platform.job.manage"
+    # --- notifications (epic E12) ----------------------------------------
+    NOTIFICATION_READ = "platform.notification.read"
+    NOTIFICATION_MONITOR = "platform.notification.monitor"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -109,6 +112,10 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         # ADR-0008 for the scheduler: a machine may read the schedule and the run history, and may
         # never declare that a job exists, run one now, or decide that a failure should be retried.
         Permission.JOB_MANAGE,
+        # ADR-0008 for notifications: reading one's own inbox is reading, and a machine may do it. Who
+        # was told what — and, more usefully, who **could not be reached** — is a fact about people, so
+        # enumerating it is a human act.
+        Permission.NOTIFICATION_MONITOR,
     }
 )
 

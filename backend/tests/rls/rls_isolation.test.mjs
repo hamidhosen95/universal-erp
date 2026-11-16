@@ -101,10 +101,16 @@ const tables = (
       where n.nspname='platform' and c.relkind='r' order by 1`,
   )
 ).rows;
+// Two tables are reference data rather than tenant data: the permission catalogue and the wording of
+// the messages. Neither has a `tenant_id` to scope by, and both are things a reader needs in order to
+// know what a tenant row means. Everything else must be scoped.
+const globalReference = new Set(['permission', 'notification_template']);
 for (const t of tables) {
-  if (t.relname === 'permission') {
-    // Global reference data, not tenant-scoped: unprotected by design and readable by all.
-    check('platform.permission is global reference data (no RLS by design)', t.relrowsecurity === false);
+  if (globalReference.has(t.relname)) {
+    check(
+      `platform.${t.relname} is global reference data (no RLS by design)`,
+      t.relrowsecurity === false,
+    );
     continue;
   }
   check(`RLS enabled on platform.${t.relname}`, t.relrowsecurity === true);
@@ -112,7 +118,11 @@ for (const t of tables) {
 }
 const policyCount = (await db.query(`select count(*)::int n from pg_policies where schemaname='platform'`))
   .rows[0].n;
-check('a policy exists for every tenant table', policyCount === tables.length - 1, `policies=${policyCount}`);
+check(
+  'a policy exists for every tenant table',
+  policyCount === tables.length - globalReference.size,
+  `policies=${policyCount}`,
+);
 
 const perms = (await db.query('select count(*)::int n from platform.permission')).rows[0].n;
 // Derived from the seed file rather than hard-coded: adding a permission must not require

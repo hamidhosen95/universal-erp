@@ -137,9 +137,16 @@ CREATE INDEX IF NOT EXISTS job_run_job_idx ON platform.job_run (tenant_id, job_i
 
 -- A declared job has to be one the binary can execute, with a schedule it can evaluate, and it is
 -- created inactive-agnostic but with a next run it can actually reach.
+-- The closed list of actions this build implements, in one place. A later epic adds an action by
+-- replacing this function (see 99_notifications.sql) and widening `job_action_chk` with it, so the
+-- helpful message and the constraint that holds without the trigger never drift apart.
+CREATE OR REPLACE FUNCTION platform.is_known_job_action(p_action text) RETURNS boolean AS $$
+    SELECT p_action IN ('CONTROL_RECONCILE');
+$$ LANGUAGE sql IMMUTABLE;
+
 CREATE OR REPLACE FUNCTION platform.assert_job_valid() RETURNS trigger AS $$
 BEGIN
-    IF NEW.action NOT IN ('CONTROL_RECONCILE') THEN
+    IF NOT platform.is_known_job_action(NEW.action) THEN
         RAISE EXCEPTION 'JOB-ACTION-UNKNOWN: % is not an action this build implements', NEW.action
             USING ERRCODE = 'check_violation';
     END IF;

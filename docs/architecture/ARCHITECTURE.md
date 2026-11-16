@@ -37,7 +37,7 @@ Dependencies point **downward only**. L3 modules may call L2 engines; L2 may cal
 |---|---|---|
 | `web` | Next.js (server components for shell, client for interactive grids) | Horizontal, stateless |
 | `api` | FastAPI application, all modules, synchronous request path | Horizontal, stateless; transaction-scoped DB pooling |
-| `worker` | Outbox relay, scheduled jobs, imports, report rendering, notifications, valuation runs | Horizontal; job locks prevent double-execution |
+| `worker` | Outbox relay, scheduled jobs, imports, report rendering, notification sweeps, valuation runs | Horizontal; job locks prevent double-execution |
 | `scheduler` | Cron/interval dispatch and job execution (`python -m app.platform.jobs.runner`) | Horizontal; the active-run index is the lock, so no leader election is needed (ADR-0020) |
 | `db` | PostgreSQL 16+ primary + replica(s) | Vertical + read replicas |
 | `cache` | Valkey | Horizontal |
@@ -127,7 +127,7 @@ The 187-module catalogue is a *functional* catalogue; the specification's cross-
 | Pricing | `CRM-05` | used by sales, purchase, project billing |
 | Numbering | `PLT-09` | legal sequence integrity |
 | Workflow | `PLT-16` — **slice 1 implemented (`0009`, E07)** | the approval *kernel* only: one request, one decision, maker≠checker enforced by trigger, tenant-wide effective-dated thresholds. No designer, routing, delegation, escalation or simulation; those need `ORG-01` and `PA-06` |
-| Notification | `PLT-12` | templated, localised, logged |
+| Notification | `PLT-12` — **slice 1 implemented (`0013`, E12)** | a message is one row per fact (`dedupe_key`), a delivery is one attempt per person per channel, the recipient is a permission, and `EMAIL` is retried by the scheduler's `NOTIFY_DELIVER` action rather than a second retry loop. No digests, no per-user preferences, no tenant-editable templates, no SMS/chat/webhooks, no locale beyond `en`, no compose route (ADR-0021) |
 | Search | `PLT-14` | permission-filtered |
 | Reporting & output | `PA-07` + `ANA-04` | operational prints vs BI |
 | Scheduling | `PLT-13` — **slice 1 implemented (`0012`, E11)** | cron + interval, at-least-once, one live run per job enforced by a unique index, bounded backoff, `DEAD` as the dead-letter queue with replay. No event triggers, no time zones, no per-job priority, no console |

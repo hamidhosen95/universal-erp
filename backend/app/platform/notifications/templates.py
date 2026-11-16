@@ -1,0 +1,125 @@
+"""The shipped wording (epic E12), mirrored by a drift test.
+
+Every message a tenant can receive is written here and seeded into `platform.notification_template` by
+`backend/sql/99_notifications.sql`; `tests/unit/test_notification_maths.py` fails if the two disagree.
+
+Rendering is **strict**: a `{placeholder}` the caller did not supply is an error rather than an empty
+string, because "the job  failed at " is worse than a failed notification — the second one is visible.
+There is no logic in a template: no conditionals, no loops, no formatting. A template that can compute
+is a template that can be wrong in a way nobody reviews.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+
+class Severity(StrEnum):
+    INFO = "INFO"
+    WARNING = "WARNING"
+    CRITICAL = "CRITICAL"
+
+
+class TemplateCode(StrEnum):
+    """The messages this build can send. Closed, like the job actions and the approval kinds."""
+
+    JOB_FAILED = "JOB_FAILED"
+    JOB_DEAD = "JOB_DEAD"
+
+
+class TemplateError(Exception):
+    """A template or a placeholder is wrong.
+
+    Raised in the service and translated to `NOTIFY-TEMPLATE-UNKNOWN` / `NOTIFY-RENDER-FAILED`: a
+    message that cannot be written correctly must not be written at all.
+    """
+
+
+@dataclass(frozen=True)
+class Template:
+    code: str
+    locale: str
+    severity: str
+    subject: str
+    body: str
+    description: str
+
+
+PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
+
+TEMPLATES: tuple[Template, ...] = (
+    Template(
+        code=TemplateCode.JOB_FAILED,
+        locale="en",
+        severity=Severity.WARNING,
+        subject="Scheduled job {job_code} failed (attempt {attempt})",
+        body=(
+            "The job {job_code} failed at {scheduled_for} on attempt {attempt}. Error code: "
+            "{error_code}. It will be retried by its own schedule. The run is {run_id}; open it to "
+            "see the detail."
+        ),
+        description="A job run failed and will be retried",
+    ),
+    Template(
+        code=TemplateCode.JOB_DEAD,
+        locale="en",
+        severity=Severity.CRITICAL,
+        subject="Scheduled job {job_code} gave up after {attempt} attempts",
+        body=(
+            "The job {job_code} used its last attempt at {scheduled_for}. Error code: {error_code}. "
+            "The run is {run_id} and it will not be tried again until somebody replays it. The detail "
+            "is on the run; this message deliberately carries no amounts."
+        ),
+        description="A job run exhausted its attempts and is in the dead-letter queue",
+    ),
+)
+
+DEFAULT_LOCALE = "en"
+
+
+def template_for(code: str, locale: str = DEFAULT_LOCALE) -> Template:
+    """The shipped template for a code, falling back to `en`.
+
+    The fallback is deliberate and one-way: a tenant in Dhaka gets English rather than nothing until
+    `PLT-10` (the localisation framework) makes the second locale data rather than code.
+    """
+    for candidate in (locale, DEFAULT_LOCALE):
+        for template in TEMPLATES:
+            if template.code == code and template.locale == candidate:
+                return template
+    raise TemplateError(f"'{code}' is not a message this build sends")
+
+
+def render(text: str, data: dict[str, Any]) -> str:
+    """Substitute `{placeholders}` strictly. Unknown or missing names are refused."""
+    missing = sorted({match.group(1) for match in PLACEHOLDER.finditer(text) if match.group(1) not in data})
+    if missing:
+        raise TemplateError(
+            "the message would be published with a blank in it; no value was supplied for "
+            + ", ".join(missing)
+        )
+    rendered = PLACEHOLDER.sub(lambda match: str(data[match.group(1)]), text)
+    if "{" in rendered or "}" in rendered:
+        raise TemplateError("a brace survived rendering; the wording is not a template this build can fill")
+    return rendered
+
+
+def placeholders_of(text: str) -> frozenset[str]:
+    return frozenset(match.group(1) for match in PLACEHOLDER.finditer(text))
+
+
+__all__ = [
+    "DEFAULT_LOCALE",
+    "PLACEHOLDER",
+    "TEMPLATES",
+    "Severity",
+    "Template",
+    "TemplateCode",
+    "TemplateError",
+    "placeholders_of",
+    "render",
+    "template_for",
+]

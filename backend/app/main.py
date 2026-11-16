@@ -14,6 +14,7 @@ from app.procurement.api import router as procurement_router
 from app.platform.api.health import router as health_router
 from app.platform.approval.api import router as approval_router
 from app.platform.jobs.api import router as jobs_router
+from app.platform.notifications.api import router as notifications_router
 from app.platform.audit.api import router as audit_router
 from app.platform.config import get_settings
 from app.platform.db.engine import dispose_engines, init_engines
@@ -70,6 +71,7 @@ def create_app() -> FastAPI:
     app.include_router(audit_router, prefix=settings.api_prefix)
     app.include_router(approval_router, prefix=settings.api_prefix)
     app.include_router(jobs_router, prefix=settings.api_prefix)
+    app.include_router(notifications_router, prefix=settings.api_prefix)
     app.include_router(procurement_router, prefix=settings.api_prefix)
     app.include_router(finance_router, prefix=settings.api_prefix)
     return app
