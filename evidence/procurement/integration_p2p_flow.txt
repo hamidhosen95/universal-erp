@@ -1,0 +1,26 @@
+# the procure-to-pay month, end to end (epic E10)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 11 items
+
+tests/integration/test_p2p_flow.py::test_every_delivery_moves_the_accrual_by_the_amount_the_documents_say PASSED [  9%]
+tests/integration/test_p2p_flow.py::test_the_ledger_carries_the_month_at_thirty_november PASSED [ 18%]
+tests/integration/test_p2p_flow.py::test_the_statements_carry_the_month_and_balance PASSED [ 27%]
+tests/integration/test_p2p_flow.py::test_the_schedule_values_the_ten_units_still_on_the_dock PASSED [ 36%]
+tests/integration/test_p2p_flow.py::test_the_supplier_is_settled_and_the_subledger_says_so PASSED [ 45%]
+tests/integration/test_p2p_flow.py::test_the_month_closes_with_the_accrual_open_and_the_period_locks PASSED [ 54%]
+tests/integration/test_p2p_flow.py::test_december_clears_the_accrual_and_closes_at_zero PASSED [ 63%]
+tests/integration/test_p2p_flow.py::test_the_order_closes_short_with_a_reason_and_refuses_more_goods PASSED [ 72%]
+tests/integration/test_p2p_flow.py::test_the_month_refuses_a_short_cut_through_the_documents PASSED [ 81%]
+tests/integration/test_p2p_flow.py::test_the_month_refuses_a_short_cut_through_the_approvals PASSED [ 90%]
+tests/integration/test_p2p_flow.py::test_the_audit_trail_reads_like_the_story PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 11 passed, 1 warning in 9.91s =========================

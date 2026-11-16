@@ -164,7 +164,7 @@ PYCODE
 mkdir -p "$ROOT/evidence/procurement"
 PROCOUT="$ROOT/evidence/procurement"
 {
-  echo "# procurement: slice 1 (epic E08) and the GR/IR accrual (epic E09)"
+  echo "# procurement: slice 1 (epic E08), the GR/IR accrual (epic E09) and the flow (epic E10)"
   echo "## engine"
   "$PY" - <<'PYCODE'
 from sqlalchemy import create_engine, text
@@ -174,8 +174,22 @@ with engine.connect() as conn:
     print(conn.execute(text("select version()")).scalar())
 PYCODE
   echo
-  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_procurement_orders.py tests/integration/test_procurement_receipts.py tests/integration/test_procurement_matching.py tests/integration/test_grir_accrual.py tests/integration/test_grir_reconciliation.py -v --no-header -o addopts=""
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_procurement_orders.py tests/integration/test_procurement_receipts.py tests/integration/test_procurement_matching.py tests/integration/test_grir_accrual.py tests/integration/test_grir_reconciliation.py tests/integration/test_p2p_flow.py -v --no-header -o addopts=""
 } >"$PROCOUT/integration_procurement.txt" 2>&1
+
+{
+  echo "# the procure-to-pay month, end to end (epic E10)"
+  echo "## engine"
+  "$PY" - <<'PYCODE'
+from sqlalchemy import create_engine, text
+import os
+engine = create_engine(os.environ["ERP_TEST_DATABASE_ADMIN_URL"], future=True)
+with engine.connect() as conn:
+    print(conn.execute(text("select version()")).scalar())
+PYCODE
+  echo
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_p2p_flow.py -v --no-header -o addopts=""
+} >"$PROCOUT/integration_p2p_flow.txt" 2>&1
 
 "$PY" - "$PGDATA" <<'PYCODE' >/dev/null 2>&1
 import pathlib, subprocess, sys
@@ -194,6 +208,7 @@ tail -2 "$FINDIR/integration_ar_documents.txt"
 tail -2 "$FINDIR/integration_ap_documents.txt"
 tail -2 "$FINDIR/integration_approval_flow.txt"
 tail -2 "$PROCOUT/integration_procurement.txt"
+tail -2 "$PROCOUT/integration_p2p_flow.txt"
 echo
 if [ $STATUS -eq 0 ]; then echo "RESULT: PASS -> evidence/platform/integration_pg16.txt (+ evidence/finance/, evidence/procurement/)"
 else echo "RESULT: FAIL -> evidence/platform/integration_pg16.txt"; fi

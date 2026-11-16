@@ -41,4 +41,4 @@ tests/integration/test_approval_flow.py::test_the_pending_queue_is_the_set_the_r
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 29 passed, 1 warning in 9.46s =========================
+======================== 29 passed, 1 warning in 11.09s ========================

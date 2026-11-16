@@ -30,4 +30,4 @@ tests/integration/test_statements_and_close.py::test_section_bootstrap_is_idempo
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 19 passed, 1 warning in 3.06s =========================
+======================== 19 passed, 1 warning in 4.04s =========================
