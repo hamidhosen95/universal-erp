@@ -589,6 +589,17 @@ def record_receipt(
             )
         except DBAPIError as exc:
             raise grir._translate(exc) from exc  # noqa: SLF001
+        except AppError as exc:
+            # E10: with a GR/IR account declared, the accrual's own period check runs before the
+            # receipt row exists, and it speaks finance. The caller asked for a *receipt*, so it is
+            # answered in the receipt's vocabulary — otherwise the same closed period produces
+            # `PROC-PERIOD-CLOSED` for an undeclared tenant and `FIN-PERIOD-CLOSED` for a declared one.
+            if exc.code is ErrorCode.FIN_PERIOD_CLOSED:
+                raise AppError(
+                    ErrorCode.PROC_PERIOD_CLOSED,
+                    f"receipt {cmd.receipt_no} falls in a closed fiscal period: {exc.detail}",
+                ) from exc
+            raise
 
         receipt = GoodsReceipt(
             id=receipt_id,

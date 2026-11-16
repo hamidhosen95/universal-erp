@@ -46,4 +46,4 @@ tests/integration/test_ar_documents.py::test_documents_do_not_cross_tenants PASS
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 35 passed, 1 warning in 5.80s =========================
+======================== 35 passed, 1 warning in 6.65s =========================

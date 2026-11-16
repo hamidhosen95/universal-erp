@@ -17,7 +17,10 @@ three-way match**, so a bill can no longer be paid for goods that were never ord
 or arrived at a different price — and **E09** the GR/IR accrual: a delivery posts
 `DR <order line account> / CR GR/IR` and the bill reverses it, so goods received and not yet
 invoiced sit on the balance sheet in the period they arrived, with the leg **recomputed from the
-documents** and refused if it disagrees.
+documents** and refused if it disagrees — and **E10** the procure-to-pay month proved end to end:
+order → release → deliveries → return → bills → payments with tax withheld → a closed period → a
+December that clears the accrual, every figure checked against arithmetic done by hand from the
+documents (`tests/integration/test_p2p_flow.py`).
 
 The approval kernel is **slice 1** of `PLT-16`: one request, one decision, tenant-wide thresholds.
 There is no organisation model, so there is no routing by company, branch or cost centre, no
@@ -186,7 +189,7 @@ tests/rls/                       isolation evidence harness (node + PGlite = rea
 cd backend
 ../.venv/bin/ruff check . && ../.venv/bin/ruff format --check .
 ../.venv/bin/mypy
-../.venv/bin/python -m pytest                     # 396 passed, 171 skipped without a database (567 with one)
+../.venv/bin/python -m pytest                     # 479 passed, 264 skipped without a database (743 with one)
 cd tests/rls && npm install && npm test           # isolation, ledger/reporting/analytics/notes/receivables/payables/approval invariants and their negative controls
 ```
 
@@ -194,7 +197,7 @@ The integration suite needs a live PostgreSQL. Without Docker, use the bundled o
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt
-./tools/run_pg_integration_checks.sh              # 171 tests on real PostgreSQL 16
+./tools/run_pg_integration_checks.sh              # 266 tests on real PostgreSQL 16
 ```
 
 Or everything at once from the repository root: `./tools/run_platform_checks.sh`.
@@ -243,7 +246,15 @@ Or everything at once from the repository root: `./tools/run_platform_checks.sh`
   against a real engine, 32 integration tests on native PostgreSQL. What is **not** proven: that
   the payment should have been made (no three-way matching, D-44) or that one person should not be
   able to make it alone (no payment approval, D-49).
-* **Proven here:** the 144 integration tests run on real PostgreSQL 16.2 through
+* **Proven for the flow (E10):** one November, walked whole — 100 units ordered at 120, two
+  deliveries, a return, two bills, two payments with 2% withheld, and a close with the accrual still
+  open. Expense 9,600, bank 91,768, GR/IR 1,200, tax withheld 168, subledger zero and reconciled,
+  cash flow −8,232 reconciled, and the balance sheet 91,768 = 1,368 + 90,400. December bills the last
+  ten units, the account goes to zero and December closes at zero. Eleven refusals are attempted inside
+  that month and none of them writes a journal. The figures are **literals computed from the
+  documents**, not read back from the code under test; the one defect it found (a receipt into a
+  closed period answering with a finance code) is fixed and recorded in `docs/reviews/EPIC_E10.md`.
+* **Proven here:** the 266 integration tests run on real PostgreSQL 16.2 through
   `tools/run_pg_integration_checks.sh`, connected as the runtime role so RLS applies.
 * **Not implemented:** every operational module (sales, purchase, inventory, manufacturing,
   payroll), the **content** of the notes and the statutory note list (the mechanism exists, the

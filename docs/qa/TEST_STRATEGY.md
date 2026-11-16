@@ -35,6 +35,7 @@ An ERP is not tested by checking that screens open. It is tested by proving that
 | Architecture | Layer/tier rules, no cross-module SQL, no ledger writes outside the engine | import-linter, custom AST checks, catalogue validator | Every PR |
 | Invariant / property | The books stay true under random and adversarial input | Hypothesis-style generators + SQL assertions | Every commit (fast set) / nightly (full) |
 | Golden file | Statements, tax returns, payroll match independently computed values | Committed fixtures + reviewer signature | Every PR touching those engines |
+| Flow (composition) | One business month walked end to end — documents, ledger, subledger, schedule, statements, close — against figures computed **by hand** from the documents | pytest + live PostgreSQL (`tests/integration/test_p2p_flow.py`) | Every commit |
 | End-to-end | The 14-step business journey in a browser | Playwright | Nightly + release |
 | Concurrency | No lost updates, no duplicate numbers, no negative stock | pytest-xdist + explicit parallel tests | Nightly |
 | Performance | Latency/throughput within SRS budgets | k6 | Release candidate |
@@ -43,6 +44,13 @@ An ERP is not tested by checking that screens open. It is tested by proving that
 | DR | Restore works and is fast enough | Scripted drill | Monthly + release |
 | UAT | A real accountant can do their job | Scripted sessions with the pilot | Gate M4/M5 |
 | AI evaluation | No leakage, no injection, no fabricated statutory values | Prompt suite + graders | Every AI change |
+
+**The flow layer exists because every other layer is green when two of them disagree.** Each module
+recomputes the truth rather than storing it twice — the receipt accrual, the bill's reversal, the open
+schedule, the subledger, the statements, the close step — and each module's own tests compare it to
+*that module's* idea of the numbers. A flow test supplies one oracle (arithmetic done by hand from the
+purchase order and the documents, written as literals) and compares every layer to it. Epic E10 is the
+procure-to-pay month; the same shape is expected for order-to-cash and import-to-cost.
 
 ## 3. The invariant catalogue
 
