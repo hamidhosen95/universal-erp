@@ -580,7 +580,8 @@ is reported, in the open schedule, indefinitely), and no retroactive backfill (*
 | `platform.outbox`, `platform.event_consumption`, `platform.dead_letter` | eventing |
 | `platform.file_object` | `storage_key` = `t/<tenant_id>/<yyyymm>/<uuid>`, checksum, size, mime, ACL, retention |
 | `platform.numbering_sequence`, `platform.number_allocation` | legal sequences, gap policy, gap report |
-| `platform.job`, `platform.job_run` | scheduling, idempotency keys, locks |
+| `platform.job` | **implemented (`0012`, E11)** — one declared job per `(tenant, code)`: an action from a closed list (`CONTROL_RECONCILE`), a schedule (`CRON` five-field or `INTERVAL` ≥ 60 s, exactly one shape), `max_attempts` 1–10, `backoff_seconds` 0–86,400, `next_run_at`; `action`, `schedule_kind`, `tenant_id` and `code` immutable after insert |
+| `platform.job_run` | **implemented (`0012`, E11)** — one attempt at one scheduled instant: `PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`DEAD`, `attempt`, `not_before`, `claimed_by`, the error, the handler's `detail` jsonb and `replay_of`. `job_run_active_uniq` (partial unique on live statuses) **is the job lock**; `job_run_instant_uniq` makes one instant one dispatch; a terminal run is history and is never deleted |
 | `platform.feature_flag`, `platform.entitlement` | runtime gating (never on the posting path) |
 | `platform.config_value` | effective-dated, versioned, with `changed_by`/`approved_by` |
 | `platform.impersonation_log` | actor, subject, reason, window |
@@ -589,10 +590,10 @@ is reported, in the open schedule, indefinitely), and no retroactive backfill (*
 **Which of these exist today.** This table is the design target, not an inventory. In the schema
 (`backend/sql/`) the platform tables that exist are `tenant`, `tenant_setting`, `permission`,
 `role`, `role_permission`, `app_user`, `user_role`, `refresh_token`, `audit_event`,
-`approval_policy` and `approval_request`. `user_scope`, `sod_conflict`, `session`,
+`approval_policy`, `approval_request`, `job` and `job_run`. `user_scope`, `sod_conflict`, `session`,
 `api_credential`, `mfa_factor`, `outbox`, `event_consumption`, `dead_letter`, `file_object`,
-`numbering_sequence`, `number_allocation`, `job`, `job_run`, `feature_flag`, `entitlement`,
-`config_value`, `impersonation_log` and the `loc` schema do **not** exist. Approval policies are
+`numbering_sequence`, `number_allocation`, `feature_flag`, `entitlement`, `config_value`,
+`impersonation_log` and the `loc` schema do **not** exist. Approval policies are
 therefore tenant-wide (defect D-51): without `user_scope` there is no way to say *where* a person
 may approve.
 

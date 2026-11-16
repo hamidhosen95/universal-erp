@@ -96,6 +96,8 @@ if command -v node >/dev/null 2>&1; then
   runp "procurement control, matching is the tenant's" procurement_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_procurement_control.test.mjs"
   runp "GR/IR accrual invariants on real PostgreSQL" grir_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_grir.test.mjs"
   runp "GR/IR accrual control, each guard load-bearing" grir_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_grir_control.test.mjs"
+  runp "scheduler invariants on real PostgreSQL" jobs_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_jobs.test.mjs"
+  runp "scheduler control, every guard load-bearing" jobs_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_jobs_control.test.mjs"
 else
   echo "== isolation evidence =="; echo "   SKIP — node not installed"
 fi

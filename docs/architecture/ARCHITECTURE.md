@@ -38,7 +38,7 @@ Dependencies point **downward only**. L3 modules may call L2 engines; L2 may cal
 | `web` | Next.js (server components for shell, client for interactive grids) | Horizontal, stateless |
 | `api` | FastAPI application, all modules, synchronous request path | Horizontal, stateless; transaction-scoped DB pooling |
 | `worker` | Outbox relay, scheduled jobs, imports, report rendering, notifications, valuation runs | Horizontal; job locks prevent double-execution |
-| `scheduler` | Cron/interval dispatch only (singleton, leader-elected) | 1 active + standby |
+| `scheduler` | Cron/interval dispatch and job execution (`python -m app.platform.jobs.runner`) | Horizontal; the active-run index is the lock, so no leader election is needed (ADR-0020) |
 | `db` | PostgreSQL 16+ primary + replica(s) | Vertical + read replicas |
 | `cache` | Valkey | Horizontal |
 | `objects` | S3-compatible (SeaweedFS/Ceph/managed) | Horizontal |
@@ -130,7 +130,7 @@ The 187-module catalogue is a *functional* catalogue; the specification's cross-
 | Notification | `PLT-12` | templated, localised, logged |
 | Search | `PLT-14` | permission-filtered |
 | Reporting & output | `PA-07` + `ANA-04` | operational prints vs BI |
-| Scheduling | `PLT-13` | idempotent, locked jobs |
+| Scheduling | `PLT-13` — **slice 1 implemented (`0012`, E11)** | cron + interval, at-least-once, one live run per job enforced by a unique index, bounded backoff, `DEAD` as the dead-letter queue with replay. No event triggers, no time zones, no per-job priority, no console |
 | Audit | `PLT-05` | append-only, hash-chained |
 | Allocation | `PA-08` | cost distribution |
 | Data quality / validation | `PA-09` | declarative rules shared by UI and API |

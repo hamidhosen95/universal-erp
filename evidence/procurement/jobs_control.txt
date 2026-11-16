@@ -1,0 +1,31 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  a second live run for the same job — refused at baseline  [duplicate key value violates unique constraint "job_run_active_uniq"]
+PASS  a second live run for the same job — with job_run_active_uniq gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  the same scheduled instant dispatched twice at the same attempt — refused at baseline  [duplicate key value violates unique constraint "job_run_instant_uniq"]
+PASS  the same scheduled instant dispatched twice at the same attempt — with job_run_instant_uniq gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  declaring the same code twice — refused at baseline  [duplicate key value violates unique constraint "job_code_uniq"]
+PASS  declaring the same code twice — with job_code_uniq gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  an action this build cannot execute — refused, with a sentence a client can switch on  [JOB-ACTION-UNKNOWN: SEND_INVOICES is not an action this build implements]
+PASS  a job with no reachable next run — refused, with a sentence a client can switch on  [JOB-INVALID: a job needs a next run time; the schedule decides when it is due]
+PASS  renaming a declared job out from under its history — refused at baseline  [JOB-IMMUTABLE: a job's tenant and code cannot change; declare a new job]
+PASS  renaming a declared job out from under its history — with trg_job_valid gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  a run created already running — refused at baseline  [JOB-RUN-INVALID: a run is created pending; the runner moves it forward]
+PASS  a run created already running — with trg_job_run_valid gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  a run attached to another tenant’s job — refused at baseline  [JOB-RUN-INVALID: job 716122ce-130a-4c0d-bafc-79ba2a523ba9 belongs to another tenant]
+PASS  a run attached to another tenant’s job — with trg_job_run_valid gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  resurrecting a finished run — refused at baseline  [JOB-RUN-IMMUTABLE: run b213224b-4b4d-4300-b6b3-525b6d11122d is SUCCEEDED; a finished run is history]
+PASS  resurrecting a finished run — with trg_job_run_valid gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  deleting the record of a run — refused at baseline  [JOB-RUN-IMMUTABLE: a run is the record of what was attempted and cannot be deleted]
+PASS  deleting the record of a run — with trg_job_run_no_delete gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  a second job in the same tenant is not blocked by the first job’s live run  [accepted]
+PASS  and another tenant’s job with the same code and the same instant is unaffected  [accepted]
+PASS  B sees exactly one run — its own — and nothing of A’s  [{"own":1,"foreign":0}]
+PASS  A sees its own two runs and nothing of B’s  [{"own":2,"foreign":0}]
+PASS  a terminal run does not hold the lock: the next scheduled run is queued
+PASS  a run spends its attempts and is buried with the reason on it  [buried]
+PASS  and a replay is a new run that points back at the dead one  [accepted]
+PASS  the dead run is still there, with a live run pointing at it
+
+RESULT: PASS (every scheduler guard is load-bearing)

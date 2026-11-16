@@ -60,6 +60,9 @@ class Permission(StrEnum):
     # --- the GR/IR declaration (epic E09) --------------------------------
     SETTINGS_READ = "procurement.settings.read"
     SETTINGS_MANAGE = "procurement.settings.manage"
+    # --- the scheduler (epic E11) ----------------------------------------
+    JOB_READ = "platform.job.read"
+    JOB_MANAGE = "platform.job.manage"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -103,6 +106,9 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         # ADR-0008 for the GR/IR declaration: choosing which account goods are accrued to is a
         # decision about a balance sheet, so a machine may read it and never set it.
         Permission.SETTINGS_MANAGE,
+        # ADR-0008 for the scheduler: a machine may read the schedule and the run history, and may
+        # never declare that a job exists, run one now, or decide that a failure should be retried.
+        Permission.JOB_MANAGE,
     }
 )
 

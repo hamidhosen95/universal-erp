@@ -6,9 +6,9 @@
 | Field | Value |
 |---|---|
 | Last updated | **16 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core + approval kernel + procurement slice 1 — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation), E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides), E07 (the approval kernel: maker-checker enforced in the database on four consequential actions) E08 (procurement slice 1: purchase order → goods receipt → exact three-way match) and E09 (the perpetual GR/IR accrual, with the leg proven from the documents) and E10 (the procure-to-pay month proved end to end against figures computed by hand) implemented** |
-| Next phase | **E10 is delivered and awaiting your review** (`docs/reviews/EPIC_E10.md`). Procure-to-pay is now proved **composed**, not only piece by piece: one November runs from a purchase order refused until a second human releases it, through two deliveries, a return, two matched bills and two payments with tax withheld, to a closed period that reconciles the GR/IR accrual at 1,200 *and passes*, and a December that bills the last ten units and closes at zero. The figures — expense 9,600, bank 91,768, tax withheld 168, subledger zero, cash flow −8,232, balance sheet 91,768 = 1,368 + 90,400 — were computed **by hand from the documents** and written into the test as literals, because an oracle read back from the code under test proves only that one implementation agrees with itself. Eleven refusals are attempted inside the month and none of them writes a journal. It found one defect and fixed it: a receipt dated in a closed period answered `FIN-PERIOD-CLOSED` (E09's accrual check runs first) while an undeclared tenant got `PROC-PERIOD-CLOSED` — one condition, two codes, decided by an unrelated setting. Nothing else changed: no schema, no route, no permission, no error code. Still open: **D-60** (an accrual that will never reverse is reported, never written off), **D-61**, **D-62**, and — needing your decision, not more code — **E07-8** (multi-company, which `ORG-01` carries and which D-62 is the same gap for) |
-| Branch | `arena/410841b2-universal-erp` (from `main` @ `227a5d6`) |
+| Current phase | **P1 Platform foundation + accounting core + approval kernel + procurement slice 1 — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation), E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides), E07 (the approval kernel: maker-checker enforced in the database on four consequential actions) E08 (procurement slice 1: purchase order → goods receipt → exact three-way match) and E09 (the perpetual GR/IR accrual, with the leg proven from the documents) and E10 (the procure-to-pay month proved end to end against figures computed by hand) implemented** and E11 (the job scheduler: cron and interval jobs, at-least-once, one live run per job enforced by a unique index, bounded backoff, `DEAD` as the dead-letter queue with replay) implemented** |
+| Next phase | **E11 is delivered and awaiting your review** (`docs/reviews/EPIC_E11.md`, ADR-0020). The product now has a scheduler, which every delivery record since E07 had named as the reason nothing runs by itself: a tenant declares a job (a cron or interval schedule, an action from a closed list, a retry policy), a runner claims due work through `platform.job_run`, and the shipped handler `CONTROL_RECONCILE` runs the three reconciliations the earlier epics built and **fails the run** when any of them disagrees. The lock is `job_run_active_uniq` — a partial unique index, so two runners cannot execute one job twice — and it is proved load-bearing by dropping it. A run that spends `max_attempts` becomes `DEAD` with its error on the row; replay creates a new chain pointing back (`replay_of`) and the database refuses to edit or delete any terminal run, so a "replay" cannot be a quiet rewrite of the failure. Declaring, running and replaying are `platform.job.manage`, human-only. It found three defects and fixed them: a `FAILED` run could be moved back to `PENDING` (D-63, the resurrection the ADR rules out), `dispatch_due` raised instead of stepping aside when it lost an instant (D-64), and the approval harness's catalogue count (D-65). Still open: **D-66** (the runner is a CLI and nothing notices when it stops — `PLT-15`'s console and a heartbeat are the fix), **D-60** (an accrual that will never reverse is reported, never written off), **D-61**, **D-62**, and — needing your decision, not more code — **E07-8** (multi-company, which `ORG-01` carries and which D-62 is the same gap for) |
+| Branch | `arena/f9e08c9a-universal-erp` (from `main` @ `a5de39c`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -125,6 +125,23 @@ platform software**:
   story. It found one defect, fixed: a receipt into a closed period answered `FIN-PERIOD-CLOSED`
   because E09's accrual is built first, where an undeclared tenant gets `PROC-PERIOD-CLOSED` — same
   condition, two codes, decided by an unrelated setting.
+* **E11 — the job scheduler:** something finally runs when nobody is looking. `platform.job` holds a
+  tenant's declaration — an action from a closed list (`CONTROL_RECONCILE`), a five-field cron or an
+  interval ≥ 60 s (exactly one shape), `max_attempts` 1–10, `backoff_seconds` 0–86,400 and
+  `next_run_at`; `platform.job_run` holds one attempt at one scheduled instant and moves only forward
+  (`PENDING` → `RUNNING` → `SUCCEEDED`/`FAILED`/`DEAD`). Three rules are the database's rather than the
+  runner's care: `job_run_active_uniq` (partial unique on live statuses) **is the lock**, so a second
+  runner cannot create a second live run whatever it believes; `job_run_instant_uniq` makes one
+  instant one dispatch, so a crash after the work still leaves a distinguishable attempt 2; and the
+  triggers refuse an action this build cannot execute, a run that skips `PENDING`, a run attached to
+  another tenant's job, the resurrection of a terminal run and its deletion. Deliveries are
+  **at-least-once** and it says so everywhere; the shipped handler is read-only, which is what makes
+  that honest. Backoff doubles and is capped at a day; after the last attempt the run is `DEAD` with
+  its code, detail and attempt on the row, and **replay** is a new chain that points back — proved by
+  dropping each guard and watching the violation get in (`rls_jobs_control.test.mjs`). Declaring,
+  changing, running and replaying are `platform.job.manage`, **human-only**; reading is not. The
+  runner is a CLI (`python -m app.platform.jobs.runner --once|--loop`), so the tenant's own process
+  manager supervises it — and nothing in the product notices when it stops (**D-66**).
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
@@ -217,36 +234,34 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E10 is delivered and awaiting your review** (`docs/reviews/EPIC_E10.md`). The gap it closed was not a
-defect but a hole in the proof: every piece of procure-to-pay was tested against *its own* epic's idea
-of the numbers, so two layers could disagree while every file stayed green. One November now walks the
-whole chain against **arithmetic done by hand from the documents**, and it found the kind of thing that
-only a crossing test finds. Four things follow:
+**E11 is delivered and awaiting your review** (`docs/reviews/EPIC_E11.md`, ADR-0020). Every delivery
+record since E07 named the same gap — *nothing closes itself, because there is no scheduler* — and it
+is now closed for the smallest useful slice. Four things follow:
 
-1. **The composition is proved, and it is cheap to keep proved.** Eleven tests, three seconds of
-   database time, and the figures are literals — so a change to rounding, to a posting rule or to the
-   close can no longer pass by agreeing with itself.
-2. **The next phase should be chosen for what a pilot notices next, and there are two candidates.**
-   **Stock and valuation** is the honest next accounting layer, but it needs an item master first
-   (`PA-04`/`PA-03`, ~9 pw) and it will rewrite what a purchase order line means; **`PLT-13`
-   scheduling** is smaller and makes the aging, the accrual report and the close run on a timetable
-   instead of on request. A third option, **the same flow test for order-to-cash**, is cheap (a few
-   days) and would prove receivables the way this proves payables.
-3. **E07-8 still has no answer, and it is still yours.** Both approval policies, the
-   `procurement.matching_required` declaration **and the GR/IR account** (D-62) are tenant-wide
-   because there is no organisation model: no company, branch, department or cost centre anywhere in
-   the ledger. If a group needs "Dhaka approves Chittagong's payments" or one accrual account per
-   company, that is `ORG-01` (5–8 pw) — and the cheapest moment to add a company dimension is before
-   more documents accumulate.
-4. **D-60 is now the most visible open defect in this area.** The month ends with an accrual that
-   *does* reverse; an accrual that never would is still only reported, never written off. That needs a
-   decision (who may write off, to which account), not code.
+1. **A control can now be unattended, and its failure is a row.** `CONTROL_RECONCILE` runs the three
+   reconciliations on a schedule and fails its run when any of them disagrees, so the alarm the
+   accounting engine has been carrying since E05 finally has something that rings it. A tenant that
+   declares nothing gets no scheduler, exactly as a tenant that declares no approval threshold gets no
+   approvals: the default is data.
+2. **The guarantee is stated, not implied.** At-least-once, with the lock and the instant as unique
+   indexes, so the property survives a future worker pool and a script that writes SQL directly. A
+   handler that posts would have to use the ledger's own idempotency key before it could be
+   registered; the shipped one is read-only.
+3. **The next epic should be chosen for what a pilot notices next.** `INV-03`/`MFG-06`/`AST-01` now
+   have their scheduler but still need an item master (`PA-03`/`PA-04`, ~9 pw). The cheap, real
+   candidates are **the same flow test for order-to-cash** (a few days, and it would prove receivables
+   the way E10 proved payables) or **`ORG-01`** — see the next point.
+4. **E07-8 still has no answer, and it is still yours.** Both approval policies, the
+   `procurement.matching_required` declaration, the GR/IR account (D-62) — and now the job schedule
+   itself — are tenant-wide because there is no organisation model. If a group needs "Dhaka approves
+   Chittagong's payments" or one accrual account per company, that is `ORG-01` (5–8 pw), and the
+   cheapest moment to add a company dimension is before more documents accumulate.
 
 **What E09 and E10 deliberately did not build**: stock, valuation, landed cost, an item master, an FX
 revaluation of an accrual, any tolerance or price variance (there is none to have — matching is
-exact), an amendment path, a write-off (**D-60**: an accrual that will never reverse is reported
-forever), and any automatic sweep — `PLT-13` (scheduling) still does not exist, so nothing in the
-product runs on a timer.
+exact), an amendment path and a write-off (**D-60**: an accrual that will never reverse is reported
+forever). What E11 added is the timer, not a sweep: it schedules `CONTROL_RECONCILE`, which reads and
+fails, and it deliberately ships no handler that writes.
 
 Three things run alongside it and none is optional:
 
@@ -302,7 +317,7 @@ integration suite and the PostgreSQL 16 harness run locally without Docker (`too
 | Platform routes | 116 operations in total: 11 approval kernel (`/api/v1/platform/approval-*`), 66 finance, 16 procurement, the rest tenancy/identity/audit/health |
 | CI | 3 jobs green on `main` (`db8ba42`): lint/types/tests, isolation evidence, PostgreSQL 16 integration |
 | Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |
-| ADRs | 18 (0001–0019) |
+| ADRs | 20 (0001–0020) |
 
 ## 9. File map (what is where)
 
@@ -340,3 +355,4 @@ evidence/phase0/                      ← actual test output
 | 14 Nov 2026 | E01 rebuilt (the first attempt was lost with a merged branch before it could be pushed) and E02 implemented: identity, permissions, AI authority enforced in the database, append-only audit, tenant lifecycle. 98 tests pass; 49 security assertions pass on PostgreSQL 18.6. ADR-0014/0015/0016 recorded. Evidence: `evidence/platform/` | CTO / architect agent |
 EOF
 echo written
+| 16 Nov 2026 | E11 delivered: `PLT-13` slice 1 — the scheduler. Two tables, an index that is also a lock, three guards, nine `JOB-*` codes, seven routes, two permissions (one human-only), one handler and a runner CLI. 818 tests pass on PostgreSQL 16 (was 743), 529 without a database, both gate scripts PASS, 54 harness assertions across two new files. Three defects found and fixed (D-63 a failed run could be resurrected, D-64 a losing dispatch raised, D-65 a stale catalogue count); D-66 opened (the runner is unsupervised). ADR-0020 recorded | CTO / architect agent |

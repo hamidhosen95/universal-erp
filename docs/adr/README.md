@@ -21,6 +21,9 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0015](ADR-0015-isolation-evidence.md) | Security controls proven on a real engine, with a negative control | PROPOSED | No |
 | [0016](ADR-0016-identity-and-ai-authority.md) | First-party identity with database-enforced AI authority | PROPOSED | **Yes** (ADR-0008 policy) |
 | [0017](ADR-0017-approval-semantics.md) | Approval semantics: one record, one decision, enforced by the database | ACCEPTED | **Yes** (the `app.actor_id` transaction contract, and the four gated actions) |
+| [0018](ADR-0018-procurement-slice-1.md) | Procurement slice 1: an order is a commitment, matching is exact | ACCEPTED | No |
+| [0019](ADR-0019-gr-ir-accrual.md) | Goods received, not invoiced: a perpetual GR/IR accrual proven from the documents | ACCEPTED | **Yes** (the account a liability is parked in) |
+| [0020](ADR-0020-job-semantics.md) | Job semantics: at-least-once, a lock that is an index, a dead letter that stays | ACCEPTED | **Yes** (`platform.job.manage` is human-only) |
 
 ## Status vocabulary
 

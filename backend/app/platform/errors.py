@@ -155,6 +155,16 @@ class ErrorCode(StrEnum):
     PROC_GRIR_ACCOUNT_INVALID = "PROC-GRIR-ACCOUNT-INVALID"
     PROC_GRIR_LEG_INVALID = "PROC-GRIR-LEG-INVALID"
     PROC_GRIR_MISMATCH = "PROC-GRIR-MISMATCH"
+    # --- the scheduler (epic E11) -----------------------------------------
+    JOB_UNKNOWN = "JOB-UNKNOWN"
+    JOB_INVALID = "JOB-INVALID"
+    JOB_DUPLICATE = "JOB-DUPLICATE"
+    JOB_LOCKED = "JOB-LOCKED"
+    JOB_ACTION_UNKNOWN = "JOB-ACTION-UNKNOWN"
+    JOB_IMMUTABLE = "JOB-IMMUTABLE"
+    JOB_RUN_UNKNOWN = "JOB-RUN-UNKNOWN"
+    JOB_RUN_INVALID = "JOB-RUN-INVALID"
+    JOB_REPLAY_INVALID = "JOB-REPLAY-INVALID"
     # --- generic ----------------------------------------------------------
     NOT_FOUND = "NOT-FOUND"
     CONFLICT = "CONFLICT"
@@ -281,6 +291,15 @@ _STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.PROC_GRIR_ACCOUNT_INVALID: 422,
     ErrorCode.PROC_GRIR_LEG_INVALID: 409,
     ErrorCode.PROC_GRIR_MISMATCH: 409,
+    ErrorCode.JOB_UNKNOWN: 404,
+    ErrorCode.JOB_INVALID: 422,
+    ErrorCode.JOB_DUPLICATE: 409,
+    ErrorCode.JOB_LOCKED: 409,
+    ErrorCode.JOB_ACTION_UNKNOWN: 422,
+    ErrorCode.JOB_IMMUTABLE: 409,
+    ErrorCode.JOB_RUN_UNKNOWN: 404,
+    ErrorCode.JOB_RUN_INVALID: 409,
+    ErrorCode.JOB_REPLAY_INVALID: 409,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.CONFLICT: 409,
     ErrorCode.RATE_LIMITED: 429,
