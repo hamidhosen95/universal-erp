@@ -98,6 +98,8 @@ if command -v node >/dev/null 2>&1; then
   runp "GR/IR accrual control, each guard load-bearing" grir_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_grir_control.test.mjs"
   runp "scheduler invariants on real PostgreSQL" jobs_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_jobs.test.mjs"
   runp "scheduler control, every guard load-bearing" jobs_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_jobs_control.test.mjs"
+  run "notification invariants on real PostgreSQL" notification_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_notifications.test.mjs"
+  run "notification control, every guard load-bearing" notification_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_notifications_control.test.mjs"
 else
   echo "== isolation evidence =="; echo "   SKIP — node not installed"
 fi

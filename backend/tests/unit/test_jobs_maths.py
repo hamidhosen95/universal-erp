@@ -17,7 +17,7 @@ from app.platform.jobs.handlers import HANDLERS
 from app.platform.jobs.schemas import JobAction, JobCreate, ScheduleKind
 
 UTC = datetime.UTC
-SQL = pathlib.Path(__file__).resolve().parents[2] / "sql" / "98_jobs.sql"
+SQL_DIR = pathlib.Path(__file__).resolve().parents[2] / "sql"
 
 
 def _at(day: int, hour: int = 0, minute: int = 0, month: int = 11) -> datetime.datetime:
@@ -133,8 +133,14 @@ def test_every_action_in_the_schema_is_implemented_and_nothing_else_is() -> None
 
 
 def test_the_sql_constraint_and_the_python_enum_agree() -> None:
-    """The drift test the approval kernel has for its action kinds, applied to the scheduler."""
-    text = SQL.read_text(encoding="utf-8")
+    """The drift test the approval kernel has for its action kinds, applied to the scheduler.
+
+    Read across **all** the canonical SQL rather than one file: an action may be added by a later
+    migration (E12 added `NOTIFY_DELIVER` in `99_notifications.sql`, which replaces the CHECK), and the
+    rule worth keeping is "the list in Python is the list the database enforces", not "the list is in
+    one particular file".
+    """
+    text = "\n".join(path.read_text(encoding="utf-8") for path in sorted(SQL_DIR.glob("*.sql")))
     assert "action IN (" in text
     for action in JobAction:
         assert f"'{action.value}'" in text

@@ -6,9 +6,9 @@
 | Field | Value |
 |---|---|
 | Last updated | **16 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core + approval kernel + procurement slice 1 — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation), E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides), E07 (the approval kernel: maker-checker enforced in the database on four consequential actions) E08 (procurement slice 1: purchase order → goods receipt → exact three-way match) and E09 (the perpetual GR/IR accrual, with the leg proven from the documents) and E10 (the procure-to-pay month proved end to end against figures computed by hand) implemented** and E11 (the job scheduler: cron and interval jobs, at-least-once, one live run per job enforced by a unique index, bounded backoff, `DEAD` as the dead-letter queue with replay) implemented** |
-| Next phase | **E11 is delivered and awaiting your review** (`docs/reviews/EPIC_E11.md`, ADR-0020). The product now has a scheduler, which every delivery record since E07 had named as the reason nothing runs by itself: a tenant declares a job (a cron or interval schedule, an action from a closed list, a retry policy), a runner claims due work through `platform.job_run`, and the shipped handler `CONTROL_RECONCILE` runs the three reconciliations the earlier epics built and **fails the run** when any of them disagrees. The lock is `job_run_active_uniq` — a partial unique index, so two runners cannot execute one job twice — and it is proved load-bearing by dropping it. A run that spends `max_attempts` becomes `DEAD` with its error on the row; replay creates a new chain pointing back (`replay_of`) and the database refuses to edit or delete any terminal run, so a "replay" cannot be a quiet rewrite of the failure. Declaring, running and replaying are `platform.job.manage`, human-only. It found three defects and fixed them: a `FAILED` run could be moved back to `PENDING` (D-63, the resurrection the ADR rules out), `dispatch_due` raised instead of stepping aside when it lost an instant (D-64), and the approval harness's catalogue count (D-65). Still open: **D-66** (the runner is a CLI and nothing notices when it stops — `PLT-15`'s console and a heartbeat are the fix), **D-60** (an accrual that will never reverse is reported, never written off), **D-61**, **D-62**, and — needing your decision, not more code — **E07-8** (multi-company, which `ORG-01` carries and which D-62 is the same gap for) |
-| Branch | `arena/f9e08c9a-universal-erp` (from `main` @ `a5de39c`) |
+| Current phase | **P1 Platform foundation + accounting core + approval kernel + procurement slice 1 — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation), E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides), E07 (the approval kernel: maker-checker enforced in the database on four consequential actions) E08 (procurement slice 1: purchase order → goods receipt → exact three-way match) and E09 (the perpetual GR/IR accrual, with the leg proven from the documents) and E10 (the procure-to-pay month proved end to end against figures computed by hand) implemented** E11 (the job scheduler: cron and interval jobs, at-least-once, one live run per job enforced by a unique index, bounded backoff, `DEAD` as the dead-letter queue with replay) and E12 (notifications: a message is a fact, a delivery is an attempt, the recipient is a permission, and the retry engine is the scheduler's) implemented** |
+| Next phase | **E12 is delivered and awaiting your review** (`docs/reviews/EPIC_E12.md`, ADR-0021). The scheduler's loudest event was also its quietest surface: a run that reaches `DEAD` wrote a row nobody watched, behind a route somebody had to think to call. E12 carries that sound to a person. A **message** is one row per fact (`platform.notification`, append-only: the runtime role holds `SELECT, INSERT` and no `UPDATE`), addressed by a **`dedupe_key`** so the same failure announced twice is one message; a **delivery** is one attempt to reach one person on one channel (`platform.notification_delivery`), and it is the delivery log, the inbox and the retry queue because those are three views of one fact. Recipients are a **permission**, not a list: `JOB_DEAD` goes to active human users holding `platform.job.read`, and a machine is refused at the trigger — a message to an agent is a queue, and the scheduler already is one. Nothing sends inline: `NOTIFY_DELIVER` is a **second job action**, so retries are E11's (its lock, its bounded backoff, its `DEAD` state, its monitor) rather than a second, weaker mechanism invented for email. `IN_APP` is born `SENT` (it *is* the message); `EMAIL` is born `PENDING` and swept. The body names the job, the instant, the attempt and the error **code**, never an amount, because `platform.job.read` is not `finance.ap.read` — asserted twice, once against the templates and once against a delivered body. `platform.notification.monitor` is human-only. It found four defects and fixed them: **the second door of E11's action list refused every `NOTIFY_DELIVER`** (D-67 — the list now lives in one function that both doors call), an inbox route that assumed every principal has a user id (D-68), two drift tests that assumed every platform table is tenant data (D-69), and a flaky assertion of its own (D-70). Still open: **D-66** (a failing run now tells somebody; a *runner that has stopped* still tells nobody — that needs a heartbeat and `PLT-15`), **D-60**, **D-61**, **D-62**, and — needing your decision, not more code — **E07-8** (multi-company, which `ORG-01` carries) |
+| Branch | `arena/e90c188f-universal-erp` (from `main` @ `ba14e9d`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -142,20 +142,40 @@ platform software**:
   changing, running and replaying are `platform.job.manage`, **human-only**; reading is not. The
   runner is a CLI (`python -m app.platform.jobs.runner --once|--loop`), so the tenant's own process
   manager supervises it — and nothing in the product notices when it stops (**D-66**).
+* **E12 — notifications:** the alarm reaches a person. `platform.notification` is one **fact** — the
+  template code, the rendered wording, the severity, the data it was rendered from and a
+  `dedupe_key` — written once and never edited (`app_rw` holds `SELECT, INSERT` and no `UPDATE` at
+  all), so the same failure announced twice is one message and a nightly loop cannot mail eleven
+  people the same paragraph. `platform.notification_delivery` is one **attempt** to reach one person
+  on one channel, and it is the delivery log, the inbox, the retry queue and the read mark. The
+  wording is data: `platform.notification_template` is global reference data (like
+  `platform.permission`), seeded with `JOB_FAILED` (WARNING) and `JOB_DEAD` (CRITICAL) and mirrored in
+  Python by a drift test, and rendering is strict — a missing placeholder is `NOTIFY-RENDER-FAILED`,
+  not a blank in a sentence somebody reads at 08:00. **Recipients are a permission**: `JOB_DEAD` goes
+  to active `HUMAN` users holding `platform.job.read`, and the trigger refuses a delivery to a machine
+  or to another tenant's user. **The retry engine is E11's**: `NOTIFY_DELIVER` is a second job action,
+  so a failed email is retried with the job's `max_attempts` and `backoff_seconds` and ends `DEAD`
+  beside the error that produced it — no second dead-letter table. `IN_APP` is born `SENT` (the
+  delivery *is* the message); `EMAIL` is born `PENDING` and swept, and with no transport configured
+  the channel **raises** rather than pretending, which is the difference between an alarm and a lie.
+  The body carries codes and identifiers and never an amount. Reading the inbox is
+  `platform.notification.read`; enumerating who was told what is `platform.notification.monitor`,
+  **human-only**.
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **479 tests passing without a database** (264 skipped), **743 tests passing on real
-PostgreSQL 16.2** with the runtime role (so RLS applies), and **304 invariant assertions** executed
+**Evidence:** **555 tests passing without a database** (307 skipped), **862 tests passing on real
+PostgreSQL 16.2** with the runtime role (so RLS applies), and **466 invariant assertions** executed
 against PostgreSQL 16.2 and 18.6 (PGlite runs the same DDL): **43 ledger**, **38 reporting**, **18
 analytics**, **23 notes**, **41 receivables**, **35 payables**, **33 approval-kernel**, **54
-procurement**, **19 GR/IR**, alongside **45 tenant-isolation**, **4 audit-tamper** and **21
-subledger-parity** assertions. **151 negative-control assertions** across the nine guard-control
-harnesses prove each guard is load-bearing (`ledger` 10, `reporting` 11, `analytics` 19, `notes` 16,
-`receivables` 22, `payables` 16, `approval` 20, `procurement` 24, `GR/IR` 13). Eleven more walk the procure-to-pay month from the purchase order to a closed period and a
-cleared accrual (`evidence/procurement/integration_p2p_flow.txt`). Raw output in
-`evidence/platform/`, `evidence/finance/` and `evidence/procurement/`.
+procurement**, **19 GR/IR**, **28 scheduler**, **51 notification**, alongside **62 tenant-isolation and
+audit-tamper** and **21 subledger-parity** assertions. **208 negative-control assertions** across the
+eleven guard-control harnesses prove each guard is load-bearing (`ledger` 10, `reporting` 11,
+`analytics` 19, `notes` 16, `receivables` 22, `payables` 16, `approval` 20, `procurement` 24, `GR/IR`
+13, `scheduler` 26, `notification` 31). Eleven more walk the procure-to-pay month from the purchase
+order to a closed period and a cleared accrual (`evidence/procurement/integration_p2p_flow.txt`). Raw
+output in `evidence/platform/`, `evidence/finance/` and `evidence/procurement/`.
 
 **What that means commercially:** there is now a double-entry engine that produces a profit and
 loss, a balance sheet, a statement of changes in equity, a reconciled cash-flow statement and a
@@ -234,34 +254,38 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E11 is delivered and awaiting your review** (`docs/reviews/EPIC_E11.md`, ADR-0020). Every delivery
-record since E07 named the same gap — *nothing closes itself, because there is no scheduler* — and it
-is now closed for the smallest useful slice. Four things follow:
+**E12 is delivered and awaiting your review** (`docs/reviews/EPIC_E12.md`, ADR-0021). E11 left a
+sentence the product had earned: *a control that fails silently is the same product as a control that
+does not run*. Every delivery record since E07 had named the missing timer; E11 built it; E12 is what
+carries its result to a person. Five things follow:
 
-1. **A control can now be unattended, and its failure is a row.** `CONTROL_RECONCILE` runs the three
-   reconciliations on a schedule and fails its run when any of them disagrees, so the alarm the
-   accounting engine has been carrying since E05 finally has something that rings it. A tenant that
-   declares nothing gets no scheduler, exactly as a tenant that declares no approval threshold gets no
-   approvals: the default is data.
-2. **The guarantee is stated, not implied.** At-least-once, with the lock and the instant as unique
-   indexes, so the property survives a future worker pool and a script that writes SQL directly. A
-   handler that posts would have to use the ledger's own idempotency key before it could be
-   registered; the shipped one is read-only.
-3. **The next epic should be chosen for what a pilot notices next.** `INV-03`/`MFG-06`/`AST-01` now
-   have their scheduler but still need an item master (`PA-03`/`PA-04`, ~9 pw). The cheap, real
-   candidates are **the same flow test for order-to-cash** (a few days, and it would prove receivables
-   the way E10 proved payables) or **`ORG-01`** — see the next point.
-4. **E07-8 still has no answer, and it is still yours.** Both approval policies, the
-   `procurement.matching_required` declaration, the GR/IR account (D-62) — and now the job schedule
-   itself — are tenant-wide because there is no organisation model. If a group needs "Dhaka approves
-   Chittagong's payments" or one accrual account per company, that is `ORG-01` (5–8 pw), and the
-   cheapest moment to add a company dimension is before more documents accumulate.
+1. **An alarm that cannot be filtered or faked.** One message per fact (`dedupe_key`), one delivery per
+   person per channel, and a channel that **raises** when the tenant has configured no transport — so
+   "we never noticed" and "we sent it" cannot be the same state. A delivery that could not be sent sits
+   `DEAD` in `GET /platform/notification-deliveries`, which is the answer to the objection E11 could not
+   answer about itself.
+2. **No second retry engine.** `NOTIFY_DELIVER` is a job, so the lock, the bounded backoff, the
+   dead-letter state and the monitoring route are the ones E11 already proved. The epic is 3 points
+   because of that re-use; the alternative was two sets of backoff rules that would eventually
+   disagree.
+3. **The audience is an authorisation decision, not a mailing list.** A message about a control goes to
+   the people who may read the control, and a machine is not a recipient. That is what keeps
+   notifications from becoming a way to route around permissions.
+4. **D-66 is half answered, and the other half needs a different epic.** A failing run now tells
+   somebody. A *runner that has stopped* still tells nobody, because a message about silence needs a
+   heartbeat; that is an ops concern (`PLT-15`) and not something this slice could pretend to solve.
+5. **E07-8 still has no answer, and it is still yours.** Both approval policies, the
+   `procurement.matching_required` declaration, the GR/IR account (D-62), the job schedule and now the
+   notification policy are tenant-wide because there is no organisation model. If a group needs
+   "Dhaka approves Chittagong's payments" or one accrual account per company, that is `ORG-01`
+   (5–8 pw), and the cheapest moment to add a company dimension is before more documents accumulate.
 
-**What E09 and E10 deliberately did not build**: stock, valuation, landed cost, an item master, an FX
-revaluation of an accrual, any tolerance or price variance (there is none to have — matching is
-exact), an amendment path and a write-off (**D-60**: an accrual that will never reverse is reported
-forever). What E11 added is the timer, not a sweep: it schedules `CONTROL_RECONCILE`, which reads and
-fails, and it deliberately ships no handler that writes.
+**What E09, E10, E11 and E12 deliberately did not build**: stock, valuation, landed cost, an item
+master, an FX revaluation of an accrual, any tolerance or price variance (there is none to have —
+matching is exact), an amendment path and a write-off (**D-60**: an accrual that will never reverse is
+reported forever), a runner supervisor (**D-66**), and — in this slice — digests, per-user preferences
+and quiet hours, tenant-editable templates, SMS/chat/webhooks, locales beyond `en` and a compose route.
+Each is named in §4 of `EPIC_E12_NOTIFICATIONS_PLAN.md` with what would close it.
 
 Three things run alongside it and none is optional:
 
@@ -312,7 +336,7 @@ integration suite and the PostgreSQL 16 harness run locally without Docker (`too
 | Statutory rules verified | **0** (by design — none invented) |
 | Permissions defined | 41 (24 human-only, 17 AI-permitted) |
 | System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
-| Backend tests | 743 passing on PostgreSQL 16.2; 479 passing / 264 skipped without a database |
+| Backend tests | 862 passing on PostgreSQL 16.2; 555 passing / 307 skipped without a database |
 | Finance API routes | 66 under `/api/v1/finance` (chart, ledger, statements, notes, package, close, imports, classification, drill-down, parties, receivables, payables) |
 | Platform routes | 116 operations in total: 11 approval kernel (`/api/v1/platform/approval-*`), 66 finance, 16 procurement, the rest tenancy/identity/audit/health |
 | CI | 3 jobs green on `main` (`db8ba42`): lint/types/tests, isolation evidence, PostgreSQL 16 integration |
@@ -353,6 +377,5 @@ evidence/phase0/                      ← actual test output
 | 14 Nov 2026 | Catalogue defects found by the validator and fixed: 1 dependency cycle, 4 scheduling contradictions, 6 edition mismatches | CTO / architect agent |
 | 14 Nov 2026 | Phase 0 merged to `main` (PR #1, `53022ec`) after correcting weighted scores and the requirement count | CTO / architect agent |
 | 14 Nov 2026 | E01 rebuilt (the first attempt was lost with a merged branch before it could be pushed) and E02 implemented: identity, permissions, AI authority enforced in the database, append-only audit, tenant lifecycle. 98 tests pass; 49 security assertions pass on PostgreSQL 18.6. ADR-0014/0015/0016 recorded. Evidence: `evidence/platform/` | CTO / architect agent |
-EOF
-echo written
 | 16 Nov 2026 | E11 delivered: `PLT-13` slice 1 — the scheduler. Two tables, an index that is also a lock, three guards, nine `JOB-*` codes, seven routes, two permissions (one human-only), one handler and a runner CLI. 818 tests pass on PostgreSQL 16 (was 743), 529 without a database, both gate scripts PASS, 54 harness assertions across two new files. Three defects found and fixed (D-63 a failed run could be resurrected, D-64 a losing dispatch raised, D-65 a stale catalogue count); D-66 opened (the runner is unsupervised). ADR-0020 recorded | CTO / architect agent |
+| 16 Nov 2026 | E12 delivered: `PLT-12` slice 1 — notifications. Three tables (two tenant-scoped, one global reference data), three guards, four indexes, eight `NOTIFY-*` codes, three routes, one job action, two permissions (one human-only). 862 tests pass on PostgreSQL 16 (was 818), 555 without a database, both gate scripts PASS, 82 harness assertions across two new files. Four defects found and fixed (D-67 the second door of the action list refused `NOTIFY_DELIVER`, D-68 an inbox route that assumed a user id, D-69 two drift tests that assumed every platform table is tenant data, D-70 a flaky assertion of its own); D-66 partly answered. ADR-0021 recorded | CTO / architect agent |

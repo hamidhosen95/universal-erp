@@ -81,3 +81,10 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('platform.job.read',   'platform', 'Read declared jobs and their run history',               false),
     ('platform.job.manage', 'platform', 'Declare, change, run and replay jobs',                   true)
 ON CONFLICT (code) DO NOTHING;
+
+-- Notifications (epic E12). Reading one's own inbox is reading; enumerating who was told what — and who
+-- could not be reached — is a fact about people, so it is human-only.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('platform.notification.read',    'platform', 'Read your own notification inbox',               false),
+    ('platform.notification.monitor', 'platform', 'See every delivery, including the ones that failed', true)
+ON CONFLICT (code) DO NOTHING;

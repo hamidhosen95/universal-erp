@@ -48,6 +48,19 @@ class Settings(BaseSettings):
     login_max_attempts: int = 5
     login_lockout_seconds: int = 300
 
+    # --- Notifications (epic E12) -------------------------------------------
+    # No transport by default, and that is a decision rather than an omission: a product that believes
+    # it sent an alarm is worse than one that knows it did not. The delivery is retried and buried as
+    # DEAD, where the monitoring route shows it (`docs/adr/ADR-0021-notification-semantics.md`).
+    email_transport: Literal["none", "console", "smtp"] = "none"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_from: str | None = None
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_starttls: bool = True
+    smtp_timeout_seconds: float = 10.0
+
     @field_validator("allow_dev_tenant_header")
     @classmethod
     def _only_outside_production(cls, v: bool, info: object) -> bool:

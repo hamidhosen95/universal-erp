@@ -18,9 +18,13 @@ from app.platform.errors import AppError, ErrorCode
 
 
 class JobAction(StrEnum):
-    """What a job does. One value, because a registry of unimplemented actions is a promise."""
+    """What a job does. Closed, because a registry of unimplemented actions is a promise."""
 
+    #: Run the three reconciliations and fail the run when any of them disagrees.
     CONTROL_RECONCILE = "CONTROL_RECONCILE"
+    #: Sweep due notification deliveries and send them (epic E12). The first handler that writes, and
+    #: therefore the first one whose idempotence is load-bearing rather than incidental.
+    NOTIFY_DELIVER = "NOTIFY_DELIVER"
 
 
 class ScheduleKind(StrEnum):

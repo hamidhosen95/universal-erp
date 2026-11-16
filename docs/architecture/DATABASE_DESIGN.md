@@ -582,6 +582,9 @@ is reported, in the open schedule, indefinitely), and no retroactive backfill (*
 | `platform.numbering_sequence`, `platform.number_allocation` | legal sequences, gap policy, gap report |
 | `platform.job` | **implemented (`0012`, E11)** — one declared job per `(tenant, code)`: an action from a closed list (`CONTROL_RECONCILE`), a schedule (`CRON` five-field or `INTERVAL` ≥ 60 s, exactly one shape), `max_attempts` 1–10, `backoff_seconds` 0–86,400, `next_run_at`; `action`, `schedule_kind`, `tenant_id` and `code` immutable after insert |
 | `platform.job_run` | **implemented (`0012`, E11)** — one attempt at one scheduled instant: `PENDING`/`RUNNING`/`SUCCEEDED`/`FAILED`/`DEAD`, `attempt`, `not_before`, `claimed_by`, the error, the handler's `detail` jsonb and `replay_of`. `job_run_active_uniq` (partial unique on live statuses) **is the job lock**; `job_run_instant_uniq` makes one instant one dispatch; a terminal run is history and is never deleted |
+| `platform.notification_template` | **implemented (`0013`, E12)** — the wording, as data: `(code, locale)` primary key, severity, subject and body with `{placeholders}`, seeded with `JOB_FAILED` (WARNING) and `JOB_DEAD` (CRITICAL) in `en`. **Global reference data** like `platform.permission` — no `tenant_id`, no RLS, readable by `app_rw`, written by nobody but a migration; a Python mirror and a drift test keep the two in step |
+| `platform.notification` | **implemented (`0013`, E12)** — one message per **fact**: template code + locale, the rendered severity/subject/body, the `data` it was rendered from and a `dedupe_key` unique per tenant. Append-only: `app_rw` holds `SELECT, INSERT` and **no `UPDATE`**, and a message cannot be deleted |
+| `platform.notification_delivery` | **implemented (`0013`, E12)** — one attempt to reach one person on one channel: `IN_APP` (born `SENT`: the delivery *is* the message) or `EMAIL` (born `PENDING`, swept by `NOTIFY_DELIVER`), with `attempts` 0–10, `not_before`, `sent_at`, `last_error` and the recipient's `read_at`. `notification_delivery_once_uniq` makes one person one delivery per channel; the read mark is refused unless `app.actor_id` is the person addressed (`NOTIFY-DELIVERY-NOT-YOURS`); the runtime role may update exactly six columns |
 | `platform.feature_flag`, `platform.entitlement` | runtime gating (never on the posting path) |
 | `platform.config_value` | effective-dated, versioned, with `changed_by`/`approved_by` |
 | `platform.impersonation_log` | actor, subject, reason, window |
@@ -590,7 +593,8 @@ is reported, in the open schedule, indefinitely), and no retroactive backfill (*
 **Which of these exist today.** This table is the design target, not an inventory. In the schema
 (`backend/sql/`) the platform tables that exist are `tenant`, `tenant_setting`, `permission`,
 `role`, `role_permission`, `app_user`, `user_role`, `refresh_token`, `audit_event`,
-`approval_policy`, `approval_request`, `job` and `job_run`. `user_scope`, `sod_conflict`, `session`,
+`approval_policy`, `approval_request`, `job`, `job_run`, `notification_template`, `notification`
+and `notification_delivery`. `user_scope`, `sod_conflict`, `session`,
 `api_credential`, `mfa_factor`, `outbox`, `event_consumption`, `dead_letter`, `file_object`,
 `numbering_sequence`, `number_allocation`, `feature_flag`, `entitlement`, `config_value`,
 `impersonation_log` and the `loc` schema do **not** exist. Approval policies are

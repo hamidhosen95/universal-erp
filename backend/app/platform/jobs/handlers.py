@@ -107,8 +107,22 @@ def control_reconcile(tenant_id: uuid.UUID) -> dict[str, Any]:
     return result
 
 
+def notify_deliver(tenant_id: uuid.UUID) -> dict[str, Any]:
+    """Send the tenant's due notification deliveries (epic E12).
+
+    A thin import on purpose: the notifications module owns the sweep, the channels and the delivery
+    log, and the scheduler owns **when** it happens and **how often it is retried**. Composing them is
+    the whole point — a second retry loop for messaging would be a second set of backoff rules to
+    disagree with the first.
+    """
+    from app.platform.notifications import service as notifications
+
+    return notifications.handler(tenant_id)
+
+
 HANDLERS: dict[str, Callable[[uuid.UUID], dict[str, Any]]] = {
     "CONTROL_RECONCILE": control_reconcile,
+    "NOTIFY_DELIVER": notify_deliver,
 }
 
 
@@ -119,4 +133,4 @@ def handler_for(action: str) -> Callable[[uuid.UUID], dict[str, Any]]:
     return handler
 
 
-__all__ = ["HANDLERS", "HandlerFailure", "control_reconcile", "handler_for"]
+__all__ = ["HANDLERS", "HandlerFailure", "control_reconcile", "handler_for", "notify_deliver"]

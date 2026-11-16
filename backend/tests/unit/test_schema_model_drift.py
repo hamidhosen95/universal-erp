@@ -167,8 +167,12 @@ def test_every_tenant_table_is_protected_by_rls() -> None:
     """Deny-by-default rule: a new tenant table without ENABLE + FORCE + policy is a defect."""
     tables = sorted(BLOCKS)
     assert tables, "no platform tables found in backend/sql"
+    # The two tables that are not tenant data: the permission catalogue and the wording of the
+    # messages. Both are shipped by this build, both are reference data a reader needs before it knows
+    # which tenant it is in, and neither has a `tenant_id` to scope by. Everything else is scoped.
+    global_reference = {("platform", "permission"), ("platform", "notification_template")}
     for schema, table in tables:
-        if (schema, table) == ("platform", "permission"):  # global reference data
+        if (schema, table) in global_reference:
             continue
         assert f"ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY;" in NORMALISED, table
         assert f"ALTER TABLE {schema}.{table} FORCE ROW LEVEL SECURITY;" in NORMALISED, table
