@@ -57,6 +57,9 @@ class Permission(StrEnum):
     ORDERS_APPROVE = "procurement.order.approve"
     ORDERS_MANAGE = "procurement.order.manage"
     RECEIPT_POST = "procurement.receipt.post"
+    # --- the GR/IR declaration (epic E09) --------------------------------
+    SETTINGS_READ = "procurement.settings.read"
+    SETTINGS_MANAGE = "procurement.settings.manage"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -97,6 +100,9 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         Permission.ORDERS_APPROVE,
         Permission.ORDERS_MANAGE,
         Permission.RECEIPT_POST,
+        # ADR-0008 for the GR/IR declaration: choosing which account goods are accrued to is a
+        # decision about a balance sheet, so a machine may read it and never set it.
+        Permission.SETTINGS_MANAGE,
     }
 )
 

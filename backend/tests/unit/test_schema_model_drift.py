@@ -47,6 +47,7 @@ from app.finance.models import (
 )
 from app.platform.tenancy.models import Tenant, TenantSetting
 from app.procurement.models import (
+    ControlAccount,
     GoodsReceipt,
     GoodsReceiptLine,
     InvoiceMatch,
@@ -62,6 +63,18 @@ TABLE_BLOCK = re.compile(
 )
 #: ("schema", "table") -> body of the CREATE TABLE
 BLOCKS = {(m.group("schema"), m.group("table")): m.group("body") for m in TABLE_BLOCK.finditer(DDL)}
+#: A later epic may add a column to an earlier epic's table (E09 adds `prc.goods_receipt.entry_id`).
+#: Read those too, or the guard would pass by not looking — the one failure mode it exists to catch.
+ADD_COLUMN = re.compile(
+    r"ALTER TABLE (?:IF EXISTS )?(?P<schema>platform|fin|prc)\.(?P<table>\w+)\s+"
+    r"ADD COLUMN IF NOT EXISTS (?P<column>\w+)",
+    re.IGNORECASE,
+)
+ADDED_COLUMNS: dict[tuple[str, str], set[str]] = {}
+for _match in ADD_COLUMN.finditer(DDL):
+    ADDED_COLUMNS.setdefault((_match.group("schema"), _match.group("table")), set()).add(
+        _match.group("column")
+    )
 CONSTRAINT_LINE = re.compile(r"^\s*(CONSTRAINT|PRIMARY KEY|UNIQUE|CHECK|FOREIGN KEY)\b", re.IGNORECASE)
 
 
@@ -95,7 +108,7 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         if item.startswith("--") or CONSTRAINT_LINE.match(item):
             continue
         columns.add(item.split()[0])
-    return columns
+    return columns | ADDED_COLUMNS.get((schema, table), set())
 
 
 @pytest.mark.parametrize(
@@ -137,6 +150,7 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("prc", GoodsReceipt),
         ("prc", GoodsReceiptLine),
         ("prc", InvoiceMatch),
+        ("prc", ControlAccount),
     ],
 )
 def test_orm_matches_sql(schema: str, model: type) -> None:

@@ -271,15 +271,18 @@ const deleteGrants = await db.query(
     where grantee='app_rw' and table_schema='prc' and privilege_type='DELETE'`,
 );
 check(
-  'the only deletable procurement rows are a draft order’s lines',
-  deleteGrants.rows.length === 1 && deleteGrants.rows[0].table_name === 'purchase_order_line',
+  'the only deletable procurement rows are a draft order’s lines and a clean declaration',
+  // E09's declaration carries DELETE so that a guard can refuse a withdrawal with a sentence
+  // instead of the planner answering "permission denied for table control_account".
+  deleteGrants.rows.length === 2 &&
+    deleteGrants.rows.every((r) => ['purchase_order_line', 'control_account'].includes(r.table_name)),
   deleteGrants.rows.map((r) => r.table_name).join(','),
 );
 
 const newPermissions = await db.query(
   `select count(*)::int as n from platform.permission where code like 'procurement.%'`,
 );
-check('five procurement permissions exist and no more', newPermissions.rows[0].n === 5, `n=${newPermissions.rows[0].n}`);
+check('seven procurement permissions exist and no more', newPermissions.rows[0].n === 7, `n=${newPermissions.rows[0].n}`);
 
 // ------------------------------------------------------------------ each guard is load-bearing
 // A refusal must come from the object named, not from something else that happened to be in the way.

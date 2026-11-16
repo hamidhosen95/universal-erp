@@ -12,9 +12,12 @@ supplier bills, payments (with optional withholding), supplier credits, duplicat
 same aging/reconciliation pair, built so that **one trigger function implements each invariant for
 both sides** rather than two copies of it — **E07** the approval kernel: a tenant declares a
 threshold, and above it **a maker can never be the checker**, refused by the database with the
-service bypassed — and **E08** procurement slice 1: a purchase order, a goods receipt and an **exact
+service bypassed — **E08** procurement slice 1: a purchase order, a goods receipt and an **exact
 three-way match**, so a bill can no longer be paid for goods that were never ordered, never arrived
-or arrived at a different price.
+or arrived at a different price — and **E09** the GR/IR accrual: a delivery posts
+`DR <order line account> / CR GR/IR` and the bill reverses it, so goods received and not yet
+invoiced sit on the balance sheet in the period they arrived, with the leg **recomputed from the
+documents** and refused if it disagrees.
 
 The approval kernel is **slice 1** of `PLT-16`: one request, one decision, tenant-wide thresholds.
 There is no organisation model, so there is no routing by company, branch or cost centre, no
@@ -23,11 +26,21 @@ the tenant's decision, not ours.
 
 Procurement is **slice 1 too**, and it says so everywhere: no item master and no unit of measure, so
 no stock and no valuation; no tolerance, so a bill a paisa off the agreed price is refused rather
-than passed; and **no GR/IR accrual**, so goods received but not yet invoiced stay off the balance
-sheet until the bill posts (**D-55**). Matching is **off by default** — a tenant writes
-`procurement.matching_required` to turn the posting gate on, the same "no control limit in code"
-stance as the zero approval policies. The order never posts a journal: the bill remains the only
-thing that creates a liability.
+than passed. Matching is **off by default** — a tenant writes `procurement.matching_required` to turn
+the posting gate on, the same "no control limit in code" stance as the zero approval policies. The
+order never posts a journal: the bill is what creates a liability.
+
+The accrual follows the same stance. A tenant **declares** the account goods are accrued to (one row,
+a postable `LIABILITY` that is not the supplier control account); with no declaration there is no
+accrual, and the API, the close step and the delivery record all say so rather than implying a
+balance. What makes it a control rather than a number is `prc.assert_grir_leg()`: at the moment an
+entry is posted it recomputes the expected movement through the account from the receipt lines or the
+match rows and refuses any difference above `0.00005`, so a service bug, a hand-written journal or a
+direct edit is caught with the service bypassed. The close gained a fifth step, `GRIR_RECONCILED`,
+which **reconciles** the ledger against the valued open schedule and passes when they agree — an open
+balance is what the account is for. Still absent: stock, valuation, landed cost, FX revaluation, an
+amendment path and a write-off (**D-60**: an accrual that will never reverse is reported,
+indefinitely).
 
 **No operational module exists beyond that slice** (no sales orders, no inventory, no payroll)
 and nothing here is `PRODUCTION_READY`. The statements are produced from a tenant's own mapping and
@@ -83,6 +96,10 @@ accountant, so no statutory value is claimed.
 | `GET …/orders/{no}/match`, `GET /api/v1/procurement/receipts/unmatched` | token + `procurement.order.read` | the three-way line (ordered / received / billed) and the two exception lists |
 | `GET/POST /api/v1/procurement/receipts` | token + `procurement.order.read` / `procurement.receipt.post` (human only) | list deliveries and record one, in the receiver's own name; a correction is an opposite receipt |
 | `POST /api/v1/procurement/matches` | token + `finance.ap.draft` | claim received quantity for a **draft** bill line; posting settles the claim, and the gate refuses the over-bill |
+| `GET /api/v1/procurement/gr-ir` | token + `procurement.settings.read` | whether this tenant accrues goods received, and to which account |
+| `PUT /api/v1/procurement/gr-ir` | token + `procurement.settings.manage` (**human only**) | declare, re-point or withdraw the account — refused while it holds value or after un-accrued deliveries |
+| `GET /api/v1/procurement/gr-ir/open` | token + `procurement.order.read` | the **valued open schedule**: received − billed per order line, at the order price |
+| `GET /api/v1/procurement/gr-ir/reconciliation` (`?strict=true`) | token + `finance.entry.read` | the ledger balance against the schedule, with the difference and `agrees`; strict refuses a disagreement |
 
 Interactive docs: run the app and open `/docs` (disabled when `ERP_ENV` is `staging`/`prod`).
 
@@ -127,7 +144,7 @@ app/platform/tenancy/            tenant registry, settings, lifecycle
 app/platform/identity/           passwords, tokens, permission catalogue, users, roles
 app/platform/audit/              append-only audit trail
 app/platform/approval/           the gate: policy, request, decision — maker≠checker enforced in the database
-app/procurement/                 purchase orders, goods receipts, the three-way match (epic E08)
+app/procurement/                 purchase orders, goods receipts, the three-way match (E08), the GR/IR accrual (E09)
 app/finance/                     posting engine, chart of accounts, periods, R&D dimension
 app/finance/reporting.py         statement mapping, P&L, balance sheet, equity, cash flow, drill-down, close, imports
 app/platform/api/deps.py         authentication and authorisation guards (one place)

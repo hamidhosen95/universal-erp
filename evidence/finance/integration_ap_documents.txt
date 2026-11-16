@@ -44,4 +44,4 @@ tests/integration/test_ap_documents.py::test_a_bill_for_another_tenants_supplier
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 32 passed, 1 warning in 5.01s =========================
+======================== 32 passed, 1 warning in 5.59s =========================

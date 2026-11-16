@@ -146,6 +146,16 @@ second source of truth for what is owed. `UoM` (`PA-03`) and `Pricing` (`CRM-05`
 *not* bound: slice 1 has no item master, so a line is a description, an account, a quantity and a
 price (ADR-0018).
 
+**The GR/IR accrual (`prc.control_account`, E09) is where procurement starts to bind the ledger, and
+it does so through the posting engine rather than around it.** A receipt's journal is an ordinary
+entry posted by `fin.post_entry` — same balance guard, same period lock, same immutability — and the
+accrual's own guard (`prc.assert_grir_leg`, an `AFTER UPDATE` trigger on `fin.journal_entry`) only
+*recomputes* what that entry should have moved, from the procurement documents, and refuses a
+difference. The direction of dependency stays one-way: procurement writes into finance through the
+ledger's API and reads nothing back from a report, and the ledger remains the only place a balance is
+stated. What E09 rejects is the alternative shape — a "goods received" total computed in a report and
+called an accrual — because a number no trigger can check is a number nobody can reconcile (ADR-0019).
+
 The approval kernel is the one engine with a **transaction-contract** obligation: it reads the acting
 user from `app.actor_id`, which `tenant_session()` sets alongside `app.tenant_id` (ADR-0017). A
 session that writes an approval request or a decision without an actor is refused, so a future

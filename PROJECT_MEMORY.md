@@ -5,10 +5,10 @@
 
 | Field | Value |
 |---|---|
-| Last updated | **14 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core + approval kernel + procurement slice 1 — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation), E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides), E07 (the approval kernel: maker-checker enforced in the database on four consequential actions) and E08 (procurement slice 1: purchase order → goods receipt → exact three-way match) implemented** |
-| Next phase | **E08 is delivered and awaiting your review** (`docs/reviews/EPIC_E08.md`, ADR-0018). Procurement slice 1 closes **D-44** for any bill line that names an order line: a bill can no longer be paid for goods that were never ordered, never arrived, or arrived at a different price. The refusal is a trigger with the service bypassed (`PROC-MATCH-OVER`, `PROC-MATCH-PRICE`, `PROC-MATCH-PARTY`). It is **slice 1 and nothing more**: no item master, no stock, no valuation, no tolerance, and — recorded as the new defect **D-55** — **no GR/IR accrual**, so goods received but not yet invoiced stay off the balance sheet until the bill posts. Matching is **off by default** (E08-7): a tenant writes `procurement.matching_required` to turn the posting gate on, the same "no control limit in code" stance as E07's zero policies. Still blocking for real data: localisation validation, tax treatment on documents, note **content**. Still open and needing you: **E07-8** (multi-company, which `ORG-01` carries) and what E09 should be — `D-55` (GR/IR) before a customer closes a month, or `PLT-13` if anything is to auto-close |
-| Branch | `arena/3d9f23ed-universal-erp` (from `main` @ `c7d82cd`) |
+| Last updated | **15 November 2026** |
+| Current phase | **P1 Platform foundation + accounting core + approval kernel + procurement slice 1 — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation), E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides), E07 (the approval kernel: maker-checker enforced in the database on four consequential actions) E08 (procurement slice 1: purchase order → goods receipt → exact three-way match) and E09 (the perpetual GR/IR accrual, with the leg proven from the documents) implemented** |
+| Next phase | **E09 is delivered and awaiting your review** (`docs/reviews/EPIC_E09.md`, ADR-0019). Goods received and not yet invoiced no longer disappear: every delivery debits the order line's own account and credits the tenant's **GR/IR** account at the agreed price, and the bill reverses it for the quantity it bills. **D-55 closes for a tenant that declares the account** — and only then, because the declaration is the tenant's (E09-4, off by default). What makes it trustworthy is the guard: at the moment an entry is posted, `prc.assert_grir_leg()` recomputes what it should move through the account from the documents and refuses anything else above 0.00005, so a hand-written journal, a service bug or a direct edit is caught with the service bypassed. The close gained its fifth step, `GRIR_RECONCILED`, which **reconciles** rather than demanding zero: an open balance is what the account is for, so the step compares the ledger to the valued open schedule and passes when they agree. Not built: stock, valuation, landed cost, FX revaluation, price variance (there is none — matching is exact), tolerances, and a write-off — an accrual that will never reverse is **reported forever**, recorded as **D-60**. Also found and fixed while writing the leg proof: E08 let a **credit note** be matched, which moved `billed_quantity` the wrong way. Still blocking for real data: localisation validation, tax treatment on documents, note **content**. Still open and needing you: **E07-8** (multi-company, which `ORG-01` carries — D-62 is the same gap for the GR/IR account) and the next phase, for which the recommendation is **E10 — the procure-to-pay flow test**: every piece exists and no single test proves them composed |
+| Branch | `arena/2a37891b-universal-erp` (from `main` @ `8004c22`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -92,17 +92,38 @@ platform software**:
   order closes only by a human with a written reason while quantity is outstanding (E08-9).
   What it is **not**: no item master, no unit of measure, no stock ledger, no valuation, no
   inspection, no 2/3/4-way tolerance, no auto-close.
+* **E09 — the GR/IR accrual:** one table (`prc.control_account`, migration `0011`) and one column
+  (`prc.goods_receipt.entry_id`), plus **four guards** in `backend/sql/97_gr_ir.sql`. A receipt posts
+  `DR <order line account> / CR GR/IR` at the order price; the bill posts the mirror for the quantity
+  it bills and credits the supplier control for the whole amount. The **account is declared, never
+  assumed** (`kind = 'GR_IR'`, guarded like `fin.ar_control`), and the declaration is guarded too: a
+  non-liability, the supplier control account, a re-point while the old account holds value, a
+  withdrawal while it holds value, and a declaration made *after* deliveries that were never accrued
+  are each refused with a sentence. **Accrual is off by default** (E09-4). What turns the accrual from
+  a hope into a control is `prc.assert_grir_leg()`: when an entry is posted it recomputes the expected
+  movement from the receipt lines or the match rows — in the document's own direction, credit for a
+  receipt and debit for a bill — and refuses any difference above 0.00005, so the service's arithmetic
+  is *proven* by the database rather than trusted. `prc.assert_receipt_accrued()` holds the pairing
+  invariant in both directions. The close gained `GRIR_RECONCILED`, its fifth step, which
+  **reconciles**: an open balance is correct, so the step compares the ledger with the valued open
+  schedule (`Σ (received − billed) × order price`, checked in the test against a raw SQL sum) and only
+  a difference fails it; steps now carry `PASSED`/`FAILED`/`SKIPPED`, because "not checked" and
+  "checked, fine" are different facts. Corrections accrue negatively in their own period (E09-6);
+  nothing is written off (**D-60**); receipts taken before a declaration stay un-accrued by design
+  (**D-61**). Found and fixed on the way: **a credit note could be matched** (E08's hole), which moved
+  `billed_quantity` the wrong way.
 * **The AI boundary is enforced in the database**, not just in code: a trigger refuses to grant
   a human-only permission to an AI identity (finance included — an AI may draft a journal,
   never post it), and audit rows cannot be altered or deleted.
 
-**Evidence:** **448 tests passing without a database** (229 skipped), **677 tests passing on real
-PostgreSQL 16.2** with the runtime role (so RLS applies), **45 tenant-isolation**, **43 ledger**,
-**38 reporting**, **18 analytics**, **23 notes**, **41 receivables**, **35 payables**, **33
-approval-kernel**, **52 procurement** and **21 subledger-parity assertions** executed against
-PostgreSQL 16.2 and 18.6 (PGlite runs the same DDL), with **138 negative-control assertions** across
-the nine guard-negative-control harnesses (`ledger` 10, `reporting` 11, `analytics` 19, `notes` 16,
-`receivables` 22, `payables` 16, `approval` 20, `procurement` 24). Raw output in
+**Evidence:** **479 tests passing without a database** (253 skipped), **732 tests passing on real
+PostgreSQL 16.2** with the runtime role (so RLS applies), and **304 invariant assertions** executed
+against PostgreSQL 16.2 and 18.6 (PGlite runs the same DDL): **43 ledger**, **38 reporting**, **18
+analytics**, **23 notes**, **41 receivables**, **35 payables**, **33 approval-kernel**, **54
+procurement**, **19 GR/IR**, alongside **45 tenant-isolation**, **4 audit-tamper** and **21
+subledger-parity** assertions. **151 negative-control assertions** across the nine guard-control
+harnesses prove each guard is load-bearing (`ledger` 10, `reporting` 11, `analytics` 19, `notes` 16,
+`receivables` 22, `payables` 16, `approval` 20, `procurement` 24, `GR/IR` 13). Raw output in
 `evidence/platform/`, `evidence/finance/` and `evidence/procurement/`.
 
 **What that means commercially:** there is now a double-entry engine that produces a profit and
@@ -182,26 +203,32 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E08 is delivered and awaiting your review** (`docs/reviews/EPIC_E08.md`, ADR-0018). Procurement
-slice 1 closes **D-44** for any bill line that names an order line — a bill can no longer be paid
-for goods that were never ordered, never arrived, or arrived at a different price — and the refusal
-is a trigger with the service bypassed. Two things follow from how it was built:
+**E09 is delivered and awaiting your review** (`docs/reviews/EPIC_E09.md`, ADR-0019). Goods received
+and not yet invoiced now show on the balance sheet, at the order's price, in the period they arrived —
+and the accrual is *proven* rather than trusted, because the database recomputes the expected movement
+through the account from the documents and refuses anything else. Three things follow:
 
-1. **D-55 is the defect this epic created and must hand on.** Goods received but not invoiced have
-   no GL impact in slice 1 (E08-8): the dock holds value the balance sheet does not show until the
-   bill arrives. That is acceptable for a pilot and not acceptable for a tenant closing a month.
-   The GR/IR design is in §5 of the plan; nothing built here has to be undone to add it, because no
-   journal exists to reverse. **This is the strongest candidate for E09.**
-2. **E07-8 still has no answer, and it is still yours.** Both approval policies and the
-   `procurement.matching_required` declaration are **tenant-wide** (defect D-51) because there is no
-   organisation model: no company, branch, department or cost centre anywhere in the ledger. If a
-   group needs "Dhaka approves Chittagong's payments", that is `ORG-01` (5–8 pw) — and the cheapest
-   moment to add a company dimension is before more documents accumulate.
+1. **D-55 closes conditionally, and the condition is a tenant's choice.** With no declaration there is
+   no accrual — deliberately (E09-4), because an accrual nobody reconciles is worse than a stated gap,
+   and E08 refused to ship one. The conditional is visible in the API (`declared: false`), in the
+   close step (`SKIPPED`, with a reason) and here, rather than being assumed away.
+2. **The next phase should be E10 — the procure-to-pay flow test.** Order → receipt → accrual → bill →
+   match → payment → close is now seven modules deep, and **no single test walks it end to end**. Every
+   defect this project has found across module boundaries (the credit-note hole, the receipt contract)
+   was found by a test that crossed one, and none of them crossed all. It is 1–2 pw, and it is what a
+   pilot will do on day one.
+3. **E07-8 still has no answer, and it is still yours.** Both approval policies, the
+   `procurement.matching_required` declaration **and now the GR/IR account** (D-62) are tenant-wide
+   because there is no organisation model: no company, branch, department or cost centre anywhere in
+   the ledger. If a group needs "Dhaka approves Chittagong's payments" or one accrual account per
+   company, that is `ORG-01` (5–8 pw) — and the cheapest moment to add a company dimension is before
+   more documents accumulate.
 
-**What E08 deliberately did not build**: an item master and any unit of measure (so no stock, no
-valuation, no consolidation of "the same thing ordered twice"), tolerances of any kind, 2-way or
-4-way matching, inspection or blocked bills, partial cancellation, and any automatic close or
-expiry — `PLT-13` (scheduling) does not exist, so nothing here runs on a timer.
+**What E09 deliberately did not build**: stock, valuation, landed cost, an item master, an FX
+revaluation of an accrual, any tolerance or price variance (there is none to have — matching is
+exact), an amendment path, a write-off (**D-60**: an accrual that will never reverse is reported
+forever), and any automatic sweep — `PLT-13` (scheduling) still does not exist, so nothing in the
+product runs on a timer.
 
 Three things run alongside it and none is optional:
 
@@ -250,14 +277,14 @@ PostgreSQL 16 harness run locally without Docker (`tools/run_pg_integration_chec
 | Full programme cost | ≈ $2.73M (±50%) |
 | Deployment ledger lines tested | 100M (target) |
 | Statutory rules verified | **0** (by design — none invented) |
-| Permissions defined | 39 (23 human-only, 16 AI-permitted) |
+| Permissions defined | 41 (24 human-only, 17 AI-permitted) |
 | System roles per tenant | 4 (OWNER, ADMIN, MEMBER, AI_AGENT) |
-| Backend tests | 677 passing on PostgreSQL 16.2; 448 passing / 229 skipped without a database |
+| Backend tests | 732 passing on PostgreSQL 16.2; 479 passing / 253 skipped without a database |
 | Finance API routes | 66 under `/api/v1/finance` (chart, ledger, statements, notes, package, close, imports, classification, drill-down, parties, receivables, payables) |
-| Platform routes | 112 operations in total: 11 approval kernel (`/api/v1/platform/approval-*`), 66 finance, 12 procurement, the rest tenancy/identity/audit/health |
+| Platform routes | 116 operations in total: 11 approval kernel (`/api/v1/platform/approval-*`), 66 finance, 16 procurement, the rest tenancy/identity/audit/health |
 | CI | 3 jobs green on `main` (`db8ba42`): lint/types/tests, isolation evidence, PostgreSQL 16 integration |
 | Real-engine security assertions | 49 (45 isolation + 4 negative control) on PostgreSQL 18.6 |
-| ADRs | 17 (0001–0018) |
+| ADRs | 18 (0001–0019) |
 
 ## 9. File map (what is where)
 

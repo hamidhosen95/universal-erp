@@ -55,6 +55,11 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("FIN-SECTION-IN-USE", ErrorCode.FIN_SECTION_IN_USE),
     ("FIN-SECTION-UNKNOWN", ErrorCode.FIN_SECTION_UNKNOWN),
     ("FIN-IMPORT-ALREADY-POSTED", ErrorCode.FIN_IMPORT_ALREADY_POSTED),
+    # E09: the accrual's guards fire on the ledger's own tables, so a posting that trips one must
+    # reach the client as the procurement code and not as a generic conflict.
+    ("PROC-GRIR-NOT-DECLARED", ErrorCode.PROC_GRIR_NOT_DECLARED),
+    ("PROC-GRIR-ACCOUNT-INVALID", ErrorCode.PROC_GRIR_ACCOUNT_INVALID),
+    ("PROC-GRIR-LEG-INVALID", ErrorCode.PROC_GRIR_LEG_INVALID),
 )
 
 

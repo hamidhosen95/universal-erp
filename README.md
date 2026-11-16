@@ -6,7 +6,8 @@ Cloud SaaS · on-premise · hybrid · Bangladesh first localisation · 187 funct
 > **Status: Phase 0 complete · Phase 1 platform implemented (tenant isolation, identity, AI authority,
 > audit, the approval kernel that makes one human unable to authorise their own payment, and
 > procurement slice 1 — a purchase order, a goods receipt and an exact three-way match, so a bill
-> cannot pay for goods that were never ordered or never arrived).**
+> cannot pay for goods that were never ordered or never arrived — and the GR/IR accrual that puts
+> goods received and not yet invoiced on the balance sheet, in the period they arrived).**
 > **No ERP business function exists yet and no module is production-ready** (0 of 187). The
 > repository holds the complete Phase 0 design package, the machine-readable module catalogue
 > with its validator, the source specification, and working platform software that provisions
@@ -52,21 +53,21 @@ Phase 0 design
   docs/plan/                       backlog · roadmap · budget · team & AI-agent workflow · risk register
   docs/qa/                         test strategy, 20 invariants, 14-step acceptance journey, evidence protocol
   docs/legal/                      verified licence inventory · IP risk register
-  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d/E05/E06/E07/E08 records · the next epic's scope gate
+  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d/E05/E06/E07/E08/E09 records · the next epic's scope gate
   docs/governance/                 module status rules
 
 Phase 1 platform (E01 + E02 + E07), the accounting core (E04 + E04b + E04c + E04d + E05 + E06)
-and procurement slice 1 (E08)
+and procurement slice 1 (E08) and the GR/IR accrual (E09)
   backend/README.md                how to run it, how authorisation works, what is proven
   backend/app/platform/            config · ids · errors · db · tenancy · identity · audit · approval
   backend/app/finance/             chart of accounts · posting engine · statements · equity/cash flow · notes · close · imports · parties, receivables & payables
-  backend/app/procurement/         purchase orders · goods receipts · the exact three-way match
+  backend/app/procurement/         purchase orders · goods receipts · the exact three-way match · the GR/IR accrual
   backend/sql/                     canonical schema (platform + fin + prc), roles, RLS policies, triggers, seeds
   backend/migrations/              Alembic revisions applying that SQL
-  backend/tests/                   677 tests: unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes/receivables/payables/approval/procurement/parity harnesses
+  backend/tests/                   732 tests: unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes/receivables/payables/approval/procurement/GR-IR/parity harnesses
   evidence/platform/               actual Phase 1 test output
   evidence/finance/                actual accounting test output and negative controls
-  evidence/procurement/            actual procurement test output, order/receipt/match invariants and their controls
+  evidence/procurement/            actual procurement test output, order/receipt/match/GR-IR invariants and their controls
 
 Executable verification of the plan
   catalogue/build_catalogue.py     compiles the 187-module catalogue to modules.json

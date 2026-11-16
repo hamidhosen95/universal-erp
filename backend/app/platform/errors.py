@@ -150,6 +150,11 @@ class ErrorCode(StrEnum):
     PROC_MATCH_INVALID = "PROC-MATCH-INVALID"
     PROC_UNMATCHED_BILL = "PROC-UNMATCHED-BILL"
     PROC_PERIOD_CLOSED = "PROC-PERIOD-CLOSED"
+    # --- the GR/IR accrual (epic E09) ------------------------------------
+    PROC_GRIR_NOT_DECLARED = "PROC-GRIR-NOT-DECLARED"
+    PROC_GRIR_ACCOUNT_INVALID = "PROC-GRIR-ACCOUNT-INVALID"
+    PROC_GRIR_LEG_INVALID = "PROC-GRIR-LEG-INVALID"
+    PROC_GRIR_MISMATCH = "PROC-GRIR-MISMATCH"
     # --- generic ----------------------------------------------------------
     NOT_FOUND = "NOT-FOUND"
     CONFLICT = "CONFLICT"
@@ -272,6 +277,10 @@ _STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.PROC_MATCH_INVALID: 422,
     ErrorCode.PROC_UNMATCHED_BILL: 409,
     ErrorCode.PROC_PERIOD_CLOSED: 409,
+    ErrorCode.PROC_GRIR_NOT_DECLARED: 409,
+    ErrorCode.PROC_GRIR_ACCOUNT_INVALID: 422,
+    ErrorCode.PROC_GRIR_LEG_INVALID: 409,
+    ErrorCode.PROC_GRIR_MISMATCH: 409,
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.CONFLICT: 409,
     ErrorCode.RATE_LIMITED: 429,

@@ -1,0 +1,24 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  the declaration is the sixth procurement table  [control_account,goods_receipt,goods_receipt_line,invoice_match,purchase_order,purchase_order_line]
+PASS  RLS is enabled and forced on the declaration, with exactly one policy  [{"relname":"control_account","relrowsecurity":true,"relforcerowsecurity":true,"policies":1}]
+PASS  without tenant context no declaration is visible  [{"n":0}]
+PASS  a receipt carries the entry that accrued it  [{"n":1}]
+PASS  the runtime role may insert, update and delete a declaration so a guard can refuse it  [DELETE,INSERT,SELECT,UPDATE]
+PASS  declaring an expense account is refused  [PROC-GRIR-ACCOUNT-INVALID: a GR/IR account must be a LIABILITY account, not EXPENSE]
+PASS  declaring the supplier control account is refused  [PROC-GRIR-ACCOUNT-INVALID: the supplier control account is where bills are posted, not where the dock is accrued]
+PASS  a declaration names the account and the person  [{"account_id":"efd04bd4-5346-4571-8574-8e5029206139","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
+PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-323795047 carries an accrual, but no GR/IR account is declared]
+PASS  an undeclared tenant still records deliveries, unaccrued
+PASS  a declared tenant cannot record a receipt that carries no accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-A-0 is not accrued; a tenant that declares a GR/IR account accrues every receipt]
+PASS  a declared tenant accrues a receipt that carries its entry  [0->1]
+PASS  a correct accrual posts, and the account carries the order value as a credit  [{"moved":"12000.0000"}]
+PASS  an accrual that posts the wrong value is refused  [PROC-GRIR-LEG-INVALID: entry 3 moves 500.0000 through GR/IR; the documents account for 12000.0000]
+PASS  a matched bill takes exactly the matched value out of the account  [{"moved":"12000.0000"}]
+PASS  a bill that takes the wrong value out of the account is refused  [PROC-GRIR-LEG-INVALID: entry 6 moves 500.0000 through GR/IR; the documents account for 12000.0000]
+PASS  a hand-written journal against the account is refused  [PROC-GRIR-LEG-INVALID: entry 7 moves 100.0000 through GR/IR; the documents account for 0]
+PASS  four guards and no others  [trg_control_account_removable,trg_control_account_valid,trg_goods_receipt_accrued,trg_journal_entry_grir_leg]
+PASS  the balance helper agrees with the ledger  [{"balance":"-12000.0000"}]
+
+RESULT: PASS (the accrual guards hold)

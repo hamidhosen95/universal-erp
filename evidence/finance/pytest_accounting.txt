@@ -1,5 +1,5 @@
 ============================= test session starts ==============================
-collecting ... collected 299 items
+collecting ... collected 300 items
 
 tests/unit/test_finance_contracts.py::test_unbalanced_entry_is_rejected_with_the_ledger_code PASSED [  0%]
 tests/unit/test_finance_contracts.py::test_balanced_entry_is_accepted PASSED [  0%]
@@ -292,11 +292,12 @@ tests/unit/test_schema_model_drift.py::test_orm_matches_sql[prc-PurchaseOrderLin
 tests/unit/test_schema_model_drift.py::test_orm_matches_sql[prc-GoodsReceipt] PASSED [ 96%]
 tests/unit/test_schema_model_drift.py::test_orm_matches_sql[prc-GoodsReceiptLine] PASSED [ 96%]
 tests/unit/test_schema_model_drift.py::test_orm_matches_sql[prc-InvoiceMatch] PASSED [ 97%]
+tests/unit/test_schema_model_drift.py::test_orm_matches_sql[prc-ControlAccount] PASSED [ 97%]
 tests/unit/test_schema_model_drift.py::test_every_tenant_table_is_protected_by_rls PASSED [ 97%]
-tests/unit/test_schema_model_drift.py::test_the_ledger_carries_no_delete_privilege PASSED [ 97%]
+tests/unit/test_schema_model_drift.py::test_the_ledger_carries_no_delete_privilege PASSED [ 98%]
 tests/unit/test_schema_model_drift.py::test_ledger_guards_exist PASSED   [ 98%]
 tests/unit/test_schema_model_drift.py::test_currency_is_text_not_a_padded_char PASSED [ 98%]
-tests/unit/test_schema_model_drift.py::test_audit_table_is_append_only_by_trigger_and_by_grant PASSED [ 98%]
+tests/unit/test_schema_model_drift.py::test_audit_table_is_append_only_by_trigger_and_by_grant PASSED [ 99%]
 tests/unit/test_schema_model_drift.py::test_no_delete_grant_on_records_that_must_survive PASSED [ 99%]
 tests/unit/test_schema_model_drift.py::test_roles_are_separated PASSED   [ 99%]
 tests/unit/test_schema_model_drift.py::test_ai_authority_trigger_exists PASSED [100%]
@@ -307,4 +308,4 @@ tests/unit/test_schema_model_drift.py::test_ai_authority_trigger_exists PASSED [
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================= 299 passed, 1 warning in 14.88s ========================
+======================= 300 passed, 1 warning in 16.06s ========================

@@ -92,6 +92,9 @@ def _receipt_read(**overrides: Any) -> ReceiptRead:
         "received_by": USER,
         "note": None,
         "corrects_receipt_no": None,
+        # epic E09: a receipt names the entry that accrued it, or null when nothing is declared
+        "entry_id": None,
+        "entry_no": None,
         "lines": [ReceiptLineRead(order_line_no=1, description="Steel rod", quantity=D("100"))],
     }
     data.update(overrides)
@@ -105,7 +108,7 @@ def api(client: TestClient, as_principal):  # type: ignore[no-untyped-def]
 
 
 # ---------------------------------------------------------------------------- the surface
-def test_the_surface_is_the_twelve_routes_the_plan_named() -> None:
+def test_the_surface_is_the_sixteen_routes_the_plan_named() -> None:
     app = create_app()
     paths = app.openapi()["paths"]
     operations = {
@@ -127,8 +130,13 @@ def test_the_surface_is_the_twelve_routes_the_plan_named() -> None:
         ("/api/v1/procurement/receipts", "POST"),
         ("/api/v1/procurement/receipts/unmatched", "GET"),
         ("/api/v1/procurement/matches", "POST"),
+        # E09 — the GR/IR accrual
+        ("/api/v1/procurement/gr-ir", "GET"),
+        ("/api/v1/procurement/gr-ir", "PUT"),
+        ("/api/v1/procurement/gr-ir/open", "GET"),
+        ("/api/v1/procurement/gr-ir/reconciliation", "GET"),
     }
-    assert len(operations) == 12
+    assert len(operations) == 16
 
 
 def test_every_route_declares_a_permission_and_a_tag() -> None:

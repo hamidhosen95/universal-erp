@@ -164,7 +164,7 @@ PYCODE
 mkdir -p "$ROOT/evidence/procurement"
 PROCOUT="$ROOT/evidence/procurement"
 {
-  echo "# procurement slice 1 (epic E08)"
+  echo "# procurement: slice 1 (epic E08) and the GR/IR accrual (epic E09)"
   echo "## engine"
   "$PY" - <<'PYCODE'
 from sqlalchemy import create_engine, text
@@ -174,7 +174,7 @@ with engine.connect() as conn:
     print(conn.execute(text("select version()")).scalar())
 PYCODE
   echo
-  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_procurement_orders.py tests/integration/test_procurement_receipts.py tests/integration/test_procurement_matching.py -v --no-header -o addopts=""
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_procurement_orders.py tests/integration/test_procurement_receipts.py tests/integration/test_procurement_matching.py tests/integration/test_grir_accrual.py tests/integration/test_grir_reconciliation.py -v --no-header -o addopts=""
 } >"$PROCOUT/integration_procurement.txt" 2>&1
 
 "$PY" - "$PGDATA" <<'PYCODE' >/dev/null 2>&1

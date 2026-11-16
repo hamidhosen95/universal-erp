@@ -26,7 +26,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from app.finance.models import Account, ApDocument, ApLine, Party
+from app.finance.models import Account, ApDocument, ApLine, JournalEntry, Party
 from app.platform.approval import service as approval
 from app.platform.approval.schemas import ActionKind
 from app.platform.audit import service as audit
@@ -34,6 +34,7 @@ from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
 from app.platform.ids import uuid7
+from app.procurement import grir
 from app.procurement.models import (
     GoodsReceipt,
     GoodsReceiptLine,
@@ -558,8 +559,39 @@ def record_receipt(
                 ErrorCode.PROC_RECEIPT_INVALID,
                 "a receipt names each order line once; a second line is a second receipt",
             )
+        # E09: the accrual is drafted first and posted last. The receipt has to carry `entry_id` from
+        # the moment it is inserted (the pairing invariant), and the leg can only be proven once the
+        # receipt's own lines exist — so the entry is built here, the receipt is written with it, and
+        # `post_accrual()` flips it at the end of the same transaction.
+        receipt_id = uuid7()
+        accrual_lines: list[tuple[uuid.UUID, Decimal, str]] = []
+        for line_cmd in cmd.lines:
+            order_line = lines.get(line_cmd.order_line_no)
+            if order_line is None:
+                continue
+            accrual_lines.append(
+                (
+                    order_line.account_id,
+                    line_cmd.quantity * order_line.unit_price,
+                    f"{order_line.description} — received, not invoiced",
+                )
+            )
+        try:
+            accrual = grir.build_receipt_accrual(
+                session,
+                tenant_id=tenant_id,
+                receipt_id=receipt_id,
+                receipt_no=cmd.receipt_no,
+                received_on=cmd.received_on,
+                lines=accrual_lines,
+                actor=actor,
+                correlation_id=correlation_id,
+            )
+        except DBAPIError as exc:
+            raise grir._translate(exc) from exc  # noqa: SLF001
+
         receipt = GoodsReceipt(
-            id=uuid7(),
+            id=receipt_id,
             tenant_id=tenant_id,
             order_id=order.id,
             receipt_no=cmd.receipt_no,
@@ -567,6 +599,7 @@ def record_receipt(
             received_by=actor.user_id,
             note=cmd.note,
             corrects_id=corrects.id if corrects else None,
+            entry_id=accrual.id if accrual else None,
             created_by=actor.user_id,
         )
         session.add(receipt)
@@ -589,6 +622,9 @@ def record_receipt(
                     )
                 )
             session.flush()
+            if accrual is not None:
+                # Last, so the leg is proven against the receipt lines that now exist.
+                grir.post_accrual(session, accrual, actor)
         except DBAPIError as exc:
             raise _translate(exc) from exc
 
@@ -606,6 +642,7 @@ def record_receipt(
                 "received_on": str(receipt.received_on),
                 "lines": len(cmd.lines),
                 "correction_of": cmd.corrects_receipt_no,
+                "accrual_entry_no": accrual.entry_no if accrual else None,
             },
         )
         return _receipt_read(session, tenant_id, receipt, order, lines)
@@ -624,6 +661,9 @@ def _receipt_read(
     if receipt.corrects_id:
         corrected = session.scalar(select(GoodsReceipt).where(GoodsReceipt.id == receipt.corrects_id))
         corrects = corrected.receipt_no if corrected else None
+    entry_no = None
+    if receipt.entry_id:
+        entry_no = session.scalar(select(JournalEntry.entry_no).where(JournalEntry.id == receipt.entry_id))
     return ReceiptRead(
         id=receipt.id,
         receipt_no=receipt.receipt_no,
@@ -632,6 +672,8 @@ def _receipt_read(
         received_by=receipt.received_by,
         note=receipt.note,
         corrects_receipt_no=corrects,
+        entry_id=receipt.entry_id,
+        entry_no=entry_no,
         lines=[
             ReceiptLineRead(
                 order_line_no=by_id[row.order_line_id].line_no,

@@ -1,0 +1,18 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  the undeclared tenant posts no accrual for the same delivery  [entries=0]
+PASS  the declared tenant posts exactly one accrual for the same delivery  [entries=1]
+PASS  and the account carries the order value as a credit  [moved=12000.0000]
+PASS  the undeclared delivery still exists, with nothing accrued behind it
+PASS  a receipt with no accrual behind it — refused at baseline  [PROC-GRIR-NOT-DECLARED: receipt GRN-LB-1 is not accrued; a tenant that declares a GR/IR account accrues every receipt]
+PASS  a receipt with no accrual behind it — with trg_goods_receipt_accrued gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  an accrual that posts the wrong value — refused at baseline  [PROC-GRIR-LEG-INVALID: entry 2 moves 500.0000 through GR/IR; the documents account for 12000.0000]
+PASS  an accrual that posts the wrong value — with trg_journal_entry_grir_leg gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  declaring an expense account as the accrual account — refused at baseline  [PROC-GRIR-ACCOUNT-INVALID: a GR/IR account must be a LIABILITY account, not EXPENSE]
+PASS  declaring an expense account as the accrual account — with trg_control_account_valid gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  withdrawing a declaration that still holds value — refused at baseline  [PROC-GRIR-ACCOUNT-INVALID: the GR/IR account still holds -12000.0000; it cannot be withdrawn]
+PASS  withdrawing a declaration that still holds value — with trg_control_account_removable gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  E09 grants nothing new on the ledger  [INSERT,SELECT,UPDATE]
+
+RESULT: PASS (every accrual guard is load-bearing)

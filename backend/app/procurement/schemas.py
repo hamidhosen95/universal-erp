@@ -136,6 +136,11 @@ class ReceiptRead(BaseModel):
     received_by: uuid.UUID
     note: str | None
     corrects_receipt_no: str | None
+    # The entry that accrued this delivery (epic E09). Null when nothing is declared, so a client can
+    # tell "not accrued" from "unknown" instead of guessing from a zero balance.
+    entry_id: uuid.UUID | None
+    # `fin.journal_entry.entry_no` is an integer: entries are numbered per tenant, not labelled.
+    entry_no: int | None
     lines: list[ReceiptLineRead]
 
 
@@ -201,3 +206,56 @@ class UnmatchedReport(BaseModel):
     received_not_billed: list[UnmatchedLine]
     billed_not_ordered: list[UnmatchedBillLine]
     matching_required: bool
+
+
+# ------------------------------------------------------------------ the GR/IR accrual (epic E09)
+class GrirSettingsRead(BaseModel):
+    """Whether the tenant accrues, and to which account. `declared = false` is a fact, not an error."""
+
+    declared: bool
+    account_code: str | None
+    account_name: str | None
+    declared_at: datetime.datetime | None
+    declared_by: uuid.UUID | None
+
+
+class GrirDeclareIn(BaseModel):
+    """Declare, re-point or withdraw. A null code withdraws the declaration."""
+
+    account_code: str | None = Field(default=None, max_length=32)
+
+
+class OpenLineRead(BaseModel):
+    """One order line of value that has arrived and not been invoiced."""
+
+    order_no: str
+    line_no: int
+    description: str
+    received: Decimal
+    billed: Decimal
+    outstanding: Decimal
+    unit_price: Decimal
+    value: Decimal
+    account_code: str
+
+
+class GrirOpenRead(BaseModel):
+    """The valued open schedule: what the account *should* hold at the cut-off."""
+
+    declared: bool
+    as_of: datetime.date
+    total_value: Decimal
+    lines: list[OpenLineRead]
+
+
+class GrirReconciliationRead(BaseModel):
+    """The ledger against the schedule. An open balance is correct; a difference is not."""
+
+    declared: bool
+    account_code: str | None
+    as_of: datetime.date
+    ledger_balance: Decimal
+    schedule_value: Decimal
+    difference: Decimal
+    lines: int
+    agrees: bool
