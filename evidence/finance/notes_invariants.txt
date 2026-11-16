@@ -10,14 +10,14 @@ PASS  a note can never be deleted outright (retire it instead)  [[{"table_name":
 PASS  the cross-reference may be edited (a note’s scope is configuration)
 PASS  no tenant context: fin.note is empty  [rows=0]
 PASS  no tenant context: fin.note_section is empty  [rows=0]
-PASS  a policy note with text is accepted  [45350e19]
+PASS  a policy note with text is accepted  [a36e9bb4]
 PASS  a policy note without text is refused  [new row for relation "note" violates check constraint "note_body_chk"]
 PASS  an unknown note kind is refused  [new row for relation "note" violates check constraint "note_kind_chk"]
 PASS  a duplicate note code is refused  [duplicate key value violates unique constraint "note_code_uniq"]
 PASS  a note code with the wrong shape is refused  [new row for relation "note" violates check constraint "note_code_chk"]
 PASS  a note is linked to a caption it explains
 PASS  a caption in the other statement cannot be explained by a BS note  [FIN-NOTE-SECTION-MISMATCH: note N-04 is a BS note but section PL-INCOME belongs to PL]
-PASS  a cross-tenant section cannot be linked (RLS hides it first)  [FIN-SECTION-UNKNOWN: section fa2edd37-e073-46d3-977b-02052adcfbeb does not exist]
+PASS  a cross-tenant section cannot be linked (RLS hides it first)  [FIN-SECTION-UNKNOWN: section 5ed3b30f-1e91-4d5a-a894-65399c5e6144 does not exist]
 PASS  a schedule cannot sit on the computed result line  [FIN-NOTE-INVALID: BS-EQUITY-RESULT is a computed line and cannot carry a schedule note]
 PASS  one caption carries one schedule, not two  [FIN-NOTE-SECTION-MISMATCH: section BS-ASSET-CURRENT already has a schedule note]
 PASS  a schedule note cannot lose its last caption  [FIN-NOTE-NO-SECTIONS: a schedule note must keep at least one section]

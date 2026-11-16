@@ -1,0 +1,33 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  job is RLS-enabled and forced  [{"relrowsecurity":true,"relforcerowsecurity":true}]
+PASS  and carries exactly one policy  [{"n":1}]
+PASS  job_run is RLS-enabled and forced  [{"relrowsecurity":true,"relforcerowsecurity":true}]
+PASS  and carries exactly one policy  [{"n":1}]
+PASS  without tenant context no declared job is visible  [{"n":0}]
+PASS  a tenant sees only its own job  [{"n":1}]
+PASS  and cannot declare a job for another tenant  [new row violates row-level security policy for table "job"]
+PASS  the other tenant sees nothing of the first tenant's schedule  [{"n":0}]
+PASS  an action this build does not implement is refused by the table  [JOB-ACTION-UNKNOWN: SEND_INVOICES is not an action this build implements]
+PASS  a cron expression with four fields is refused  [JOB-INVALID: a cron expression has five fields (minute hour day month weekday), not 4]
+PASS  a job with no next run is refused  [JOB-INVALID: a job needs a next run time; the schedule decides when it is due]
+PASS  the same code twice is a duplicate, not a version  [duplicate key value violates unique constraint "job_code_uniq"]
+PASS  a cron shape that names an interval too is refused by the shape constraint  [new row for relation "job" violates check constraint "job_schedule_shape_chk"]
+PASS  a second live run for the same job is refused — the lock is an index, not a convention  [duplicate key value violates unique constraint "job_run_active_uniq"]
+PASS  a run created already running is refused: a run starts pending and the runner moves it  [JOB-RUN-INVALID: a run is created pending; the runner moves it forward]
+PASS  a run cannot be attached to another tenant's job  [JOB-RUN-INVALID: job 01664047-1ed9-4662-b14d-b137e309f906 belongs to another tenant]
+PASS  the same scheduled instant cannot be dispatched twice at the same attempt  [duplicate key value violates unique constraint "job_run_instant_uniq"]
+PASS  but attempt 2 for the same instant is a retry, and it is accepted
+PASS  a succeeded run cannot be edited back into life  [JOB-RUN-IMMUTABLE: run c023d4b7-00e5-4194-887c-01e51827cf01 is SUCCEEDED; a finished run is history]
+PASS  a run cannot be deleted by the runtime role  [permission denied for table job_run]
+PASS  nor can it rewrite what was attempted: the UPDATE grant is column-scoped  [permission denied for table job_run]
+PASS  a job cannot be deleted either — it is deactivated  [permission denied for table job]
+PASS  a job's code cannot change under it  [JOB-IMMUTABLE: a job's tenant and code cannot change; declare a new job]
+PASS  an error cannot be attached to a run that did not fail  [new row for relation "job_run" violates check constraint "job_run_error_chk"]
+PASS  the runtime role may read, declare and change a job, and never delete one  [{"s":true,"i":true,"u":true,"d":false}]
+PASS  the runtime role may insert a run and update only the columns it moves through  [{"i":true,"d":false,"status_ok":true,"job_id_ok":false,"attempt_ok":false}]
+PASS  three guards and no others  [trg_job_run_no_delete,trg_job_run_valid,trg_job_valid]
+PASS  and the three constraints that make the two acceptance criteria data, not diligence  [job_code_uniq,job_run_active_uniq,job_run_instant_uniq]
+
+RESULT: PASS (the scheduler guards hold)

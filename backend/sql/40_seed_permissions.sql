@@ -73,3 +73,11 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('procurement.settings.read',   'procurement', 'Read the GR/IR declaration and the open schedule', false),
     ('procurement.settings.manage', 'procurement', 'Declare, re-point or withdraw the GR/IR account',   true)
 ON CONFLICT (code) DO NOTHING;
+
+-- The scheduler (epic E11). Reading the schedule and the run history is a monitoring question; deciding
+-- that a job exists, running one now, or deciding that a dead letter deserves another attempt are
+-- human-only, because a machine that can schedule its own work can schedule its own mistake away.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('platform.job.read',   'platform', 'Read declared jobs and their run history',               false),
+    ('platform.job.manage', 'platform', 'Declare, change, run and replay jobs',                   true)
+ON CONFLICT (code) DO NOTHING;
