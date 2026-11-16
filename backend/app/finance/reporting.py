@@ -1180,7 +1180,16 @@ CLOSE_STEPS = (
     "NO_DRAFT_ENTRIES",
     "ALL_BALANCES_MAPPED",
     "LEDGER_BALANCED",
+    # E09: goods received and not yet invoiced, reconciled rather than demanded to be nil.
+    "GRIR_RECONCILED",
 )
+
+#: A step answers one of three things, and "not checked" is not "fine": a tenant that declares no
+#: GR/IR account has its accrual step recorded as SKIPPED with the reason, never as PASSED, because a
+#: checklist that cannot tell the two apart is not a checklist.
+STEP_PASSED = "PASSED"
+STEP_FAILED = "FAILED"
+STEP_SKIPPED = "SKIPPED"
 
 
 def _draft_count(session: Session, tenant_id: uuid.UUID, period: object) -> int:
@@ -1229,16 +1238,20 @@ def run_close(
         session.add(run)
         session.flush()
 
-        results: list[tuple[str, bool, str]] = []
+        results: list[tuple[str, str, str]] = []
 
         briefs = _draft_count(session, tenant_id, period)
         results.append(
-            ("PERIOD_OPEN", period.status == "OPEN", f"period {period.code} is {period.status.lower()}")
+            (
+                "PERIOD_OPEN",
+                STEP_PASSED if period.status == "OPEN" else STEP_FAILED,
+                f"period {period.code} is {period.status.lower()}",
+            )
         )
         results.append(
             (
                 "NO_DRAFT_ENTRIES",
-                briefs == 0,
+                STEP_PASSED if briefs == 0 else STEP_FAILED,
                 f"{briefs} draft entr{'y' if briefs == 1 else 'ies'} in the period",
             )
         )
@@ -1248,7 +1261,7 @@ def run_close(
         results.append(
             (
                 "ALL_BALANCES_MAPPED",
-                not unmapped,
+                STEP_PASSED if not unmapped else STEP_FAILED,
                 "every account with a balance is mapped"
                 if not unmapped
                 else f"unmapped accounts: {', '.join(unmapped[:20])}",
@@ -1268,28 +1281,52 @@ def run_close(
         results.append(
             (
                 "LEDGER_BALANCED",
-                debit == credit,
+                STEP_PASSED if debit == credit else STEP_FAILED,
                 f"debits {debit} = credits {credit}"
                 if debit == credit
                 else f"debits {debit} <> credits {credit}",
             )
         )
 
+        # E09: the fifth step. It *reconciles*; it never demands a nil balance, because goods received
+        # and not yet invoiced is exactly what the account is for — blocking on it would push a tenant
+        # to postpone a month-end receipt, which is the behaviour the accrual exists to expose.
+        from app.procurement import grir  # noqa: PLC0415 - procurement reads this module's ledger
+
+        recon = grir.reconcile_in_session(session, tenant_id, as_of=period.ends_on)
+        if not recon.declared:
+            results.append(
+                (
+                    "GRIR_RECONCILED",
+                    STEP_SKIPPED,
+                    "no GR/IR account is declared; goods received are not accrued",
+                )
+            )
+        else:
+            results.append(
+                (
+                    "GRIR_RECONCILED",
+                    STEP_PASSED if recon.agrees else STEP_FAILED,
+                    f"ledger {recon.ledger_balance} against a schedule of {recon.schedule_value} "
+                    f"({recon.lines} open line(s), difference {recon.difference})",
+                )
+            )
+
         assert [code for code, _, _ in results] == list(CLOSE_STEPS), "close checklist order drifted"
 
-        for code, passed, detail in results:
+        for code, step_status, detail in results:
             session.add(
                 CloseStep(
                     id=uuid7(),
                     tenant_id=tenant_id,
                     run_id=run.id,
                     code=code,
-                    status="PASSED" if passed else "FAILED",
+                    status=step_status,
                     detail=detail[:500],
                 )
             )
 
-        failed = [result for result in results if not result[1]]
+        failed = [result for result in results if result[1] == STEP_FAILED]
         now = datetime.datetime.now(datetime.UTC)
         if failed:
             run.status = "FAILED"

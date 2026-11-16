@@ -539,6 +539,7 @@ CREATE OR REPLACE FUNCTION prc.assert_match_valid() RETURNS trigger AS $$
 DECLARE
     v_status      text;
     v_doc_party   uuid;
+    v_doc_type    text;
     v_line_amount numeric(20,4);
     v_line_doc    uuid;
     v_order_line  record;
@@ -555,10 +556,17 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
 
-    SELECT status, party_id INTO v_status, v_doc_party
+    SELECT status, party_id, document_type INTO v_status, v_doc_party, v_doc_type
       FROM fin.ap_document WHERE id = NEW.document_id AND tenant_id = NEW.tenant_id;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'PROC-MATCH-INVALID: bill % does not exist in this tenant', NEW.document_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    -- A credit note reduces what is owed; it does not increase what has been billed. Counted as a
+    -- match it would move `billed_quantity` the wrong way and leave the accrual permanently short.
+    -- Found while writing E09's leg proof, and refused here rather than compensated there.
+    IF v_doc_type <> 'BILL' THEN
+        RAISE EXCEPTION 'PROC-MATCH-INVALID: a credit note is not matched; it corrects a bill that was'
             USING ERRCODE = 'check_violation';
     END IF;
     IF v_status <> 'DRAFT' THEN

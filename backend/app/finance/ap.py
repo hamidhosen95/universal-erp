@@ -586,10 +586,21 @@ def _post_in_session(
     session.add(entry)
     session.flush()
 
+    # E09: a line that claims an order line was already expensed when the goods arrived, so the bill
+    # must clear the accrual instead of recognising the cost a second time. An unmatched line still
+    # lands on its own account — that is the invoice that was never ordered, and it stays visible.
+    from app.procurement import grir  # noqa: PLC0415 - procurement imports this module's models
+
+    accrual_account = grir.gr_ir_account_id(session, tenant_id) if credit_side else None
+    on_accrual = grir.matched_line_ids(session, document.id) if accrual_account else set()
+
     legs: list[tuple[uuid.UUID, Decimal, Decimal, str | None]] = []
     if credit_side:
         for line in lines:
-            legs.append((line.account_id, line.amount, ZERO, line.description))
+            if accrual_account is not None and line.id in on_accrual:
+                legs.append((accrual_account, line.amount, ZERO, f"{line.description} — accrued"))
+            else:
+                legs.append((line.account_id, line.amount, ZERO, line.description))
         if document.tax_amount > 0 and document.tax_account_id is not None:
             legs.append((document.tax_account_id, document.tax_amount, ZERO, "input tax"))
         legs.append((document.control_account_id, ZERO, document.total_amount, party.code))

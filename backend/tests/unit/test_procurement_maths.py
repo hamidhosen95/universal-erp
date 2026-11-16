@@ -22,6 +22,7 @@ import pathlib
 import re
 from decimal import Decimal
 
+
 import pytest
 from pydantic import ValidationError
 
@@ -218,13 +219,15 @@ def test_the_seed_file_declares_the_same_five_codes() -> None:
 # ------------------------------------------------------------------ the codes a client sees
 def test_every_procurement_code_has_an_http_status() -> None:
     codes = [code for code in ErrorCode if str(code).startswith("PROC-")]
-    assert len(codes) == 12
+    assert len(codes) == 16
     for code in codes:
         assert code in _STATUS_BY_CODE, f"{code} has no status, so it would answer 500"
     assert _STATUS_BY_CODE[ErrorCode.PROC_ORDER_UNKNOWN] == 404
     assert _STATUS_BY_CODE[ErrorCode.PROC_LINE_INVALID] == 422
     assert _STATUS_BY_CODE[ErrorCode.PROC_MATCH_OVER] == 409
     assert _STATUS_BY_CODE[ErrorCode.PROC_UNMATCHED_BILL] == 409
+    assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_ACCOUNT_INVALID] == 422
+    assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_LEG_INVALID] == 409
 
 
 def test_a_refusal_carries_the_code_and_a_sentence() -> None:
@@ -252,9 +255,51 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
     for marker, code in proc._DB_ERROR_CODES:
         assert marker == str(code), f"{marker} does not match its code {code}"
         assert f"{marker}:" in sql, f"{marker} is not raised anywhere in the DDL"
+    # The GR/IR markers are raised by guards that hang off `prc.control_account`, a receipt and the
+    # ledger — the accrual module owns them, and the procurement service still has to translate the
+    # ones it can meet through a receipt.
+    from app.procurement import grir  # noqa: PLC0415
+
+    grir_markers = {marker for marker, _ in grir._DB_ERROR_CODES}  # noqa: SLF001
+    assert grir_markers == {
+        "PROC-GRIR-NOT-DECLARED",
+        "PROC-GRIR-ACCOUNT-INVALID",
+        "PROC-GRIR-LEG-INVALID",
+    }
+    sql_all = _sql("96_procurement.sql") + _sql("97_gr_ir.sql")
+    for marker, code in grir._DB_ERROR_CODES:  # noqa: SLF001
+        assert marker == str(code), f"{marker} does not match its code {code}"
+        assert f"{marker}:" in sql_all, f"{marker} is not raised anywhere in the DDL"
+    translated = {code for _, code in proc._DB_ERROR_CODES} | {
+        code
+        for _, code in grir._DB_ERROR_CODES  # noqa: SLF001
+    }
+    # `PROC-GRIR-MISMATCH` is the one code no trigger raises — the reconciliation compares two
+    # numbers no single row knows — and the test below proves the service does raise it.
     for every in ErrorCode:
-        if str(every).startswith("PROC-"):
-            assert every in {code for _, code in proc._DB_ERROR_CODES}, f"{every} has no marker"
+        if str(every).startswith("PROC-") and every is not ErrorCode.PROC_GRIR_MISMATCH:
+            assert every in translated, f"{every} has no marker"
+
+
+def test_the_one_code_no_trigger_raises_is_raised_by_the_service() -> None:
+    """`PROC-GRIR-MISMATCH` compares two numbers no single row knows, so the service raises it.
+
+    Named here so a second such code cannot slip in unnoticed: everything else in the procurement
+    vocabulary is reachable through the database, and this one has to be findable in the code.
+    """
+    from app.procurement import grir  # noqa: PLC0415
+
+    service_only = {ErrorCode.PROC_GRIR_MISMATCH}
+    translated = {code for _, code in proc._DB_ERROR_CODES} | {
+        code
+        for _, code in grir._DB_ERROR_CODES  # noqa: SLF001
+    }
+    missing = {code for code in ErrorCode if str(code).startswith("PROC-") and code not in translated}
+    assert missing == service_only
+    api_source = (pathlib.Path(__file__).resolve().parents[2] / "app/procurement/api.py").read_text(
+        encoding="utf-8"
+    )
+    assert "ErrorCode.PROC_GRIR_MISMATCH" in api_source
 
 
 def test_the_two_unique_constraints_carry_a_sentence_a_clerk_can_use() -> None:

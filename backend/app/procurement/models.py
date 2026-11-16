@@ -22,6 +22,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     Numeric,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -104,6 +105,11 @@ class GoodsReceipt(Base):
     corrects_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("prc.goods_receipt.id"), nullable=True
     )
+    # The entry that accrued this delivery (epic E09): null when the tenant declares no GR/IR
+    # account, and never null when it does — `prc.assert_receipt_accrued()` holds both directions.
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"), nullable=True
+    )
     created_at: Mapped[datetime.datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=FetchedValue()
     )
@@ -145,3 +151,34 @@ class InvoiceMatch(Base):
         TIMESTAMP(timezone=True), server_default=FetchedValue()
     )
     matched_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+
+
+class ControlAccount(Base):
+    """The declared account a balance is parked in (epic E09): one row per tenant, kind `GR_IR`.
+
+    The same shape as `fin.ar_control` for the same reason — the guards have to read the declaration
+    in SQL, so it is a row and not a value inside a JSON setting.
+    """
+
+    __tablename__ = "control_account"
+    __table_args__ = (
+        PrimaryKeyConstraint("tenant_id", "kind", name="control_account_pkey"),
+        {"schema": "prc"},
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.tenant.id"))
+    kind: Mapped[str] = mapped_column(String)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.account.id"))
+    declared_at: Mapped[datetime.datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=FetchedValue()
+    )
+    declared_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("platform.app_user.id"), nullable=True
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=FetchedValue()
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())

@@ -38,6 +38,9 @@ def books(tenant, actor):  # type: ignore[no-untyped-def]
         ("1200", "Trade receivables", "ASSET", False),
         ("1500", "Equipment", "ASSET", False),
         ("2000", "Trade payables", "LIABILITY", False),
+        # Epic E09: where the dock is accrued. Declared only by the tests that want an accrual, so
+        # every other file keeps proving that the feature is off by default.
+        ("2100", "Goods received, not invoiced", "LIABILITY", False),
         ("4000", "Sales", "INCOME", False),
         ("5000", "Expenses", "EXPENSE", False),
     ):
@@ -163,3 +166,53 @@ def bill(books, *, document_no: str = "BILL-1", amount: str = "12000", party_cod
         ),
         actor=books["actor"],
     )
+
+
+def declare_gr_ir(books, *, account_code: str = "2100"):  # type: ignore[no-untyped-def]
+    """Declare where goods are accrued — the one act that turns the feature on (E09-4)."""
+    from app.procurement import grir
+
+    return grir.declare(books["tenant"], account_code=account_code, actor=books["actor"])
+
+
+def accrual(books, *, receipt_no: str = "GRN-1"):  # type: ignore[no-untyped-def]
+    """The entry that accrued a receipt, read from the receipt itself."""
+    from sqlalchemy import select
+
+    from app.finance.models import JournalEntry
+    from app.platform.db.tenancy import tenant_session
+    from app.procurement.models import GoodsReceipt
+
+    with tenant_session(books["tenant"]) as session:
+        receipt_row = session.scalar(
+            select(GoodsReceipt).where(
+                GoodsReceipt.tenant_id == books["tenant"], GoodsReceipt.receipt_no == receipt_no
+            )
+        )
+        assert receipt_row is not None
+        if receipt_row.entry_id is None:
+            return None
+        return session.get(JournalEntry, receipt_row.entry_id)
+
+
+def gr_ir_leg(books, entry_no: str):  # type: ignore[no-untyped-def]
+    """The (debit, credit) an entry moved through the declared account, from the ledger."""
+    from sqlalchemy import text
+
+    from app.platform.db.tenancy import tenant_session
+
+    with tenant_session(books["tenant"]) as session:
+        row = session.execute(
+            text(
+                """
+                SELECT coalesce(round(sum(l.base_debit), 4), 0) AS debit,
+                       coalesce(round(sum(l.base_credit), 4), 0) AS credit
+                  FROM fin.journal_line l
+                  JOIN fin.journal_entry e ON e.id = l.entry_id
+                  JOIN prc.control_account c ON c.account_id = l.account_id AND c.kind = 'GR_IR'
+                 WHERE e.tenant_id = :t AND e.entry_no = :n
+                """
+            ),
+            {"t": str(books["tenant"]), "n": entry_no},
+        ).one()
+        return D(str(row.debit)), D(str(row.credit))

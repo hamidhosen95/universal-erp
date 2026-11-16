@@ -8,15 +8,21 @@ can receive the goods it ordered can, with one more bug, buy them too.
 
 from __future__ import annotations
 
+import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.platform.api.deps import correlation_of, require_permission
+from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
-from app.procurement import service
+from app.procurement import grir, service
 from app.procurement.schemas import (
+    GrirDeclareIn,
+    GrirOpenRead,
+    GrirReconciliationRead,
+    GrirSettingsRead,
     MatchCreate,
     MatchRead,
     OrderClose,
@@ -25,6 +31,7 @@ from app.procurement.schemas import (
     OrderReplace,
     ReceiptCreate,
     ReceiptRead,
+    OpenLineRead,
     OrderMatchReport,
     UnmatchedReport,
 )
@@ -225,4 +232,117 @@ def match_line(
     assert principal.tenant_id is not None
     return service.match_line(
         principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+# ------------------------------------------------------------------ the GR/IR accrual
+@router.get(
+    "/procurement/gr-ir",
+    response_model=GrirSettingsRead,
+    summary="Whether this tenant accrues goods received, and to which account",
+)
+def read_gr_ir(
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_READ))],
+) -> GrirSettingsRead:
+    assert principal.tenant_id is not None
+    settings = grir.read_settings(principal.tenant_id)
+    return GrirSettingsRead(
+        declared=settings.declared,
+        account_code=settings.account_code,
+        account_name=settings.account_name,
+        declared_at=settings.declared_at,
+        declared_by=settings.declared_by,
+    )
+
+
+@router.put(
+    "/procurement/gr-ir",
+    response_model=GrirSettingsRead,
+    summary="Declare, re-point or withdraw the account goods are accrued to (a human's decision)",
+)
+def declare_gr_ir(
+    cmd: GrirDeclareIn,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_MANAGE))],
+) -> GrirSettingsRead:
+    assert principal.tenant_id is not None
+    settings = grir.declare(
+        principal.tenant_id,
+        account_code=cmd.account_code,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    return GrirSettingsRead(
+        declared=settings.declared,
+        account_code=settings.account_code,
+        account_name=settings.account_name,
+        declared_at=settings.declared_at,
+        declared_by=settings.declared_by,
+    )
+
+
+@router.get(
+    "/procurement/gr-ir/open",
+    response_model=GrirOpenRead,
+    summary="The valued open schedule: received and not yet invoiced, at the order price",
+)
+def gr_ir_open(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+) -> GrirOpenRead:
+    assert principal.tenant_id is not None
+    lines, total = grir.open_schedule(principal.tenant_id, as_of=as_of)
+    settings = grir.read_settings(principal.tenant_id)
+    return GrirOpenRead(
+        declared=settings.declared,
+        as_of=as_of or datetime.date.today(),
+        total_value=total,
+        lines=[
+            OpenLineRead(
+                order_no=line.order_no,
+                line_no=line.line_no,
+                description=line.description,
+                received=line.received,
+                billed=line.billed,
+                outstanding=line.outstanding,
+                unit_price=line.unit_price,
+                value=line.value,
+                account_code=line.account_code,
+            )
+            for line in lines
+        ],
+    )
+
+
+@router.get(
+    "/procurement/gr-ir/reconciliation",
+    response_model=GrirReconciliationRead,
+    summary="The ledger's GR/IR balance against the schedule — reported, not thrown",
+)
+def gr_ir_reconciliation(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+    strict: Annotated[
+        bool,
+        Query(description="Refuse with PROC-GRIR-MISMATCH when the ledger and the schedule disagree"),
+    ] = False,
+) -> GrirReconciliationRead:
+    assert principal.tenant_id is not None
+    recon = grir.reconcile(principal.tenant_id, as_of=as_of)
+    if strict and not recon.agrees:
+        # For a monitor: "it disagrees" is easier to alert on than a boolean in a body.
+        raise AppError(
+            ErrorCode.PROC_GRIR_MISMATCH,
+            f"the GR/IR account carries {recon.ledger_balance} and the schedule accounts for "
+            f"{recon.schedule_value}; the difference is {recon.difference}",
+        )
+    return GrirReconciliationRead(
+        declared=recon.declared,
+        account_code=recon.account_code,
+        as_of=recon.as_of,
+        ledger_balance=recon.ledger_balance,
+        schedule_value=recon.schedule_value,
+        difference=recon.difference,
+        lines=recon.lines,
+        agrees=recon.agrees,
     )

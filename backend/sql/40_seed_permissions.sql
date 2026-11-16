@@ -66,3 +66,10 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('procurement.order.manage',  'procurement', 'Cancel or close an order, and declare the terms',   true),
     ('procurement.receipt.post',  'procurement', 'Record that goods arrived against an order',        true)
 ON CONFLICT (code) DO NOTHING;
+
+-- The GR/IR declaration (epic E09). Reading whether a tenant accrues is a clerk's question; choosing
+-- the account a liability is parked in is a balance-sheet decision, so it is human-only.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('procurement.settings.read',   'procurement', 'Read the GR/IR declaration and the open schedule', false),
+    ('procurement.settings.manage', 'procurement', 'Declare, re-point or withdraw the GR/IR account',   true)
+ON CONFLICT (code) DO NOTHING;

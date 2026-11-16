@@ -51,7 +51,7 @@ deleted_by     UUID
 | `ref` | currencies, countries, UoM classes, HS codes, tax categories (shared, non-tenant) | `PA-02`, `PA-03` | no (read-only to all tenants) |
 | `mod_org` | organisation tree, parties, product, price lists, dimensions, calendars | L1 | yes |
 | `fin` (**as implemented**, E04) | the accounting spine: accounts, periods, R&D dimension, journal entries and lines, entry numbering | `FIN-01/02`, `FIN-05` next | yes (all six tables, ENABLE + FORCE) |
-| `prc` (**as implemented**, E08) | procurement slice 1: purchase orders and lines, goods receipts and lines, the invoice match | `PRC-01…PRC-05` slice 1 | yes (all five tables, ENABLE + FORCE) |
+| `prc` (**as implemented**, E08 + E09) | procurement slice 1: purchase orders and lines, goods receipts and lines, the invoice match, and the GR/IR declaration | `PRC-01…PRC-05` slice 1; `PRC-06` accrual | yes (all six tables, ENABLE + FORCE) |
 | `mod_fin_gl` | COA, books, periods, vouchers, lines, posting rules, balances (the design target this epic starts) | `FIN-01/02/03/28` | yes |
 | `mod_fin_ap`, `mod_fin_ar` | subledgers, open items, aging | `FIN-04/05` | yes |
 | `mod_fin_cash`, `mod_fin_bank` | cash/bank accounts, cheques, statements, reconciliation | `FIN-09/10/11/13` | yes |
@@ -539,8 +539,30 @@ trigger alone: two drafts may each look billable and only one may post. That is 
 **D-44**.
 
 **What is deliberately absent.** No item, no unit of measure, no stock ledger, no valuation, no
-tolerance, no `GR/IR` accrual (**D-55**), no inspection, no blocked bill, no amendment, and no
-scheduler. The order never posts a journal: the bill remains the only thing that creates a liability.
+tolerance, no inspection, no blocked bill, no amendment, and no scheduler. The order never posts a
+journal. (The `GR/IR` accrual E08 left out is §4.14, built in E09.)
+
+### 4.14 As implemented in E09 (`backend/sql/97_gr_ir.sql`)
+
+The accrual adds **one table, one column and four guards** — and it is the first time a `prc`
+function guards a `fin` table other than `fin.ap_document`.
+
+| Object | Key | Holds / does | Guards |
+|---|---|---|---|
+| `prc.control_account` | `(tenant_id, kind)`; `kind CHECK IN ('GR_IR')` | The account where the dock is accrued, `account_id` → `fin.account`, `declared_by`/`declared_at` | `assert_control_account_valid()` (an actor is in scope; the account is an **active, postable `LIABILITY`**, and **not** the supplier control account; the old account must hold **zero** before a re-point; a **first** declaration is refused while any receipt exists without an entry, because the bill against it would debit an accrual that was never made), `assert_control_account_removable()` (a declaration that still holds value cannot be withdrawn), `touch_versioned` |
+| `prc.goods_receipt.entry_id` → `fin.journal_entry`, unique where not null | — | The entry that accrued this delivery — `NULL` when nothing is declared | `assert_receipt_accrued()`: **declared ⇒ the receipt carries an entry; not declared ⇒ it carries none.** Both directions, because a half-accrued delivery is D-55 again, silently |
+| `prc.assert_grir_leg()` — `AFTER UPDATE` trigger on `fin.journal_entry` | — | On the transition to `POSTED`, recomputes what the entry **should** move through the account and refuses any difference above **0.00005** | `trg_journal_entry_grir_leg`. The direction is the document's: a receipt **credits** the account (`Σ receipt lines × order price`), a bill **debits** it (`Σ match rows × order price`), and an entry that touches the account with a `source_type` naming no known document is treated as expected zero — so a hand-written journal is refused. Everything that does not touch the account passes untouched |
+| `fin.ap_document` (existing) | — | Unchanged shape | `assert_match_valid()` now also refuses a **credit note** match — a hole found by the leg proof (`docs/reviews/EPIC_E09.md` §1.3) |
+
+**Direction and round-off.** Per receipt line the movement is `round(quantity × unit_price, 4)`; a
+correction receipt carries negative quantities and therefore accrues negatively, in its own period,
+without touching the original entry. The comparison tolerance is `0.00005` on each side — two orders
+of magnitude below the smallest postable unit and far above `numeric` round-off, so a legitimate flow
+never trips it and a one-cent error always does.
+
+**What is deliberately absent.** No stock, no valuation, no landed cost, no FX revaluation of the
+accrual, no tolerance, no amendment path, no write-off (**D-60**: an accrual that will never reverse
+is reported, in the open schedule, indefinitely), and no retroactive backfill (**D-61**).
 
 
 ## 5. Platform tables (abridged)

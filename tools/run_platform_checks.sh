@@ -94,13 +94,15 @@ if command -v node >/dev/null 2>&1; then
   runf "approval control, the threshold is the tenant's" approval_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_approval_control.test.mjs"
   runp "procurement invariants on real PostgreSQL" procurement_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_procurement.test.mjs"
   runp "procurement control, matching is the tenant's" procurement_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_procurement_control.test.mjs"
+  runp "GR/IR accrual invariants on real PostgreSQL" grir_invariants.txt bash -c "cd '$BACKEND/tests/rls' && node rls_grir.test.mjs"
+  runp "GR/IR accrual control, each guard load-bearing" grir_control.txt bash -c "cd '$BACKEND/tests/rls' && node rls_grir_control.test.mjs"
 else
   echo "== isolation evidence =="; echo "   SKIP — node not installed"
 fi
 
 runf "accounting tests (unit + API)" pytest_accounting.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_finance_contracts.py tests/unit/test_statement_maths.py tests/unit/test_analytics_maths.py tests/unit/test_notes_maths.py tests/unit/test_ar_maths.py tests/unit/test_ap_maths.py tests/unit/test_approval_maths.py tests/api/test_finance_authorisation.py tests/api/test_finance_reporting_authorisation.py tests/api/test_ar_authorisation.py tests/api/test_ap_authorisation.py tests/unit/test_schema_model_drift.py"
 
-runp "procurement tests (contracts, orders, receipts, matching, API)" pytest_procurement.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_procurement_maths.py tests/unit/test_procurement_api.py tests/integration/test_procurement_orders.py tests/integration/test_procurement_receipts.py tests/integration/test_procurement_matching.py"
+runp "procurement and GR/IR tests (contracts, orders, receipts, matching, accrual, API)" pytest_procurement.txt bash -c "cd '$BACKEND' && '$PY' -m pytest -v --no-header -o addopts=\"\" tests/unit/test_procurement_maths.py tests/unit/test_procurement_api.py tests/unit/test_grir_maths.py tests/unit/test_grir_api.py tests/integration/test_procurement_orders.py tests/integration/test_procurement_receipts.py tests/integration/test_procurement_matching.py tests/integration/test_grir_accrual.py tests/integration/test_grir_reconciliation.py"
 
 echo "== live API smoke test =="
 (
