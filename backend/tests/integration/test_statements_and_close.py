@@ -232,8 +232,11 @@ def test_closing_entry_moves_the_result_to_retained_earnings(books) -> None:  # 
     part_period = reporting.profit_and_loss(books["tenant"], start=MONTH_START, end=TODAY)
     assert part_period.net_result == Decimal("600.0000")
 
+    # Epic E16: the income statement reports *trading*, not the transfer. A closing entry moves the
+    # result into retained earnings — it is a balance-sheet fact — and including it here used to print
+    # a trading month as nil, and a whole trading year as nil once every month was closed.
     after = reporting.profit_and_loss(books["tenant"], start=MONTH_START, end=PERIOD_END)
-    assert after.net_result == Decimal("0"), "the P&L must be empty after closing"
+    assert after.net_result == Decimal("600.0000"), "closing does not erase the trading result"
 
     sheet = reporting.balance_sheet(books["tenant"], as_of=PERIOD_END)
     assert sheet.balanced is True

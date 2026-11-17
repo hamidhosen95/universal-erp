@@ -663,6 +663,10 @@ WITH movement AS (
        AND e.status IN ('POSTED', 'REVERSED')
        AND e.entry_date <= :end_date
        AND (CAST(:start_date AS date) IS NULL OR e.entry_date >= CAST(:start_date AS date))
+       -- Epic E16: a closing entry moves the year's result into retained earnings. It belongs in the
+       -- balance sheet (that is where retained earnings comes from) and NOT in the income statement,
+       -- where its reversal of every profit-and-loss account would print a trading month as nil.
+       AND (CAST(:include_closing AS boolean) OR e.source_type <> 'CLOSING')
      GROUP BY l.account_id
 )
 SELECT a.code, a.name, a.account_type,
@@ -681,11 +685,29 @@ SELECT a.code, a.name, a.account_type,
 
 
 def _load_movements(
-    session: Session, tenant_id: uuid.UUID, *, start: datetime.date | None, end: datetime.date
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    start: datetime.date | None,
+    end: datetime.date,
+    include_closing: bool = True,
 ) -> list[Movement]:
+    """Movements for a range.
+
+    `include_closing` defaults to **true** because most readers need the whole ledger: a balance
+    sheet, an equity roll-forward, a trial balance and the close checklist itself all depend on the
+    closing entries. Only the income statement passes `false`, and its reason is E16's finding: a
+    closing entry inverts every profit-and-loss account, so including one turns a trading month into
+    a nil one and a trading year into a nil year.
+    """
     rows = session.execute(
         text(_MOVEMENT_SQL),
-        {"tenant": str(tenant_id), "start_date": start, "end_date": end},
+        {
+            "tenant": str(tenant_id),
+            "start_date": start,
+            "end_date": end,
+            "include_closing": include_closing,
+        },
     ).all()
     return [
         Movement(
@@ -754,9 +776,9 @@ def profit_and_loss(
     if prior_start is not None and prior_end is not None and prior_end < prior_start:
         raise AppError(ErrorCode.VALIDATION_FAILED, "the comparison period end precedes its start")
     with tenant_session(tenant_id) as session:
-        movements = _load_movements(session, tenant_id, start=start, end=end)
+        movements = _load_movements(session, tenant_id, start=start, end=end, include_closing=False)
         prior = (
-            _load_movements(session, tenant_id, start=prior_start, end=prior_end)
+            _load_movements(session, tenant_id, start=prior_start, end=prior_end, include_closing=False)
             if prior_start is not None and prior_end is not None
             else None
         )
@@ -830,7 +852,18 @@ def equity_statement(
             session, tenant_id, start=None, end=start - datetime.timedelta(days=1)
         )
         range_movements = _load_movements(session, tenant_id, start=start, end=end)
-    return build_equity_statement(opening_movements, range_movements, currency=currency, start=start, end=end)
+        # Epic E16: the *result* of the period is trading only. The equity roll-forward still needs the
+        # closing entries (they are the movement into retained earnings), but the result beside it must
+        # not be the closing entry's inversion of every profit-and-loss account.
+        result_movements = _load_movements(session, tenant_id, start=start, end=end, include_closing=False)
+    return build_equity_statement(
+        opening_movements,
+        range_movements,
+        currency=currency,
+        start=start,
+        end=end,
+        result_movements=result_movements,
+    )
 
 
 def build_equity_statement(
@@ -840,6 +873,7 @@ def build_equity_statement(
     currency: str,
     start: datetime.date,
     end: datetime.date,
+    result_movements: list[Movement] | None = None,
 ) -> EquityStatementOut:
     """Roll every equity account forward, and tie the change to the result for the period.
 
@@ -864,6 +898,11 @@ def build_equity_statement(
             "an opening balance is not mapped: " + ", ".join(unmapped_opening[:20]),
             extra={"accounts": unmapped_opening},
         )
+
+    #: The period's result is computed from trading movements only when the caller supplies them
+    #: (`equity_statement` does); a caller that passes nothing gets the raw range, which is what a
+    #: period with no closing entry in it wants anyway.
+    result_source = result_movements if result_movements is not None else range_movements
 
     def pl_result(movements: list[Movement]) -> Decimal:
         income = sum((m.amount for m in movements if m.moved and m.account_type == "INCOME"), Decimal("0"))
@@ -938,7 +977,9 @@ def build_equity_statement(
         opening_equity=opening_equity,
         closing_equity=closing_equity,
         movements_in_equity=movements_in_equity,
-        result_for_period=pl_result(range_movements),
+        result_for_period=pl_result(result_source),
+        # `unclosed_result_*` is the profit-and-loss residue still sitting on the ledger: the whole
+        # range, closing entries included, so it falls to nil once the result has been transferred.
         unclosed_result_at_start=pl_result(opening_movements),
         unclosed_result_at_end=pl_result(opening_movements) + pl_result(range_movements),
         reconciled=reconciled,
@@ -956,7 +997,11 @@ def cash_flow_statement(
     if end < start:
         raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
     with tenant_session(tenant_id) as session:
-        movements = _load_movements(session, tenant_id, start=start, end=end)
+        # Epic E16: `build_cash_flow_statement` derives the period's result from the profit-and-loss
+        # accounts, and a closing entry inverts exactly those. Excluding it leaves the cash accounts
+        # untouched (a closing entry moves no cash) and the result right — before this, a year of
+        # closes reported a result of nil beside a cash movement of 60,000.
+        movements = _load_movements(session, tenant_id, start=start, end=end, include_closing=False)
     return build_cash_flow_statement(movements, currency=currency, start=start, end=end)
 
 

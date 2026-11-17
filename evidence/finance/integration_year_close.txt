@@ -1,0 +1,27 @@
+# a year of closes: twelve periods, the retained result, the comparatives (epic E16)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 12 items
+
+tests/integration/test_year_close.py::test_the_year_reports_its_trading_after_twelve_closes PASSED [  8%]
+tests/integration/test_year_close.py::test_the_annual_statement_is_the_sum_of_its_months PASSED [ 16%]
+tests/integration/test_year_close.py::test_the_prior_year_is_the_prior_year PASSED [ 25%]
+tests/integration/test_year_close.py::test_retained_earnings_accumulates_and_can_fall PASSED [ 33%]
+tests/integration/test_year_close.py::test_the_sheet_balances_at_every_month_end_and_presents_the_result_once PASSED [ 41%]
+tests/integration/test_year_close.py::test_an_open_month_shows_its_result_beside_retained_earnings PASSED [ 50%]
+tests/integration/test_year_close.py::test_the_ledger_at_thirty_one_december PASSED [ 58%]
+tests/integration/test_year_close.py::test_the_year_sits_beside_the_year_before_it PASSED [ 66%]
+tests/integration/test_year_close.py::test_the_equity_statement_rolls_the_year_forward PASSED [ 75%]
+tests/integration/test_year_close.py::test_the_cash_flow_of_a_year_of_receipts_and_payments PASSED [ 83%]
+tests/integration/test_year_close.py::test_a_closed_year_cannot_be_closed_again PASSED [ 91%]
+tests/integration/test_year_close.py::test_the_closing_entries_are_one_per_period_and_dated_at_its_end PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 12 passed, 1 warning in 10.65s ========================

@@ -203,7 +203,9 @@ def test_equity_ties_to_the_result_before_and_after_closing(books) -> None:  # t
     after = reporting.equity_statement(books["tenant"], start=OCT, end=OCT_END)
     assert after.closing_equity == Decimal("5400.0000"), "the result moved into retained earnings"
     assert after.movements_in_equity == Decimal("5400.0000")
-    assert after.result_for_period == Decimal("0"), "the period's result is closed"
+    # Epic E16 / D-77: closing does not erase the month's trading. The result stays 400 — what
+    # changes is *where* it sits: `unclosed_result_at_end` falls to nil because it is now retained.
+    assert after.result_for_period == Decimal("400.0000")
     assert after.unclosed_result_at_end == Decimal("0")
     assert after.reconciled is True
     retained = next(row for row in after.rows if row.account_code == "3900")
@@ -224,7 +226,10 @@ def test_closing_one_period_does_not_close_another(books) -> None:  # type: igno
 
     october = reporting.profit_and_loss(books["tenant"], start=OCT, end=OCT_END)
     november = reporting.profit_and_loss(books["tenant"], start=NOV, end=NOV_END)
-    assert october.net_result == Decimal("0"), "October is closed"
+    # Epic E16: the closing entry is excluded from the income statement, so October's trading result
+    # is still October's — what changed is *where it is presented* (retained earnings, below), not
+    # whether it happened.
+    assert october.net_result == Decimal("400"), "October's trading result survives its close"
     assert november.net_result == Decimal("500"), "November is untouched"
 
     sheet = reporting.balance_sheet(books["tenant"], as_of=NOV_END)

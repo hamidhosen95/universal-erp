@@ -18,7 +18,7 @@ PASS  exactly four approval permissions are seeded  [platform.approval.decide,pl
 PASS  exactly two of them are human-only: decide and manage  [platform.approval.decide,platform.approval.manage]
 PASS  asking and reading may be delegated to an agent
 PASS  the four permissions extend the catalogue rather than replace it  [n=45]
-PASS  a request must name a subject that exists, so a below-threshold amount cannot be parked as a row  [APPROVAL-SUBJECT-UNKNOWN: fin.ap_document 00f4070d-670d-4c75-ae17-173e380d4a0f does not exist in this tenant]
+PASS  a request must name a subject that exists, so a below-threshold amount cannot be parked as a row  [APPROVAL-SUBJECT-UNKNOWN: fin.ap_document e9534c10-b496-4fe9-aa1c-18f2556d7b68 does not exist in this tenant]
 PASS  the request stores the amount it was asked about, untouched  [{"amount":"0.0001"}]
 PASS  a threshold cannot be declared without a tenant in scope  [new row violates row-level security policy for table "approval_policy"]
 
