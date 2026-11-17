@@ -1,0 +1,25 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  a beat that goes backwards — refused at baseline  [RUNNER-BACKWARDS: runner runner-a cannot un-beat; the last beat was 2026-11-17 08:05:00+00, this one claims 2026-11-17 08:01:00+00]
+PASS  a beat that goes backwards — with drop trigger trg_runner_valid on platform.ru… gone, it goes through  [accepted — it is load-bearing]
+PASS  a counter that falls — refused at baseline  [RUNNER-BACKWARDS: runner runner-a cannot forget the work it did (10 passes, 4 runs)]
+PASS  a counter that falls — with drop trigger trg_runner_valid on platform.ru… gone, it goes through  [accepted — it is load-bearing]
+PASS  a rewritten start time — refused at baseline  [RUNNER-IMMUTABLE: a beat belongs to the process that made it; a restarted runner is a new row]
+PASS  a rewritten start time — with drop trigger trg_runner_valid on platform.ru… gone, it goes through  [accepted — it is load-bearing]
+PASS  a beat with no name — refused at baseline  [new row for relation "runner" violates check constraint "runner_id_chk"]
+PASS  a beat with no name — with alter table platform.runner drop constraint … gone, it goes through  [accepted — it is load-bearing]
+PASS  a beat seen before it started — refused at baseline  [new row for relation "runner" violates check constraint "runner_seen_chk"]
+PASS  a beat seen before it started — with alter table platform.runner drop constraint … gone, it goes through  [accepted — it is load-bearing]
+PASS  a negative counter — refused at baseline  [new row for relation "runner" violates check constraint "runner_counters_chk"]
+PASS  a negative counter — with alter table platform.runner drop constraint … gone, it goes through  [accepted — it is load-bearing]
+PASS  a runner row deleted by the runtime role — refused at baseline  [permission denied for table runner]
+PASS  a runner row deleted by the runtime role — with grant delete on platform.runner to app_rw gone, it goes through  [accepted — it is load-bearing]
+PASS  a beat may move forward while the column is granted  [allowed]
+PASS  and cannot once `last_seen_at` is revoked — the beat is a privilege before it is a trigger  [permission denied for table runner]
+PASS  an unknown action is refused with both doors shut  [JOB-ACTION-UNKNOWN: SEND_INVOICES is not an action this build implements]
+PASS  with the constraint dropped the trigger still refuses it  [JOB-ACTION-UNKNOWN: SEND_INVOICES is not an action this build implements]
+PASS  and with both doors gone the row is written — each door was load-bearing  [accepted — the two doors were the whole guard]
+PASS  a tenant session sees the fleet — because the fleet is not tenant data, and no tenant route reads it  [count = 1]
+
+RESULT: PASS (every supervision guard is load-bearing)

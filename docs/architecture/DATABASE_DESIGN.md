@@ -585,6 +585,7 @@ is reported, in the open schedule, indefinitely), and no retroactive backfill (*
 | `platform.notification_template` | **implemented (`0013`, E12)** — the wording, as data: `(code, locale)` primary key, severity, subject and body with `{placeholders}`, seeded with `JOB_FAILED` (WARNING) and `JOB_DEAD` (CRITICAL) in `en`. **Global reference data** like `platform.permission` — no `tenant_id`, no RLS, readable by `app_rw`, written by nobody but a migration; a Python mirror and a drift test keep the two in step |
 | `platform.notification` | **implemented (`0013`, E12)** — one message per **fact**: template code + locale, the rendered severity/subject/body, the `data` it was rendered from and a `dedupe_key` unique per tenant. Append-only: `app_rw` holds `SELECT, INSERT` and **no `UPDATE`**, and a message cannot be deleted |
 | `platform.notification_delivery` | **implemented (`0013`, E12)** — one attempt to reach one person on one channel: `IN_APP` (born `SENT`: the delivery *is* the message) or `EMAIL` (born `PENDING`, swept by `NOTIFY_DELIVER`), with `attempts` 0–10, `not_before`, `sent_at`, `last_error` and the recipient's `read_at`. `notification_delivery_once_uniq` makes one person one delivery per channel; the read mark is refused unless `app.actor_id` is the person addressed (`NOTIFY-DELIVERY-NOT-YOURS`); the runtime role may update exactly six columns |
+| `platform.runner` | **implemented (`0014`, E13)** — one row per runner **process**: `runner_id` (the id the process chose), `hostname`, `started_at`, `last_seen_at`, `passes`, `runs_started`. The fleet serves every tenant, so the table is **global** (`SELECT, INSERT` and `UPDATE` on four columns; no `DELETE`) — the second kind of unscoped table, and a *different* one from reference data: it holds nothing about a tenant (ADR-0022 §3). `assert_runner_valid()` refuses a beat that goes backwards, a counter that falls and a rewrite of `runner_id`/`started_at` (`RUNNER-BACKWARDS`, `RUNNER-IMMUTABLE`), because a clock that steps back must not be able to make a dead fleet look alive |
 | `platform.feature_flag`, `platform.entitlement` | runtime gating (never on the posting path) |
 | `platform.config_value` | effective-dated, versioned, with `changed_by`/`approved_by` |
 | `platform.impersonation_log` | actor, subject, reason, window |
@@ -593,8 +594,8 @@ is reported, in the open schedule, indefinitely), and no retroactive backfill (*
 **Which of these exist today.** This table is the design target, not an inventory. In the schema
 (`backend/sql/`) the platform tables that exist are `tenant`, `tenant_setting`, `permission`,
 `role`, `role_permission`, `app_user`, `user_role`, `refresh_token`, `audit_event`,
-`approval_policy`, `approval_request`, `job`, `job_run`, `notification_template`, `notification`
-and `notification_delivery`. `user_scope`, `sod_conflict`, `session`,
+`approval_policy`, `approval_request`, `job`, `job_run`, `notification_template`, `notification`,
+`notification_delivery` and `runner`. `user_scope`, `sod_conflict`, `session`,
 `api_credential`, `mfa_factor`, `outbox`, `event_consumption`, `dead_letter`, `file_object`,
 `numbering_sequence`, `number_allocation`, `feature_flag`, `entitlement`, `config_value`,
 `impersonation_log` and the `loc` schema do **not** exist. Approval policies are

@@ -1,8 +1,8 @@
-"""Wording, rendering and the closed vocabularies (epic E12).
+"""Wording, rendering and the closed vocabularies (epics E12 and E13).
 
-A template is data, so it is tested like data: the seed in `backend/sql/99_notifications.sql` and the
-Python mirror must agree, every placeholder must be one a caller can supply, and a missing value must
-be an error rather than a blank in a sentence somebody reads at 08:00.
+A template is data, so it is tested like data: the seeds under `backend/sql/` and the Python mirror must
+agree, every placeholder must be one a caller can supply, and a missing value must be an error rather
+than a blank in a sentence somebody reads at 08:00.
 """
 
 from __future__ import annotations
@@ -22,7 +22,11 @@ from app.platform.notifications.templates import (
     template_for,
 )
 
-SQL = pathlib.Path(__file__).resolve().parents[2] / "sql" / "99_notifications.sql"
+SQL_DIR = pathlib.Path(__file__).resolve().parents[2] / "sql"
+# The seed is the canonical wording wherever an epic happens to add a row to it: E12 put two in
+# `99_notifications.sql`, E13 put a third in `100_supervision.sql`. Reading the directory is what keeps
+# this test about the catalogue rather than about a file name.
+SQL = "\n".join(path.read_text(encoding="utf-8") for path in sorted(SQL_DIR.glob("*.sql")))
 
 
 def test_rendering_substitutes_every_placeholder() -> None:
@@ -74,11 +78,28 @@ def test_a_locale_that_is_not_shipped_falls_back_to_english() -> None:
     assert template_for(TemplateCode.JOB_DEAD, "bn-BD").locale == "en"
 
 
+#: What the caller of each message can supply. Per code rather than as one set, so adding a template
+#: means saying — here, in a test — what data it may name. A typo, or a placeholder nobody can fill, is
+#: caught before the message is ever written.
+SUPPLIED: dict[str, frozenset[str]] = {
+    "JOB_FAILED": frozenset({"job_code", "run_id", "attempt", "scheduled_for", "error_code"}),
+    "JOB_DEAD": frozenset({"job_code", "run_id", "attempt", "scheduled_for", "error_code"}),
+    "SCHEDULE_OVERDUE": frozenset({"job_code", "due_at", "overdue_minutes", "last_run_at"}),
+}
+
+
 def test_every_placeholder_a_template_uses_is_one_the_caller_supplies() -> None:
-    """The data every job message carries, written out once so a typo in a template is caught here."""
-    supplied = {"job_code", "run_id", "attempt", "scheduled_for", "error_code"}
     for template in TEMPLATES:
-        assert placeholders_of(template.subject) | placeholders_of(template.body) <= supplied, template.code
+        names = placeholders_of(template.subject) | placeholders_of(template.body)
+        assert names <= SUPPLIED[template.code], (
+            template.code,
+            sorted(names - SUPPLIED[template.code]),
+        )
+
+
+def test_every_template_has_a_declared_data_contract() -> None:
+    """A template with no entry above is a message nobody has said how to fill."""
+    assert {template.code for template in TEMPLATES} == set(SUPPLIED)
 
 
 def test_no_template_mentions_an_amount() -> None:
@@ -94,15 +115,15 @@ def test_no_template_mentions_an_amount() -> None:
 
 
 def test_the_seed_and_the_python_mirror_agree() -> None:
-    """Drift guard: `99_notifications.sql` is the seed, `templates.py` is the mirror."""
-    sql = SQL.read_text(encoding="utf-8")
+    """Drift guard: the SQL seeds are the catalogue, `templates.py` is the mirror."""
+    sql = SQL
     seeded = set(re.findall(r"\('([A-Z][A-Z0-9_]+)',\s*'([a-z]{2})',\s*'(INFO|WARNING|CRITICAL)'", sql))
     mirrored = {(t.code, t.locale, t.severity) for t in TEMPLATES}
     assert seeded == mirrored, "the shipped wording differs between SQL and Python"
 
 
 def test_the_channel_and_status_vocabularies_match_the_checks() -> None:
-    sql = SQL.read_text(encoding="utf-8")
+    sql = SQL
     for channel in Channel:
         assert f"'{channel.value}'" in sql
     for status in DeliveryStatus:
@@ -111,6 +132,6 @@ def test_the_channel_and_status_vocabularies_match_the_checks() -> None:
 
 def test_the_sql_grants_no_update_on_a_message() -> None:
     """A message is written once; only the delivery moves. The grant says so, so this asserts it."""
-    sql = SQL.read_text(encoding="utf-8")
+    sql = SQL
     assert "GRANT SELECT, INSERT ON platform.notification TO app_rw;" in sql
     assert "UPDATE platform.notification TO" not in sql

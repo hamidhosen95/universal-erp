@@ -1,0 +1,29 @@
+# applied canonical DDL from backend/sql
+# engine: PostgreSQL 18.6 (PGlite 0.5.16)
+
+PASS  platform.runner is global by design — no RLS, no policy  [{"relrowsecurity":false,"relforcerowsecurity":false,"policies":0}]
+PASS  and has no tenant column to scope by  [{"n":0}]
+PASS  while the table it runs for is still scoped  [{"relrowsecurity":true}]
+PASS  the runtime role may state its own liveness  [{"passes":2}]
+PASS  a beat cannot go backwards  [RUNNER-BACKWARDS: runner runner-a cannot un-beat; the last beat was 2026-11-17 08:00:15+00, this one claims 2026-11-17 07:00:15+00]
+PASS  and a counter cannot fall  [RUNNER-BACKWARDS: runner runner-a cannot forget the work it did (2 passes, 0 runs)]
+PASS  a runner cannot rewrite when it started — the grant refuses it first  [permission denied for table runner]
+PASS  nor who it is — outside the grant entirely  [permission denied for table runner]
+PASS  and even a caller with the grant cannot rewrite when a runner started  [RUNNER-IMMUTABLE: a beat belongs to the process that made it; a restarted runner is a new row]
+PASS  a beat with no name is refused by the table  [new row for relation "runner" violates check constraint "runner_id_chk"]
+PASS  a beat seen before it started is refused  [new row for relation "runner" violates check constraint "runner_seen_chk"]
+PASS  a negative counter is refused  [new row for relation "runner" violates check constraint "runner_counters_chk"]
+PASS  an empty hostname is refused  [new row for relation "runner" violates check constraint "runner_hostname_chk"]
+PASS  a hostname is optional — a container may not know one  [{"hostname":null}]
+PASS  the runtime role may not delete a runner row  [{"ok":false}]
+PASS  and may update exactly the four columns a beat moves  [{"hostname":true,"last_seen_at":true,"passes":true,"runs_started":true,"started_at":false,"runner_id":false}]
+PASS  a DELETE is refused before any row is reached  [permission denied for table runner]
+PASS  the scheduler admits the watchdog  [{"ok":true,"no":false}]
+PASS  and a WATCH_SCHEDULE job can be declared  [{"action":"WATCH_SCHEDULE"}]
+PASS  while an action this build does not implement is refused by the trigger  [JOB-ACTION-UNKNOWN: SEND_INVOICES is not an action this build implements]
+PASS  and the constraint names all three, for when the trigger is gone  [{"def":"CHECK ((action = ANY (ARRAY['CONTROL_RECONCILE'::text, 'NOTIFY_DELIVER'::text, 'WATCH_SCHEDULE'::text])))"}]
+PASS  the overdue message is seeded, warning and global  [{"severity":"WARNING","locale":"en"}]
+PASS  and the fleet has an index for the question asked of it  [{"indexdef":"CREATE INDEX runner_liveness_idx ON platform.runner USING btree (last_seen_at DESC)"}]
+PASS  the newest beat is one indexed lookup  [{"n":2}]
+
+RESULT: PASS (the fleet beat holds its shape)

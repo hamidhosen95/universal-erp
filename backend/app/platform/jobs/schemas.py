@@ -25,6 +25,9 @@ class JobAction(StrEnum):
     #: Sweep due notification deliveries and send them (epic E12). The first handler that writes, and
     #: therefore the first one whose idempotence is load-bearing rather than incidental.
     NOTIFY_DELIVER = "NOTIFY_DELIVER"
+    #: Find the tenant's jobs that were due and never dispatched, and announce them (epic E13). The one
+    #: action whose subject is a silence rather than a failure.
+    WATCH_SCHEDULE = "WATCH_SCHEDULE"
 
 
 class ScheduleKind(StrEnum):

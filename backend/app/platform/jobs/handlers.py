@@ -120,9 +120,22 @@ def notify_deliver(tenant_id: uuid.UUID) -> dict[str, Any]:
     return notifications.handler(tenant_id)
 
 
+def watch_schedule(tenant_id: uuid.UUID) -> dict[str, Any]:
+    """Announce the tenant's jobs that were due and never dispatched (epic E13).
+
+    This is the handler that notices a **silence**: the run did not fail, it did not happen. It reports
+    rather than fails — a watchdog whose status is the alarm would join the loop it exists to break — and
+    the announcement is one message per due instant, through E12.
+    """
+    from app.platform.supervision import service as supervision
+
+    return supervision.watchdog(tenant_id)
+
+
 HANDLERS: dict[str, Callable[[uuid.UUID], dict[str, Any]]] = {
     "CONTROL_RECONCILE": control_reconcile,
     "NOTIFY_DELIVER": notify_deliver,
+    "WATCH_SCHEDULE": watch_schedule,
 }
 
 
@@ -133,4 +146,11 @@ def handler_for(action: str) -> Callable[[uuid.UUID], dict[str, Any]]:
     return handler
 
 
-__all__ = ["HANDLERS", "HandlerFailure", "control_reconcile", "handler_for", "notify_deliver"]
+__all__ = [
+    "HANDLERS",
+    "HandlerFailure",
+    "control_reconcile",
+    "handler_for",
+    "notify_deliver",
+    "watch_schedule",
+]

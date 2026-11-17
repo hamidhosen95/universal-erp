@@ -30,7 +30,7 @@ const check = (name, ok, detail = '') => {
 };
 
 const db = await PGlite.create();
-for (const file of readdirSync(sqlDir).sort()) {
+for (const file of readdirSync(sqlDir).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
   await db.exec(readFileSync(resolve(sqlDir, file), 'utf8'));
 }
 console.log('# applied canonical DDL from backend/sql');
