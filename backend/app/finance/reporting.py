@@ -1390,7 +1390,10 @@ def run_close(
                 )
             )
         else:
-            receivables = ar.reconcile_in_session(session, tenant_id)
+            # Epic E22 / D-83: the close reconciles the **period**, not the present — the same rule the GR/IR
+            # step one line above has followed since E09-6. Without this, a February receipt banked before the
+            # January close failed January's own checklist.
+            receivables = ar.reconcile_in_session(session, tenant_id, as_of=period.ends_on)
             results.append(
                 (
                     "AR_RECONCILED",

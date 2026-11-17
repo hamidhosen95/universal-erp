@@ -29,9 +29,10 @@ import datetime
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.finance import ar
 from app.finance import service as ledger
@@ -966,16 +967,59 @@ def _post_payment(
 # ================================================================ reports
 
 
-def _open_items(session: Session, tenant_id: uuid.UUID) -> list[OpenItem]:
-    rows = session.execute(
-        select(Party.code, Party.name, ApDocument.due_date, ApDocument.open_amount)
-        .join(Party, Party.id == ApDocument.party_id)
-        .where(
-            ApDocument.tenant_id == tenant_id,
-            ApDocument.status == "POSTED",
-            ApDocument.open_amount != ZERO,
+def _allocated_by(as_of: datetime.date) -> ColumnElement[Decimal]:
+    """Everything that has reduced the document by `as_of`, in **ledger sign** (epic E22).
+
+    Two rows can move a document, exactly as `fin.apply_subledger_allocation` does it: an allocation
+    against it (`document_id`), and — for a credit note — the allocations that spend it
+    (`source_document_id`). The allocation carries its accounting date (`allocated_on`), so a report
+    about January is not moved by a receipt banked in March.
+    """
+
+    def total(column) -> ColumnElement[Decimal]:  # type: ignore[no-untyped-def]
+        return (
+            select(func.coalesce(func.sum(ApAllocation.amount), 0))
+            .where(column == ApDocument.id, ApAllocation.allocated_on <= as_of)
+            .correlate(ApDocument)
+            .scalar_subquery()
         )
-    ).all()
+
+    return total(ApAllocation.document_id) + total(ApAllocation.source_document_id)
+
+
+def _open_items(session: Session, tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> list[OpenItem]:
+    """Open bills — as they are now, or as they stood on `as_of` (epic E22, D-83)."""
+    if as_of is None:
+        rows = session.execute(
+            select(Party.code, Party.name, ApDocument.due_date, ApDocument.open_amount)
+            .join(Party, Party.id == ApDocument.party_id)
+            .where(
+                ApDocument.tenant_id == tenant_id,
+                ApDocument.status == "POSTED",
+                ApDocument.open_amount != ZERO,
+            )
+        ).all()
+    else:
+        allocated_by_then = _allocated_by(as_of)
+        # A bill opens **negative** (a payable is a credit) and an allocation moves it toward zero
+        # (`open_amount_at_posting`, restated in SQL — epic E22).
+        signed = case((ApDocument.document_type.in_(BILL_TYPES), -1), else_=1)
+        open_at = (signed * (ApDocument.total_amount - allocated_by_then)).label("open_amount")
+        rows = session.execute(
+            select(
+                Party.code,
+                Party.name,
+                ApDocument.due_date,
+                open_at,
+            )
+            .join(Party, Party.id == ApDocument.party_id)
+            .where(
+                ApDocument.tenant_id == tenant_id,
+                ApDocument.status == "POSTED",
+                ApDocument.document_date <= as_of,
+            )
+        ).all()
+        rows = [row for row in rows if row[3] != ZERO]
     # Aging asks "how much is due", and a payable's open amount is negative, so the item carries
     # its magnitude. The sign is not lost: the reconciliation below sums the same column as it is.
     return [
@@ -989,47 +1033,51 @@ def _open_items(session: Session, tenant_id: uuid.UUID) -> list[OpenItem]:
     ]
 
 
-def reconciliation(tenant_id: uuid.UUID) -> ApReconciliationOut:
-    """The payable subledger and the ledger, computed two ways. A difference refuses the report."""
+def reconciliation(tenant_id: uuid.UUID, *, as_of: datetime.date | None = None) -> ApReconciliationOut:
+    """The payable subledger and the ledger, computed two ways. A difference refuses the report.
+
+    `as_of` compares both sides **at a date** (epic E22, D-83); without it the comparison is the whole book.
+    """
     with tenant_session(tenant_id) as session:
         control = control_of(session, tenant_id)
         account = session.get(Account, control.account_id)
         assert account is not None
 
-        subledger = session.scalar(
-            select(func.coalesce(func.sum(ApDocument.open_amount), 0)).where(
-                ApDocument.tenant_id == tenant_id,
-                ApDocument.status == "POSTED",
-                ApDocument.control_account_id == control.account_id,
+        documents = [
+            ApDocument.tenant_id == tenant_id,
+            ApDocument.status == "POSTED",
+            ApDocument.control_account_id == control.account_id,
+        ]
+        entries = [
+            JournalLine.tenant_id == tenant_id,
+            JournalLine.account_id == control.account_id,
+            JournalEntry.status == "POSTED",
+        ]
+        if as_of is not None:
+            documents.append(ApDocument.document_date <= as_of)
+            entries.append(JournalEntry.entry_date <= as_of)
+
+        if as_of is None:
+            subledger = session.scalar(
+                select(func.coalesce(func.sum(ApDocument.open_amount), 0)).where(*documents)
             )
-        )
-        document_count = session.scalar(
-            select(func.count())
-            .select_from(ApDocument)
-            .where(
-                ApDocument.tenant_id == tenant_id,
-                ApDocument.status == "POSTED",
-                ApDocument.control_account_id == control.account_id,
+            open_count = session.scalar(
+                select(func.count()).select_from(ApDocument).where(*documents, ApDocument.open_amount != ZERO)
             )
-        )
-        open_count = session.scalar(
-            select(func.count())
-            .select_from(ApDocument)
-            .where(
-                ApDocument.tenant_id == tenant_id,
-                ApDocument.status == "POSTED",
-                ApDocument.control_account_id == control.account_id,
-                ApDocument.open_amount != ZERO,
+        else:
+            allocated_by_then = _allocated_by(as_of)
+            signed = case((ApDocument.document_type.in_(BILL_TYPES), -1), else_=1)
+            open_at = (signed * (ApDocument.total_amount - allocated_by_then)).label("open_amount")
+            subledger = session.scalar(select(func.coalesce(func.sum(open_at), 0)).where(*documents))
+            open_count = session.scalar(
+                select(func.count()).select_from(ApDocument).where(*documents, open_at != ZERO)
             )
-        )
+
+        document_count = session.scalar(select(func.count()).select_from(ApDocument).where(*documents))
         ledger_total = session.scalar(
             select(func.coalesce(func.sum(JournalLine.base_debit - JournalLine.base_credit), 0))
             .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
-            .where(
-                JournalLine.tenant_id == tenant_id,
-                JournalLine.account_id == control.account_id,
-                JournalEntry.status == "POSTED",
-            )
+            .where(*entries)
         )
 
         result = reconcile(Decimal(str(subledger)), Decimal(str(ledger_total)))
@@ -1053,7 +1101,8 @@ def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> Ag
     if as_of is None:
         with tenant_session(tenant_id) as session:
             as_of = tenant_business_date(session, tenant_id)
-    check = reconciliation(tenant_id)
+    # Epic E22 / D-83: both sides at the report's own date.
+    check = reconciliation(tenant_id, as_of=as_of)
     result = reconcile(check.subledger_open, check.ledger_balance)
     assert_reconciled(result, what="the payables aging report", code=ErrorCode.FIN_AP_UNRECONCILED)
     with tenant_session(tenant_id) as session:
@@ -1061,7 +1110,7 @@ def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> Ag
         control = control_of(session, tenant_id)
         account = session.get(Account, control.account_id)
         assert account is not None
-        items = _open_items(session, tenant_id)
+        items = _open_items(session, tenant_id, as_of=as_of)
         currency = _functional_currency(session, tenant_id) or ""
 
     rows, totals, grand = age(items, as_of, edges)

@@ -87,7 +87,7 @@ ADRs **30**.
 
 ## Open, unchanged
 
-**D-83** (AR reconciliation all-time), **D-60**, **D-61**, **D-73**, D-66's `/health/scheduler` half, email
-transport unproven — and **E07-8 / `ORG-01`** (multi-company, carrying D-62), which needs an owner decision
+**D-83** (AR reconciliation all-time — **fixed by E22**, `docs/reviews/EPIC_E22.md`), **D-60**, **D-61**,
+**D-73**, D-66's `/health/scheduler` half, email transport unproven — and **E07-8 / `ORG-01`** (multi-company, carrying D-62), which needs an owner decision
 rather than more code. A period **reopen** remains absent by design (ADR-0026 §4, reaffirmed in ADR-0030): the
 correction is a new entry, not a rewritten month.

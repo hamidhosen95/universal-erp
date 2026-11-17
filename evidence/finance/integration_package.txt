@@ -20,4 +20,4 @@ tests/integration/test_package_after_close.py::test_a_package_before_the_closes_
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-========================= 8 passed, 1 warning in 6.92s =========================
+========================= 8 passed, 1 warning in 6.69s =========================

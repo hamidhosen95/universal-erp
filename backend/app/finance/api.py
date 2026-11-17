@@ -897,9 +897,13 @@ def ar_aging(
 )
 def ar_reconciliation(
     principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
+    as_of: Annotated[
+        datetime.date | None, Query(description="compare at this date instead of the whole book")
+    ] = None,
 ) -> ArReconciliationOut:
     assert principal.tenant_id is not None
-    return ar_api.reconciliation(principal.tenant_id)
+    # Epic E22 / D-83: the same date the aging report prints, so the two can be read together.
+    return ar_api.reconciliation(principal.tenant_id, as_of=as_of)
 
 
 # =================================================================== payables (E06)
@@ -1069,9 +1073,12 @@ def ap_aging(
 )
 def ap_reconciliation(
     principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+    as_of: Annotated[
+        datetime.date | None, Query(description="compare at this date instead of the whole book")
+    ] = None,
 ) -> ApReconciliationOut:
     assert principal.tenant_id is not None
-    return ap_api.reconciliation(principal.tenant_id)
+    return ap_api.reconciliation(principal.tenant_id, as_of=as_of)
 
 
 @router.get(

@@ -1,0 +1,154 @@
+# the same seven tests, run against the commit before E22 (9637b66)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## code under test
+9637b66
+Merge pull request #27 from hamidhosen95/arena/2d31a067-universal-erp
+
+============================= test session starts ==============================
+collecting ... collected 7 items
+
+tests/integration/test_aging_as_at_date.py::test_the_receivable_as_it_stood_on_three_dates FAILED [ 14%]
+tests/integration/test_aging_as_at_date.py::test_a_december_receipt_does_not_move_novembers_aging FAILED [ 28%]
+tests/integration/test_aging_as_at_date.py::test_november_closes_although_december_has_already_happened FAILED [ 42%]
+tests/integration/test_aging_as_at_date.py::test_the_whole_book_is_still_the_whole_book PASSED [ 57%]
+tests/integration/test_aging_as_at_date.py::test_the_report_refuses_at_the_date_it_was_asked_about FAILED [ 71%]
+tests/integration/test_aging_as_at_date.py::test_the_payable_as_it_stood_on_two_dates FAILED [ 85%]
+tests/integration/test_aging_as_at_date.py::test_a_december_payment_does_not_move_novembers_payable_aging FAILED [100%]
+
+=================================== FAILURES ===================================
+________________ test_the_receivable_as_it_stood_on_three_dates ________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1e945-96c3-7eae-aa06-c67ad9200ca3'), user_id=UUID('0192f0aa-0000-7000-8000-0000...ntry.post'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1e945-96c3-7eae-aa06-c67ad9200ca3')}
+
+    def test_the_receivable_as_it_stood_on_three_dates(books) -> None:  # type: ignore[no-untyped-def]
+        """10,000 on 27 November, 8,000 on 30 November, 6,000 on 31 December — same book, same report."""
+        _two_months(books)
+    
+>       before_any_receipt = ar.reconciliation(books["tenant"], as_of=NOV_27)
+E       TypeError: reconciliation() got an unexpected keyword argument 'as_of'
+
+tests/integration/test_aging_as_at_date.py:229: TypeError
+____________ test_a_december_receipt_does_not_move_novembers_aging _____________
+
+books = {'actor': Principal(tenant_id=UUID('01a1e945-987d-71e8-8c7e-587674d609c5'), user_id=UUID('0192f0aa-0000-7000-8000-0000...ntry.post'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1e945-987d-71e8-8c7e-587674d609c5')}
+
+    def test_a_december_receipt_does_not_move_novembers_aging(books) -> None:  # type: ignore[no-untyped-def]
+        """D-83. The aging report used to sum *today's* open amounts and date them yesterday."""
+        _two_months(books)
+    
+        november = ar.aging_report(books["tenant"], NOV_30)
+        assert november.as_of == NOV_30
+>       assert november.grand_total == D("8000")
+E       AssertionError: assert Decimal('6000.0000') == Decimal('8000')
+E        +  where Decimal('6000.0000') = AgingReportOut(as_of=datetime.date(2026, 11, 30), currency='BDT', control_account_code='1200', edges=[0, 31, 61, 91], buckets=[AgingBucketOut(index=0, label='0–30', from_days=0, to_days=30), AgingBucketOut(index=1, label='31–60', from_days=31, to_days=60), AgingBucketOut(index=2, label='61–90', from_days=61, to_days=90), AgingBucketOut(index=3, label='91+', from_days=91, to_days=None)], rows=[AgingRowOut(party_code='CUST-1', party_name='Acme Customer', buckets=[Decimal('6000.0000'), Decimal('0'), Decimal('0'), Decimal('0')], total=Decimal('6000.0000'))], totals=[Decimal('6000.0000'), Decimal('0'), Decimal('0'), Decimal('0')], grand_total=Decimal('6000.0000')).grand_total
+E        +  and   Decimal('8000') = D('8000')
+
+tests/integration/test_aging_as_at_date.py:254: AssertionError
+_________ test_november_closes_although_december_has_already_happened __________
+
+books = {'actor': Principal(tenant_id=UUID('01a1e945-9a2e-792b-821c-806be82f60a1'), user_id=UUID('0192f0aa-0000-7000-8000-0000...ntry.post'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1e945-9a2e-792b-821c-806be82f60a1')}
+
+    def test_november_closes_although_december_has_already_happened(books) -> None:  # type: ignore[no-untyped-def]
+        """Before E22 this close **failed**: it compared November's documents with December's ledger."""
+        _two_months(books)
+    
+        period = next(p for p in fin.list_periods(books["tenant"]) if p.code == "2026-11")
+        run = reporting.run_close(books["tenant"], period.id, actor=books["actor"])
+        steps = {step.code: step for step in run.steps}
+    
+        assert steps["AR_RECONCILED"].status == "PASSED"
+>       assert "8000" in (steps["AR_RECONCILED"].detail or "")
+E       AssertionError: assert '8000' in (('ledger 6000.0000 against a subledger of 6000.0000 (2 open document(s), difference 0.0000)'))
+E        +  where 'ledger 6000.0000 against a subledger of 6000.0000 (2 open document(s), difference 0.0000)' = CloseStepRead(code='AR_RECONCILED', status='PASSED', detail='ledger 6000.0000 against a subledger of 6000.0000 (2 open document(s), difference 0.0000)', checked_at=datetime.datetime(2026, 11, 17, 11, 30, 15, 549361, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC'))).detail
+
+tests/integration/test_aging_as_at_date.py:280: AssertionError
+____________ test_the_report_refuses_at_the_date_it_was_asked_about ____________
+
+books = {'actor': Principal(tenant_id=UUID('01a1e945-9d21-71e4-9609-d877c917ab2a'), user_id=UUID('0192f0aa-0000-7000-8000-0000...ntry.post'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1e945-9d21-71e4-9609-d877c917ab2a')}
+
+    def test_the_report_refuses_at_the_date_it_was_asked_about(books) -> None:  # type: ignore[no-untyped-def]
+        """A manual line in December is invisible to November — and December's report still refuses it."""
+        _two_months(books)
+        fin.post_entry(
+            books["tenant"],
+            JournalEntryCreate(
+                entry_date=DEC_3,
+                currency="BDT",
+                description="someone posted straight to the receivables control",
+                lines=[
+                    JournalLineIn(account_code="1200", debit=D("400")),
+                    JournalLineIn(account_code="4000", credit=D("400")),
+                ],
+            ),
+            actor=books["actor"],
+        )
+    
+>       assert ar.aging_report(books["tenant"], NOV_30).grand_total == D("8000")  # unaffected
+
+tests/integration/test_aging_as_at_date.py:317: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+app/finance/ar.py:1088: in aging_report
+    assert_reconciled(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+result = Reconciliation(subledger=Decimal('6000.0000'), ledger=Decimal('6400.0000'))
+
+    def assert_reconciled(
+        result: Reconciliation,
+        *,
+        what: str,
+        code: ErrorCode = None,  # type: ignore[assignment]
+    ) -> Reconciliation:
+        """A difference is a refusal: the report is withheld rather than printed with a footnote."""
+        if not result.reconciled:
+>           raise AppError(
+                code or ErrorCode.FIN_AR_UNRECONCILED,
+                f"{what}: the subledger says {result.subledger} and the ledger says {result.ledger}"
+                f" (difference {result.difference})",
+                extra={"subledger": str(result.subledger), "ledger": str(result.ledger)},
+            )
+E           app.platform.errors.AppError: FIN-AR-UNRECONCILED: aging report as at 2026-11-30 cannot be issued for control account 1200: the subledger says 6000.0000 and the ledger says 6400.0000 (difference -400.0000)
+
+app/finance/subledger.py:176: AppError
+__________________ test_the_payable_as_it_stood_on_two_dates ___________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1e945-9eba-7475-a2c5-e7e1b968f339'), user_id=UUID('0192f0aa-0000-7000-8000-0000...ntry.post'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1e945-9eba-7475-a2c5-e7e1b968f339')}
+
+    def test_the_payable_as_it_stood_on_two_dates(books) -> None:  # type: ignore[no-untyped-def]
+        """Payables are negative in ledger sign, so the date-aware sum is not a copy of the receivable one."""
+        _two_months(books)
+    
+>       at_november_end = ap.reconciliation(books["tenant"], as_of=NOV_30)
+E       TypeError: reconciliation() got an unexpected keyword argument 'as_of'
+
+tests/integration/test_aging_as_at_date.py:329: TypeError
+________ test_a_december_payment_does_not_move_novembers_payable_aging _________
+
+books = {'actor': Principal(tenant_id=UUID('01a1e945-a003-7cac-97b2-2ff6004d7058'), user_id=UUID('0192f0aa-0000-7000-8000-0000...ntry.post'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1e945-a003-7cac-97b2-2ff6004d7058')}
+
+    def test_a_december_payment_does_not_move_novembers_payable_aging(books) -> None:  # type: ignore[no-untyped-def]
+        _two_months(books)
+    
+        november = ap.aging_report(books["tenant"], NOV_30)
+>       assert november.grand_total == D("3000")  # the aging prints payables as positive amounts due
+E       AssertionError: assert Decimal('2000.0000') == Decimal('3000')
+E        +  where Decimal('2000.0000') = AgingReportOut(as_of=datetime.date(2026, 11, 30), currency='BDT', control_account_code='2000', edges=[0, 31, 61, 91], buckets=[AgingBucketOut(index=0, label='0–30', from_days=0, to_days=30), AgingBucketOut(index=1, label='31–60', from_days=31, to_days=60), AgingBucketOut(index=2, label='61–90', from_days=61, to_days=90), AgingBucketOut(index=3, label='91+', from_days=91, to_days=None)], rows=[AgingRowOut(party_code='SUPP-1', party_name='Acme Supplier', buckets=[Decimal('2000.0000'), Decimal('0'), Decimal('0'), Decimal('0')], total=Decimal('2000.0000'))], totals=[Decimal('2000.0000'), Decimal('0'), Decimal('0'), Decimal('0')], grand_total=Decimal('2000.0000')).grand_total
+E        +  and   Decimal('3000') = D('3000')
+
+tests/integration/test_aging_as_at_date.py:348: AssertionError
+=============================== warnings summary ===============================
+../../../home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/integration/test_aging_as_at_date.py::test_the_receivable_as_it_stood_on_three_dates
+FAILED tests/integration/test_aging_as_at_date.py::test_a_december_receipt_does_not_move_novembers_aging
+FAILED tests/integration/test_aging_as_at_date.py::test_november_closes_although_december_has_already_happened
+FAILED tests/integration/test_aging_as_at_date.py::test_the_report_refuses_at_the_date_it_was_asked_about
+FAILED tests/integration/test_aging_as_at_date.py::test_the_payable_as_it_stood_on_two_dates
+FAILED tests/integration/test_aging_as_at_date.py::test_a_december_payment_does_not_move_novembers_payable_aging
+==================== 6 failed, 1 passed, 1 warning in 3.27s ====================

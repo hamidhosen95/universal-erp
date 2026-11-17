@@ -21,4 +21,4 @@ tests/integration/test_locked_reversal.py::test_a_draft_cannot_be_reversed PASSE
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-========================= 9 passed, 1 warning in 2.23s =========================
+========================= 9 passed, 1 warning in 1.95s =========================
