@@ -707,3 +707,48 @@ before its twelve transfers, reaching E16's figures to the paisa: 2026 result **
 refuses. Raw output: `evidence/finance/integration_period_boundaries.txt`,
 `evidence/finance/ledger_negative_controls.txt`, `evidence/finance/migration_0015.txt`. See ADR-0026 and
 `docs/reviews/EPIC_E17.md`.
+
+## 24. The package a client receives (epic E18, 18 November 2026)
+
+`GET /finance/statements/package` returns the four statements and the note set — the one surface that leaves
+the building. It has existed since E04d; E18 assembled it for a **closed** year and read it back, and found
+the same defect family E16 found, one layer down.
+
+**D-85 — the schedule counted the transfer.** The notes have their own aggregation of `fin.journal_line`
+(`_LEDGER_SQL`), independent of the statement engine on purpose: a disagreement between the two is then
+*detectable* rather than invisible. That query summed every posted line in the range, and a closing entry is
+a posted line — so after a close a revenue schedule read **0** against a statement that read **5,000**, the
+tie-out fired correctly, and the **whole package was withheld**, on exactly the occasion a year-end set is
+asked for.
+
+The rule is ADR-0025's, applied to the second implementation of "sum the posted lines": a profit-and-loss
+account's **range** is its trading, a balance-sheet account's **cumulative** figure includes every closing
+entry (retained earnings *is* their accumulation):
+
+```sql
+SUM(l.base_debit) FILTER (
+    WHERE e.entry_date BETWEEN :start_date AND :end_date
+      AND (a.account_type NOT IN ('INCOME','EXPENSE') OR e.source_type <> 'CLOSING'))
+```
+
+**The set must agree with itself.** Every component already validated itself — the sheet balances, the cash
+flow reconciles to the cash accounts, the equity statement reconciles to the ledger, every schedule ties to
+its caption — and nothing compared one statement with another, which is exactly how a D-77-shaped package
+(income statement nil beside a balance sheet holding the year's profit) could have shipped. Two named checks
+now do it, in the close's and the trace's vocabulary:
+
+| Check | Compares | Catches |
+|---|---|---|
+| `RESULT_TIES` | income statement `net_result` ↔ equity `result_for_period` | a statement computing the result over another range or under another rule |
+| `SHEET_TIES` | the balance sheet's presented result ↔ equity `unclosed_result_at_end` | the result presented twice, nowhere, or a transfer on one side only |
+
+They are **returned in the package** when it passes, and a `FAILED` one withholds the set with
+`FIN-PACKAGE-UNRECONCILED` (422) — the opposite of the trace's report-don't-raise rule, because a trace is a
+diagnostic and a package is the deliverable. The package also accepts `prior_start`/`prior_end`, so an
+annual set carries the prior-year column computed by the same engine under the same exclusion rule.
+
+The proof is `backend/tests/integration/test_package_after_close.py` (8 tests) and
+`backend/tests/unit/test_package_checks.py` (5), against the E16/E17 oracle read as a written set: revenue
+**120,000**, expense **60,000**, result **60,000**, prior **6,000**, retained earnings **66,000** = bank,
+cash flow reconciled, every note **tied after the closes**, coverage complete. Raw output:
+`evidence/finance/integration_package.txt`. See ADR-0027 and `docs/reviews/EPIC_E18.md`.

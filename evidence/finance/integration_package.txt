@@ -1,0 +1,23 @@
+# the set a client receives: the package assembled for a closed year (epic E18)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 8 items
+
+tests/integration/test_package_after_close.py::test_the_year_end_package_can_be_produced_after_the_year_is_closed PASSED [ 12%]
+tests/integration/test_package_after_close.py::test_the_notes_tie_after_the_closes PASSED [ 25%]
+tests/integration/test_package_after_close.py::test_the_package_reports_the_year_e16_proved PASSED [ 37%]
+tests/integration/test_package_after_close.py::test_the_package_checks_itself PASSED [ 50%]
+tests/integration/test_package_after_close.py::test_an_open_month_presents_its_result_once PASSED [ 62%]
+tests/integration/test_package_after_close.py::test_a_package_whose_statements_disagree_is_withheld PASSED [ 75%]
+tests/integration/test_package_after_close.py::test_a_sheet_that_presents_the_result_twice_is_withheld PASSED [ 87%]
+tests/integration/test_package_after_close.py::test_a_package_before_the_closes_says_the_same_thing_about_the_trading PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================= 8 passed, 1 warning in 6.41s =========================

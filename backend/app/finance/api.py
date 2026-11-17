@@ -587,9 +587,18 @@ def statement_package(
     start: Annotated[datetime.date, Query()],
     end: Annotated[datetime.date, Query()],
     as_of: Annotated[datetime.date | None, Query()] = None,
+    prior_start: Annotated[datetime.date | None, Query()] = None,
+    prior_end: Annotated[datetime.date | None, Query()] = None,
 ) -> StatementPackageOut:
     assert principal.tenant_id is not None
-    return notes_api.statement_package(principal.tenant_id, start=start, end=end, as_of=as_of)
+    return notes_api.statement_package(
+        principal.tenant_id,
+        start=start,
+        end=end,
+        as_of=as_of,
+        prior_start=prior_start,
+        prior_end=prior_end,
+    )
 
 
 # ------------------------------------------------------------------ close & imports
