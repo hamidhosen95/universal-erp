@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from app.finance import ap as ap_api
 from app.finance import ar as ar_api
 from app.finance import notes as notes_api
-from app.finance import reporting, service
+from app.finance import reporting, service, trace as trace_api
 from app.finance.schemas import (
     AccountCreate,
     ApAllocationCreate,
@@ -65,6 +65,7 @@ from app.finance.schemas import (
     SectionRead,
     SectionUpdate,
     StatementOut,
+    TraceOut,
     StatementPackageOut,
     TrialBalance,
 )
@@ -482,6 +483,24 @@ def cash_flow_statement(
     assert principal.tenant_id is not None
     statement = reporting.cash_flow_statement(principal.tenant_id, start=start, end=end)
     return notes_api.annotate_cash_flow(principal.tenant_id, statement)
+
+
+@router.get(
+    "/entries/{entry_id}/trace",
+    response_model=TraceOut,
+    summary="Where one entry came from, and the checks that tie it to its source (provenance)",
+)
+def trace_entry(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    entry_id: uuid.UUID,
+) -> TraceOut:
+    """A trace is a read: it resolves the entry's source and re-asserts the ties at read time.
+
+    The document detail is withheld — never silently emptied — when the caller does not hold the
+    permission that owns that module (ADR-0024).
+    """
+    assert principal.tenant_id is not None
+    return trace_api.trace(principal.tenant_id, entry_id, principal=principal)
 
 
 @router.get(

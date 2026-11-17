@@ -27,6 +27,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0021](ADR-0021-notification-semantics.md) | Notification semantics: a message is a fact, a channel is a job, a recipient is a permission | ACCEPTED | **Yes** (`platform.notification.monitor` is human-only) |
 | [0022](ADR-0022-supervision.md) | Supervision: silence needs two instruments, and the fleet is not tenant data | ACCEPTED | No |
 | [0023](ADR-0023-receivables-close.md) | The close reconciles both sides of the ledger | ACCEPTED | No |
+| [0024](ADR-0024-provenance.md) | Provenance: a trace is a checklist for one entry, and never reads around a permission | ACCEPTED | No |
 
 ## Status vocabulary
 

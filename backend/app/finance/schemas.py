@@ -165,6 +165,95 @@ class JournalLineRead(BaseModel):
     memo: str | None
 
 
+class TraceCheckOut(BaseModel):
+    """One tie, in the close's vocabulary: named, PASSED/FAILED/SKIPPED, with the numbers compared."""
+
+    code: str
+    status: str
+    detail: str
+
+
+class TraceEntryOut(BaseModel):
+    """The ledger fact being traced."""
+
+    id: uuid.UUID
+    entry_no: int
+    entry_date: datetime.date
+    status: str
+    currency: str
+    description: str
+    source_type: str
+    source_id: str | None
+    reversal_of_id: uuid.UUID | None
+    closes_period_id: uuid.UUID | None
+
+
+class TraceLineOut(BaseModel):
+    """One line, with the statement section it lands in — the proof the number appears somewhere."""
+
+    account_id: uuid.UUID
+    account_code: str
+    account_name: str
+    debit: Decimal
+    credit: Decimal
+    base_debit: Decimal
+    base_credit: Decimal
+    section_code: str | None
+    memo: str | None
+
+
+class TraceReferenceOut(BaseModel):
+    """What the entry names, in words rather than a UUID."""
+
+    kind: str
+    reference: str | None = None
+    date: str | None = None
+
+
+class TraceDocumentOut(BaseModel):
+    """The document detail — present only when the caller may read that module (ADR-0024 §3)."""
+
+    no: str
+    type: str | None = None
+    party_code: str | None = None
+    party_name: str | None = None
+    document_date: str | None = None
+    due_date: str | None = None
+    total_amount: Decimal | None = None
+    open_amount: Decimal | None = None
+    status: str | None = None
+    order_no: str | None = None
+    value: Decimal | None = None
+
+
+class TraceAllocationOut(BaseModel):
+    kind: str
+    amount: Decimal | None
+    allocated_on: str
+    reference: str | None
+
+
+class TraceOriginOut(BaseModel):
+    """What produced the entry, and whether the caller may see the document behind it."""
+
+    kind: str
+    reference: TraceReferenceOut | None = None
+    document: TraceDocumentOut | None = None
+    allocation: TraceAllocationOut | None = None
+    total_amount: Decimal | None = None
+    withheld: bool = False
+    permission: str | None = None
+
+
+class TraceOut(BaseModel):
+    """One entry, its lines, its origin, and the four checks that tie them together (epic E15)."""
+
+    entry: TraceEntryOut
+    lines: list[TraceLineOut]
+    origin: TraceOriginOut
+    checks: list[TraceCheckOut]
+
+
 class JournalEntryRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
