@@ -37,7 +37,7 @@ const check = (name, ok, detail = '') => {
 };
 
 const db = await PGlite.create();
-for (const file of readdirSync(sqlDir).sort()) {
+for (const file of readdirSync(sqlDir).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
   await db.exec(readFileSync(resolve(sqlDir, file), 'utf8'));
 }
 console.log('# applied canonical DDL from backend/sql');
@@ -101,10 +101,15 @@ const tables = (
       where n.nspname='platform' and c.relkind='r' order by 1`,
   )
 ).rows;
-// Two tables are reference data rather than tenant data: the permission catalogue and the wording of
-// the messages. Neither has a `tenant_id` to scope by, and both are things a reader needs in order to
-// know what a tenant row means. Everything else must be scoped.
-const globalReference = new Set(['permission', 'notification_template']);
+// Three tables are not tenant data, and they are two different cases:
+//
+//   * the **reference** tables — the permission catalogue and the wording of the messages — which a
+//     reader needs in order to know what a tenant row means, and which have no `tenant_id` to scope by;
+//   * the **fleet** (epic E13) — a runner serves every tenant, so scoping its row to one would be a lie
+//     in every query that read it, and the row carries nothing about a tenant.
+//
+// Everything else must be scoped, and this list is the only place the exception is allowed to exist.
+const globalReference = new Set(['permission', 'notification_template', 'runner']);
 for (const t of tables) {
   if (globalReference.has(t.relname)) {
     check(

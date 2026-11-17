@@ -25,6 +25,7 @@ PASS  RLS enabled on platform.role
 PASS  RLS forced on platform.role
 PASS  RLS enabled on platform.role_permission
 PASS  RLS forced on platform.role_permission
+PASS  platform.runner is global reference data (no RLS by design)
 PASS  RLS enabled on platform.tenant
 PASS  RLS forced on platform.tenant
 PASS  RLS enabled on platform.tenant_setting

@@ -43,7 +43,7 @@ const check = (name, ok, detail = '') => {
 };
 
 const db = await PGlite.create();
-for (const file of readdirSync(sqlDir).sort()) {
+for (const file of readdirSync(sqlDir).sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))) {
   await db.exec(readFileSync(resolve(sqlDir, file), 'utf8'));
 }
 console.log('# applied canonical DDL from backend/sql');
@@ -543,8 +543,11 @@ await expectValue(
 );
 await expectValue(
   'the wording is seeded, global and readable',
-  'select count(*)::int as n from platform.notification_template where locale = $1',
+  `select count(*)::int as n from platform.notification_template
+    where locale = $1 and code in ('JOB_FAILED', 'JOB_DEAD')`,
   ['en'],
+  // Two codes, not two rows: E13 added a third template, and a harness that counted rows would have
+  // failed on an epic that added wording rather than on a defect.
   (v) => v.n === 2,
 );
 await asActor(A, PERSON_A, async () => {

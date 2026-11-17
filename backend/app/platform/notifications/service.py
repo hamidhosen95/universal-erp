@@ -170,6 +170,24 @@ def _template(session: Session, code: str, locale: str) -> Template:
     )
 
 
+def exists(tenant_id: uuid.UUID, dedupe_key: str) -> bool:
+    """Has this fact already been announced? A read, for callers that report what they did.
+
+    Creation is idempotent by itself (`create` returns the message that exists), so this is not what
+    makes a repeat safe — the unique index is. It exists so that a watchdog can say *how many* alarms it
+    raised rather than how many it found, which is the difference between a report and a reassurance.
+    """
+    with tenant_session(tenant_id) as session:
+        return (
+            session.scalar(
+                select(Notification.id).where(
+                    Notification.tenant_id == tenant_id, Notification.dedupe_key == dedupe_key
+                )
+            )
+            is not None
+        )
+
+
 def create(
     session: Session,
     *,
@@ -608,6 +626,7 @@ __all__ = [
     "DEFAULT_MAX_ATTEMPTS",
     "EMAIL",
     "FAILED",
+    "exists",
     "IN_APP",
     "PENDING",
     "SENT",

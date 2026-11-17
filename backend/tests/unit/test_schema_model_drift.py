@@ -56,6 +56,26 @@ from app.procurement.models import (
 )
 
 DDL = "\n".join(p.read_text(encoding="utf-8") for p in sql_files())
+
+
+def test_sql_files_are_ordered_by_the_number_in_their_prefix() -> None:
+    """The prefix is a number, not a string (defect D-71).
+
+    Lexical order worked for `00`–`99` and broke at the sixteenth file: `100_supervision.sql` sorts
+    *before* `10_platform_tenancy.sql`, so a fresh database would apply the last file second. The
+    ordering is asserted here because it is invisible in a database that already has the schema.
+    """
+    files = sql_files()
+    prefixes = [int(p.name.partition("_")[0]) for p in files]
+
+    assert prefixes == sorted(prefixes), [p.name for p in files]
+    assert len(set(prefixes)) == len(prefixes), "two files share a prefix"
+    # Gaps are fine (`00`, then `10`); a duplicate would make the order depend on the filename.
+
+    names = [p.name for p in files]
+    assert names.index("99_notifications.sql") < names.index("100_supervision.sql")
+
+
 NORMALISED = re.sub(r"\s+", " ", DDL)
 TABLE_BLOCK = re.compile(
     r"CREATE TABLE IF NOT EXISTS (?P<schema>platform|fin|prc)\.(?P<table>\w+)\s*\((?P<body>.*?)\n\);",
@@ -167,12 +187,21 @@ def test_every_tenant_table_is_protected_by_rls() -> None:
     """Deny-by-default rule: a new tenant table without ENABLE + FORCE + policy is a defect."""
     tables = sorted(BLOCKS)
     assert tables, "no platform tables found in backend/sql"
-    # The two tables that are not tenant data: the permission catalogue and the wording of the
-    # messages. Both are shipped by this build, both are reference data a reader needs before it knows
-    # which tenant it is in, and neither has a `tenant_id` to scope by. Everything else is scoped.
-    global_reference = {("platform", "permission"), ("platform", "notification_template")}
+    # Three tables are not tenant data, for two different reasons.
+    #
+    # `platform.permission` and `platform.notification_template` are **reference data**: shipped by this
+    # build, needed by a reader before it knows which tenant it is in, and with no `tenant_id` to scope
+    # by. `platform.runner` (epic E13) is **operational data with no owner**: a runner serves every
+    # tenant, so scoping its row to one would be a lie in every query that read it, and the row carries
+    # nothing about a tenant — an id, a hostname, two counters and two timestamps. ADR-0022 §4 argues
+    # the difference; this list is where the argument has to hold in code.
+    unscoped = {
+        ("platform", "permission"),
+        ("platform", "notification_template"),
+        ("platform", "runner"),
+    }
     for schema, table in tables:
-        if (schema, table) in global_reference:
+        if (schema, table) in unscoped:
             continue
         assert f"ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY;" in NORMALISED, table
         assert f"ALTER TABLE {schema}.{table} FORCE ROW LEVEL SECURITY;" in NORMALISED, table

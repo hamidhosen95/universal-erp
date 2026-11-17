@@ -60,6 +60,13 @@ class Settings(BaseSettings):
     smtp_password: str | None = None
     smtp_starttls: bool = True
     smtp_timeout_seconds: float = 10.0
+    #: How long the fleet may be silent before `GET /health/scheduler` calls it stale (epic E13). Five
+    #: pass intervals of the shipped CLI with a wide margin: this is the point at which silence is a
+    #: fact, not a heartbeat interval.
+    runner_stale_seconds: int = 300
+    #: How late a job may be before the watchdog calls it overdue. A job ten seconds late is a normal
+    #: scheduler; an alarm that fires on normal is an alarm that gets filtered.
+    schedule_grace_seconds: int = 900
 
     @field_validator("allow_dev_tenant_header")
     @classmethod

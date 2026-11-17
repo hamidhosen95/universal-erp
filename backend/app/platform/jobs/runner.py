@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import socket
 import sys
 import time
 import traceback
@@ -39,6 +40,7 @@ from app.platform.errors import AppError
 from app.platform.jobs import cron as cronmod
 from app.platform.jobs import service
 from app.platform.jobs.handlers import HANDLERS, HandlerFailure
+from app.platform.supervision import service as supervision
 
 
 def _now() -> datetime.datetime:
@@ -144,10 +146,17 @@ def run_one(tenant_id: uuid.UUID, run_id: uuid.UUID, *, runner_id: str, now: dat
 
 
 def pass_once(*, runner_id: str, limit: int = 20) -> dict[str, int]:
-    """One pass over every tenant with work. Dispatching comes first, so a due job runs in this pass."""
+    """One pass over every tenant with work. Dispatching comes first, so a due job runs in this pass.
+
+    The pass records a **beat before it looks for work** (epic E13). A beat only on work would make a
+    quiet night indistinguishable from a stopped runner, which is precisely the confusion
+    `GET /health/scheduler` exists to end — so the beat comes first, and it carries how many passes this
+    process has made and how many runs it started.
+    """
     now = _now()
     outcomes: dict[str, int] = {}
     work = tenants_with_work(now)
+    started = 0
     for tenant_id in work:
         # A due job becomes a pending run; the insert is what claims the instant, so two runners cannot
         # both create it (see `service.dispatch_due`).
@@ -156,6 +165,8 @@ def pass_once(*, runner_id: str, limit: int = 20) -> dict[str, int]:
         for run_id in run_ids[:limit]:
             status = run_one(tenant_id, run_id, runner_id=runner_id, now=now)
             outcomes[status] = outcomes.get(status, 0) + 1
+            started += 1
+    supervision.record_beat(runner_id, hostname=socket.gethostname(), runs_started=started, now=now)
     return outcomes
 
 

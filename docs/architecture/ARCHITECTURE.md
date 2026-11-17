@@ -38,7 +38,7 @@ Dependencies point **downward only**. L3 modules may call L2 engines; L2 may cal
 | `web` | Next.js (server components for shell, client for interactive grids) | Horizontal, stateless |
 | `api` | FastAPI application, all modules, synchronous request path | Horizontal, stateless; transaction-scoped DB pooling |
 | `worker` | Outbox relay, scheduled jobs, imports, report rendering, notification sweeps, valuation runs | Horizontal; job locks prevent double-execution |
-| `scheduler` | Cron/interval dispatch and job execution (`python -m app.platform.jobs.runner`) | Horizontal; the active-run index is the lock, so no leader election is needed (ADR-0020) |
+| `scheduler` | Cron/interval dispatch and job execution (`python -m app.platform.jobs.runner`); each pass records a **fleet beat** in `platform.runner` | Horizontal; the active-run index is the lock, so no leader election is needed (ADR-0020). Liveness is read from **outside** the fleet — `GET /health/scheduler` answers `ok`/`stale`/`never` with no credentials — because a watchdog that runs on what it watches cannot report that it has stopped (ADR-0022) |
 | `db` | PostgreSQL 16+ primary + replica(s) | Vertical + read replicas |
 | `cache` | Valkey | Horizontal |
 | `objects` | S3-compatible (SeaweedFS/Ceph/managed) | Horizontal |

@@ -28,6 +28,9 @@ class TemplateCode(StrEnum):
 
     JOB_FAILED = "JOB_FAILED"
     JOB_DEAD = "JOB_DEAD"
+    #: A job passed its due time and was never dispatched (epic E13). This is the one message about a
+    #: *silence*: the run did not fail, it did not happen.
+    SCHEDULE_OVERDUE = "SCHEDULE_OVERDUE"
 
 
 class TemplateError(Exception):
@@ -74,6 +77,19 @@ TEMPLATES: tuple[Template, ...] = (
             "is on the run; this message deliberately carries no amounts."
         ),
         description="A job run exhausted its attempts and is in the dead-letter queue",
+    ),
+    Template(
+        code=TemplateCode.SCHEDULE_OVERDUE,
+        locale="en",
+        severity=Severity.WARNING,
+        subject="Scheduled job {job_code} was due {due_at} and has not run",
+        body=(
+            "The job {job_code} was due at {due_at}, has been overdue for {overdue_minutes} minutes "
+            "and has no run in flight, so it is not merely late — it has not been dispatched. Nobody "
+            "will fix this by waiting: check that a runner is alive (GET /health/scheduler) and that "
+            "this job is still active. Its last run was {last_run_at}."
+        ),
+        description=("A job passed its due time and was never dispatched — the runner may have stopped"),
     ),
 )
 

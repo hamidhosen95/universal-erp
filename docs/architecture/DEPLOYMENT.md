@@ -109,7 +109,10 @@ Deployment is only ever from a tagged artefact with an evidence bundle present; 
 
 ## 7. Observability and operations
 
-**Monitors that matter** (business-level, alongside technical golden signals): posting error rate by code; reconciliation difference count (must be 0); sequence gap count; outbox lag; failed jobs in DLQ; blocked statutory outputs; licence days-to-expiry; backup age; restore-drill age; per-tenant storage and AI usage.
+**Monitors that matter** (business-level, alongside technical golden signals): posting error rate by code; reconciliation difference count (must be 0); sequence gap count; outbox lag; failed jobs in DLQ; **scheduler liveness** (`/health/scheduler`); blocked statutory outputs; licence days-to-expiry; backup age; restore-drill age; per-tenant storage and AI usage.
+
+
+**The scheduler probe.** `GET /health/scheduler` is the monitor's probe for *"is anything running?"*: unauthenticated by design (a monitor with a credential is a monitor that will one day be stopped by a rotated secret), **200** when the newest fleet beat is inside `ERP_RUNNER_STALE_SECONDS` (default 300) and **503** otherwise — so a probe that reads only the status code works. The body says `ok`, `stale` or `never`; alert on `stale` (a fleet that went quiet) differently from `never` (a deployment that never started a runner), because they need different people. Two probes are worth configuring: this one, and the count of `DEAD` runs (`GET /platform/runners` is for humans, not for probes). A route nobody configured is the same as no route — `D-66` is closed in code only once a deployment calls it (E24).
 
 **Runbooks required before v1.0** (each with steps, verification and rollback): install, upgrade, rollback, backup/restore, tenant provisioning, tenant suspension, licence renewal, incident response, data-export request, certificate rotation, migration wave halt, reconciliation breach, sequence gap investigation.
 

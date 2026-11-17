@@ -22,4 +22,4 @@ tests/integration/test_analytics_and_drilldown.py::test_drilldown_refuses_an_inv
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 11 passed, 1 warning in 2.72s =========================
+======================== 11 passed, 1 warning in 2.78s =========================
