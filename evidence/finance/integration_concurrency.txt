@@ -1,0 +1,23 @@
+# two writers, one ledger: the sequence, the lock and the close (epic E19)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 8 items
+
+tests/integration/test_concurrency.py::test_entry_numbers_are_unique_and_gapless_under_contention PASSED [ 12%]
+tests/integration/test_concurrency.py::test_only_one_writer_can_declare_the_same_period PASSED [ 25%]
+tests/integration/test_concurrency.py::test_a_posting_cannot_land_between_the_checklist_and_the_lock PASSED [ 37%]
+tests/integration/test_concurrency.py::test_the_close_waits_for_a_posting_that_is_already_in_flight PASSED [ 50%]
+tests/integration/test_concurrency.py::test_a_posting_blocks_while_the_period_row_is_held PASSED [ 62%]
+tests/integration/test_concurrency.py::test_two_writers_with_one_idempotency_key_post_one_entry PASSED [ 75%]
+tests/integration/test_concurrency.py::test_two_tenants_post_at_once_and_see_only_their_own PASSED [ 87%]
+tests/integration/test_concurrency.py::test_the_close_reports_its_steps_in_the_checklist_s_order PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================= 8 passed, 1 warning in 2.66s =========================
