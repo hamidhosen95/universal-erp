@@ -415,6 +415,7 @@ This document is the design. What exists in code today is the **spine described 
 | §11 immutability and correction | **Implemented** — reversal only, no edits, no deletes, no `DELETE` grant | `reverse_entry`, `fin.guard_*_immutable` |
 | §12 error and exception handling | **Implemented** — 6 documented `FIN-*` codes mapped to 4xx problem+json, drift-tested against the DDL | `platform/errors.py`, `tests/unit/test_finance_contracts.py` |
 | §13 performance and scale | **Not measured** — sequential suite only, no partition yet | — |
+| Provenance (epic E15) | **Implemented as one route**: `GET /finance/entries/{id}/trace` resolves an entry's source across modules and re-asserts four ties — the entry balances, the source exists, the document and the control line agree, and every line is classified into a statement. Document detail requires the module's own permission; the ledger and the checks never do (ADR-0024) | `finance.trace.trace` |
 | §14 test obligations | **Partly** — balance, immutability, tenancy, decimals, idempotency are asserted; concurrency (§14.9) is not | `evidence/finance/` |
 | §15 open questions for the reviewer | **Still open** — nothing has been assumed in code | owner decision 1, `docs/reviews/EPIC_E04.md` |
 

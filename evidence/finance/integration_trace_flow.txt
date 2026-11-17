@@ -1,0 +1,30 @@
+# provenance: where an entry came from, across modules (epic E15)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 15 items
+
+tests/integration/test_trace_flow.py::test_an_invoice_traces_to_itself_and_the_control_account_ties PASSED [  6%]
+tests/integration/test_trace_flow.py::test_a_receipt_traces_to_the_allocation_and_the_document_beneath_it PASSED [ 13%]
+tests/integration/test_trace_flow.py::test_a_bill_and_a_payment_trace_the_same_way PASSED [ 20%]
+tests/integration/test_trace_flow.py::test_a_goods_receipt_traces_to_the_order_and_ties_at_the_order_price PASSED [ 26%]
+tests/integration/test_trace_flow.py::test_a_manual_entry_is_skipped_not_passed PASSED [ 33%]
+tests/integration/test_trace_flow.py::test_a_reversal_names_the_entry_it_reverses PASSED [ 40%]
+tests/integration/test_trace_flow.py::test_an_opening_import_traces_to_its_batch PASSED [ 46%]
+tests/integration/test_trace_flow.py::test_a_closing_entry_traces_to_the_period_it_closes PASSED [ 53%]
+tests/integration/test_trace_flow.py::test_an_entry_that_names_a_source_that_does_not_exist_reports_it PASSED [ 60%]
+tests/integration/test_trace_flow.py::test_a_malformed_source_id_is_reported_rather_than_crashing PASSED [ 66%]
+tests/integration/test_trace_flow.py::test_an_unmapped_account_fails_the_mapping_check_and_names_itself PASSED [ 73%]
+tests/integration/test_trace_flow.py::test_a_doctored_unbalanced_entry_fails_the_first_check PASSED [ 80%]
+tests/integration/test_trace_flow.py::test_a_reader_without_the_module_permission_sees_the_chain_and_not_the_document PASSED [ 86%]
+tests/integration/test_trace_flow.py::test_another_tenants_entry_is_not_found_and_not_confirmed PASSED [ 93%]
+tests/integration/test_trace_flow.py::test_a_trace_writes_nothing PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 15 passed, 1 warning in 5.15s =========================
