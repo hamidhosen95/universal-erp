@@ -40,7 +40,7 @@ capital `3000`.
 | 7 | 20 Nov | `BILL-2` | 10 matched and posted | **1,200** | 8,400 | — | — |
 | 8 | 25 Nov | `PAY-1` | `BILL-1` settled, 2% withheld (144) | — | 1,200 | — | 92,944→ |
 | 9 | 26 Nov | `PAY-2` | `BILL-2` settled, 2% withheld (24) | — | **0** | — | **91,768** |
-| | **30 Nov** | | **closes — all five steps `PASSED`, period locked** | **1,200** | **0** | **9,600** | **91,768** |
+| | **30 Nov** | | **closes — all five steps `PASSED`, period locked** ¹ | **1,200** | **0** | **9,600** | **91,768** |
 
 **The 30 November position, by hand:** assets 91,768 (bank); liabilities 1,368 (GR/IR 1,200 + tax
 withheld 168); equity 90,400 (capital 100,000 less the result). `91,768 = 1,368 + 90,400`. The trial
@@ -51,6 +51,8 @@ units *received*, ten of which are still on the dock and not yet invoiced.
 **December:** `BILL-3` (5 Dec) bills the last ten units and takes GR/IR to **0**; `PAY-3` settles it
 (withholding 24); December's close reconciles at 0 and its result is nil. Then `PO-1` closes short with
 a reason, because 20 units never arrived.
+
+¹ E14 added a sixth step, `AR_RECONCILED`, to the same checklist. This record is kept as it was written; the P2P month now reports five `PASSED` and one `SKIPPED` (the tenant sells nothing), and the change is argued in ADR-0023 and `EPIC_E14.md`.
 
 ## 3. Where it is proved
 

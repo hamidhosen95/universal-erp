@@ -1,4 +1,4 @@
-# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports), E04c (equity, cash flow, drill-down), E04d (notes, schedules, package), E05 (parties, receivables, aging, reconciliation), E06 (payables, subledger parity) and E07 (the approval kernel)
+# Accounting evidence — epics E04 (ledger), E04b (statements, close, imports), E04c (equity, cash flow, drill-down), E04d (notes, schedules, package), E05 (parties, receivables, aging, reconciliation), E06 (payables, subledger parity), E07 (the approval kernel), E10 (the procure-to-pay month) and E14 (the order-to-cash month)
 
 Everything in this directory is **raw captured output**. Nothing is written by hand; each file
 is the complete stdout of the command named in the table below, captured on 14 November 2026.
@@ -28,6 +28,7 @@ is the complete stdout of the command named in the table below, captured on 14 N
 | `approval_control.txt` | `node rls_approval_control.test.mjs` | PostgreSQL **18.6** (PGlite) | **20 assertions, all PASS** — the migration ships zero policies, `0` is a legal threshold, one threshold per action/currency/date, a retired policy keeps its row |
 | `pytest_approval.txt` | `pytest tests/unit/test_approval_maths.py tests/api/test_approval_authorisation.py` | none (no database) | **37 passed** — threshold boundaries, effective dating, the four states, and the permission split (an approval is not a posting permission) |
 | `integration_approval_flow.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **29 passed** — request → approve → pay, rejection leaving the bill untouched, a grown bill, the journal and period-close gates, and the audit rows |
+| `integration_o2c_flow.txt` | `./tools/run_pg_integration_checks.sh` | PostgreSQL **16.2**, runtime role `app_rw` | **13 passed** — one November of selling, walked whole against hand-computed figures (epic E14) |
 | `migration_0009.txt` | `alembic upgrade head` on an empty database, then both downgrade paths | PostgreSQL **16.2** | **0001 → 0009**, both tables RLS-forced, no `DELETE`, 4 permissions (2 human-only), downgrade refused without the flag and clean with it |
 
 ## What is proven, and how

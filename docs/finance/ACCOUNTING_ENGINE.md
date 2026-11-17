@@ -432,7 +432,7 @@ what E04b added.
 | Section | Status | Where |
 |---|---|---|
 | §4 rules as data → statement sections and account mapping | **Implemented as configuration** — sections and mappings are tenant rows; posting rules are still design | `fin.statement_section`, `fin.account_mapping` |
-| §8 period control and close | **Implemented as a recorded checklist** — four steps, then the lock, in one transaction. Accruals, provisions and revaluation are still design | `reporting.run_close`, `fin.close_run` |
+| §8 period control and close | **Implemented as a recorded checklist** — six steps, then the lock, in one transaction: the period is open, no drafts, every balance mapped, the ledger balanced, **goods received and not invoiced reconciled** (E09) and **receivables reconciled** (E14). Accruals, provisions and revaluation are still design | `reporting.run_close`, `fin.close_run` |
 | Closing entries to retained earnings | **Implemented**, cumulative up to a date; fiscal-year scoping waits on owner decision 2 | `reporting.post_closing_entries` |
 | Opening balances | **Implemented** as a staged batch posting through the ordinary engine | `reporting.stage_import`, `post_import` |
 | §14 test obligations | **Extended** — mapping completeness, the accounting equation, close refusal paths and import validation are asserted, with negative controls | `evidence/finance/` |

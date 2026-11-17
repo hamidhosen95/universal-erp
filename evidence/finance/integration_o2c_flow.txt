@@ -1,0 +1,28 @@
+# the order-to-cash month, end to end (epic E14)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 13 items
+
+tests/integration/test_o2c_flow.py::test_the_month_posts_without_a_single_manual_journal PASSED [  7%]
+tests/integration/test_o2c_flow.py::test_the_receivable_is_the_documents_and_their_applied_history PASSED [ 15%]
+tests/integration/test_o2c_flow.py::test_an_over_payment_is_refused_and_moves_nothing PASSED [ 23%]
+tests/integration/test_o2c_flow.py::test_the_ledger_carries_the_month_at_thirty_november PASSED [ 30%]
+tests/integration/test_o2c_flow.py::test_the_statements_carry_the_month_and_reach_the_same_number_twice PASSED [ 38%]
+tests/integration/test_o2c_flow.py::test_the_cash_flow_counts_the_receipts_and_ignores_the_write_off PASSED [ 46%]
+tests/integration/test_o2c_flow.py::test_the_subledger_agrees_with_the_ledger_to_the_paisa PASSED [ 53%]
+tests/integration/test_o2c_flow.py::test_the_aging_at_the_close_is_all_current_and_says_so PASSED [ 61%]
+tests/integration/test_o2c_flow.py::test_the_buckets_age_a_real_overdue_invoice PASSED [ 69%]
+tests/integration/test_o2c_flow.py::test_the_month_closes_with_receivables_reconciled PASSED [ 76%]
+tests/integration/test_o2c_flow.py::test_a_close_is_refused_when_the_receivable_does_not_reconcile PASSED [ 84%]
+tests/integration/test_o2c_flow.py::test_the_lock_refuses_a_november_document_and_accepts_december PASSED [ 92%]
+tests/integration/test_o2c_flow.py::test_the_audit_trail_reads_like_the_story PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 13 passed, 1 warning in 3.22s =========================

@@ -998,57 +998,79 @@ def _open_items(session: Session, tenant_id: uuid.UUID) -> list[OpenItem]:
 def reconciliation(tenant_id: uuid.UUID, *, party_type: str = "CUSTOMER") -> ArReconciliationOut:
     """The subledger and the ledger, computed two ways. A difference refuses the report."""
     with tenant_session(tenant_id) as session:
-        control = control_of(session, tenant_id, party_type)
-        account = session.get(Account, control.account_id)
-        assert account is not None
+        return reconcile_in_session(session, tenant_id, party_type=party_type)
 
-        subledger = session.scalar(
-            select(func.coalesce(func.sum(ArDocument.open_amount), 0)).where(
-                ArDocument.tenant_id == tenant_id,
-                ArDocument.status == "POSTED",
-                ArDocument.control_account_id == control.account_id,
-            )
-        )
-        document_count = session.scalar(
-            select(func.count())
-            .select_from(ArDocument)
-            .where(
-                ArDocument.tenant_id == tenant_id,
-                ArDocument.status == "POSTED",
-                ArDocument.control_account_id == control.account_id,
-            )
-        )
-        open_count = session.scalar(
-            select(func.count())
-            .select_from(ArDocument)
-            .where(
-                ArDocument.tenant_id == tenant_id,
-                ArDocument.status == "POSTED",
-                ArDocument.control_account_id == control.account_id,
-                ArDocument.open_amount != ZERO,
-            )
-        )
-        ledger_total = session.scalar(
-            select(func.coalesce(func.sum(JournalLine.base_debit - JournalLine.base_credit), 0))
-            .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
-            .where(
-                JournalLine.tenant_id == tenant_id,
-                JournalLine.account_id == control.account_id,
-                JournalEntry.status == "POSTED",
-            )
-        )
 
-        result = reconcile(Decimal(str(subledger)), Decimal(str(ledger_total)))
-        return ArReconciliationOut(
-            party_type=party_type,
-            control_account_code=account.code,
-            subledger_open=result.subledger,
-            ledger_balance=result.ledger,
-            difference=result.difference,
-            document_count=int(document_count or 0),
-            open_document_count=int(open_count or 0),
-            reconciled=result.reconciled,
+def reconcile_in_session(
+    session: Session, tenant_id: uuid.UUID, *, party_type: str = "CUSTOMER"
+) -> ArReconciliationOut:
+    """The same comparison, inside a caller's transaction — the close checklist's entry point.
+
+    Epic E14 found the asymmetry this exists to close: the close reconciled goods received and not
+    invoiced against its schedule and said nothing at all about receivables, although the same
+    function, the same control account and the same "two computations must agree" argument applied.
+    """
+    control = control_of(session, tenant_id, party_type)
+    account = session.get(Account, control.account_id)
+    assert account is not None
+
+    subledger = session.scalar(
+        select(func.coalesce(func.sum(ArDocument.open_amount), 0)).where(
+            ArDocument.tenant_id == tenant_id,
+            ArDocument.status == "POSTED",
+            ArDocument.control_account_id == control.account_id,
         )
+    )
+    document_count = session.scalar(
+        select(func.count())
+        .select_from(ArDocument)
+        .where(
+            ArDocument.tenant_id == tenant_id,
+            ArDocument.status == "POSTED",
+            ArDocument.control_account_id == control.account_id,
+        )
+    )
+    open_count = session.scalar(
+        select(func.count())
+        .select_from(ArDocument)
+        .where(
+            ArDocument.tenant_id == tenant_id,
+            ArDocument.status == "POSTED",
+            ArDocument.control_account_id == control.account_id,
+            ArDocument.open_amount != ZERO,
+        )
+    )
+    ledger_total = session.scalar(
+        select(func.coalesce(func.sum(JournalLine.base_debit - JournalLine.base_credit), 0))
+        .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+        .where(
+            JournalLine.tenant_id == tenant_id,
+            JournalLine.account_id == control.account_id,
+            JournalEntry.status == "POSTED",
+        )
+    )
+
+    result = reconcile(Decimal(str(subledger)), Decimal(str(ledger_total)))
+    return ArReconciliationOut(
+        party_type=party_type,
+        control_account_code=account.code,
+        subledger_open=result.subledger,
+        ledger_balance=result.ledger,
+        difference=result.difference,
+        document_count=int(document_count or 0),
+        open_document_count=int(open_count or 0),
+        reconciled=result.reconciled,
+    )
+
+
+def control_declared(session: Session, tenant_id: uuid.UUID, party_type: str = "CUSTOMER") -> bool:
+    """Whether this tenant has declared a control account at all.
+
+    The close checklist needs the difference between "reconciled" and "nothing to reconcile": a
+    tenant that sells nothing has no receivables, and reporting its close as a failure would teach it
+    to ignore the step.
+    """
+    return session.get(ArControl, (tenant_id, party_type)) is not None
 
 
 def aging_report(tenant_id: uuid.UUID, as_of: datetime.date) -> AgingReportOut:

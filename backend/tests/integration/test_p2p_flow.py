@@ -539,12 +539,21 @@ def test_the_month_closes_with_the_accrual_open_and_the_period_locks(month) -> N
         "ALL_BALANCES_MAPPED",
         "LEDGER_BALANCED",
         "GRIR_RECONCILED",
+        # E14 added the receivable side to the same checklist. This tenant sells nothing, so the step
+        # is SKIPPED with its reason rather than passing silently — a proof epic on the other side
+        # found the asymmetry, and the P2P month reports it honestly.
+        "AR_RECONCILED",
     ]
-    assert all(step.status == "PASSED" for step in run.steps), steps
+    # Every step passed except the one that had nothing to check, and the close still closed: a
+    # skipped step is not a failure (ADR-0019), it is a statement about what this tenant is.
+    passed = {step.code for step in run.steps if step.status == "PASSED"}
+    assert passed == set(reporting.CLOSE_STEPS) - {"AR_RECONCILED"}, steps
     assert "difference 0" in (steps["GRIR_RECONCILED"].detail or "")
     # The balance is 1,200 — the step passed *because* the schedule agrees, not because the account
     # is empty. That distinction is the whole of E09-5.
     assert "1200" in (steps["GRIR_RECONCILED"].detail or "")
+    assert steps["AR_RECONCILED"].status == "SKIPPED"
+    assert "no customer control account" in (steps["AR_RECONCILED"].detail or "")
     assert run.status == "CLOSED"
 
     # The lock is real. A draft may still be keyed (it is not in the ledger yet) but nothing can be
