@@ -3,9 +3,9 @@
 
 # control A: disable 'the bill must be on the declared payable account'
 
-PASS  baseline — a draft cannot name an undeclared payable account  [FIN-AP-CONTROL-INVALID: document names account 35170c57-b388-4368-b5b0-43cd83b6bd76, the d]
+PASS  baseline — a draft cannot name an undeclared payable account  [FIN-AP-CONTROL-INVALID: document names account 463ac55d-1ae6-4afb-aa47-99de4257c8c6, the d]
 PASS  with the trigger dropped, the bill claims another account  [moved]
-PASS  after rollback the guard refuses again  [FIN-AP-CONTROL-INVALID: document names account 35170c57-b388-4368-b5b0-43cd83b6bd76, the d]
+PASS  after rollback the guard refuses again  [FIN-AP-CONTROL-INVALID: document names account 463ac55d-1ae6-4afb-aa47-99de4257c8c6, the d]
 
 # control B: disable 'a payment cannot overshoot the open amount'
 
@@ -13,7 +13,7 @@ PASS  baseline — the subledger and the ledger agree at -1000  [{"sub":-1000,"l
 PASS  with the guard dropped, a payment of 5000 against a 1000 bill is accepted  [accepted]
 PASS  the bill now stands at +4000: the supplier was paid four times over  [open=4000.0000]
 PASS  the overshoot leaves both sides agreeing on a nonsense balance (+4000 payable)  [{"sub":4000,"led":4000}]
-PASS  after rollback the guard refuses again  [FIN-AP-OVER-ALLOCATED: 5000.0000 exceeds the open amount 1000.0000 of document f6538ab3-83]
+PASS  after rollback the guard refuses again  [FIN-AP-OVER-ALLOCATED: 5000.0000 exceeds the open amount 1000.0000 of document 39824e0e-b6]
 
 # control C: disable 'a posted bill is history'
 

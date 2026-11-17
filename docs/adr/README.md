@@ -33,6 +33,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0027](ADR-0027-package-integrity.md) | The package is a set: its statements must agree with each other, and a closing entry is not a schedule line | ACCEPTED | No |
 | [0028](ADR-0028-concurrency-and-the-close.md) | The close holds the period row (`FOR UPDATE`) and a posting shares it (`FOR SHARE`): a posting is either seen by the checklist or refused, never lands around it. Also: a close run's step order is read from the declaration, not from `checked_at` | ACCEPTED | No |
 | [0029](ADR-0029-the-business-day.md) | A tenant's day, not the server's: every date the product invents is the day in the tenant's region (`clock.tenant_business_date`), unknown regions are refused at provisioning, and instants stay UTC | ACCEPTED | No |
+| [0030](ADR-0030-lock-second-door.md) | The period lock's second door: a reversal may be *recorded* inside a locked period (metadata only, every meaningful column identical), and a mark must name the posted reversal of that entry — in every period | ACCEPTED | No |
 
 ## Status vocabulary
 

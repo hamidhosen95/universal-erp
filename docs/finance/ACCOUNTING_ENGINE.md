@@ -927,3 +927,70 @@ authorisation test asserted that the route invented a date (it no longer does �
 unqualified request means "today where the tenant is"), and the GR/IR route test now stubs the cut-off
 resolver it genuinely calls. Raw output: `evidence/finance/integration_business_day.txt`. See ADR-0029 and
 `docs/reviews/EPIC_E20.md`.
+
+## 27. The lock's second door (epic E21, 18 November 2026)
+
+E17 opened the period lock exactly one door — the transfer of a result — and said so in writing. E20 found,
+while proving a date default, that the lock was missing a second one: **after a close, no entry in that month
+could ever be marked reversed.**
+
+### 27.1 D-89 — the correction nobody could record
+
+Reversing an entry is two acts: post the mirrored entry in an open period, then record on the original that it
+has been reversed. The second act is an `UPDATE` of a row inside the closed month:
+
+```
+fin.reverse_entry(original in January, dated 2026-02-01)
+  → inserts the reversal in February (open)                         ✓
+  → posts it                                                        ✓
+  → UPDATE January's entry SET status='REVERSED', reversed_by_id=…  ✗ FIN-PERIOD-CLOSED
+```
+
+`fin.assert_period_open` refused every row in a period that is not `OPEN`, and its one door admitted only a
+`CLOSING` entry dated at the period end. So a tenant could post an adjusting entry but never link it, and the
+original said `POSTED` forever. Every month a business closes — that is, every month it reports on — was
+uncorrectable through the product's own mechanism.
+
+The fix was **indicated by the ledger itself**, not invented: `fin.guard_entry_immutable`, the trigger whose
+whole job is "a posted entry cannot be modified", already admitted exactly this transition. Two triggers, one
+transition — the guard calling it *not an edit*, the lock calling it *a change*. The lock was wrong in the way
+E17 had already ruled on once: **it stops the trading from changing, not the bookkeeping from being recorded.**
+
+### 27.2 Two doors, split by ownership
+
+| Trigger | Its rule | Its part in the reversal |
+|---|---|---|
+| `fin.guard_entry_immutable` | a posted entry cannot be edited | owns the transition and demands it be **evidenced** |
+| `fin.assert_period_open` | a locked period admits nothing that changes what it reported | admits the same transition; the evidence is the guard's |
+
+The lock's door is drawn by a comparison of columns — tenant, number, date, period, currency, rate,
+description, source type/id, closing target, reversal target, idempotency key, correlation id, posting
+instant/actor, creation instant must be **identical**; `version` is not compared because a counter is not data.
+A `REVERSAL` entry still cannot be *posted* into a locked period: the door is on the recording, not the
+reversal.
+
+The evidence rule is the guard's, so it holds in every period: a mark is admitted only when `reversed_by_id`
+names a `POSTED` `REVERSAL`, in the same tenant, carrying `reversal_of_id` back to the entry being marked. A
+uuid is not evidence.
+
+### 27.3 The proof
+
+`backend/tests/integration/test_locked_reversal.py` — **9 tests**: the reversal of a January entry is recorded
+after the close and the January balance sheet is compared before and after (unchanged); the pair nets to zero
+over both months; a mark naming nothing, a random uuid, a manual entry, a draft reversal, or another entry's
+reversal is refused; a reversal cannot be posted into the locked month; a new posting still cannot enter it; a
+description cannot be rewritten alongside the mark; double reversal and reversing a draft are still refused.
+
+`backend/tests/rls/rls_finance.test.mjs` — six new assertions, including the positive one: the recording of a
+reversal is admitted into the locked month, and its four near-misses are refused.
+
+`backend/tests/rls/rls_finance_control.test.mjs` — **control E** proves the door is the lock's and exactly one
+transition wide: with `fin.guard_entry_immutable` replaced by a permissive function, the lock still admits the
+mark, still refuses a mark that rewrites the description, and after rollback an unevidenced mark is refused
+again.
+
+E20's pinned limitation test was **corrected, not weakened** — it now asserts the composed truth: a Dhaka
+tenant at 19:30Z on 31 January reverses a January entry with no date given, the reversal lands on 1 February,
+and the mark is recorded. Raw output: `evidence/finance/integration_locked_reversal.txt`,
+`evidence/finance/migration_0016.txt`, `evidence/finance/ledger_invariants.txt`,
+`evidence/finance/ledger_negative_controls.txt`. See ADR-0030 and `docs/reviews/EPIC_E21.md`.

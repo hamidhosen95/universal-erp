@@ -1,0 +1,23 @@
+## migration chain on an empty database (alembic upgrade head)
+date: 2026-11-17T10:41:44Z
+
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## upgrade output (0001 -> 0016 on an empty database)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+
+## the two functions the epic replaces are present
+        proname        | args 
+-----------------------+------
+ assert_period_open    | 
+ guard_entry_immutable | 
+(2 rows)
+
+## downgrade refuses without an explicit decision (a downgrade restores D-89)
+    raise RuntimeError(
+RuntimeError: Downgrade 0016 restores a lock that refuses reversal marks inside a closed month (D-89). Reversals already recorded there stay in the ledger and become unrecordable again. Set ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1 after a verified backup.
+
+## 0016 recorded in the version table
+0016

@@ -10,9 +10,9 @@ PASS  after rollback the guard refuses again  [FIN-SECTION-TYPE-MISMATCH: INCOME
 
 # control B: disable the import guard
 
-PASS  baseline — a posted batch cannot be rewritten  [FIN-IMPORT-ALREADY-POSTED: batch 20b0e507-d7ba-49aa-8b3d-2c9658ca7251 is posted ]
+PASS  baseline — a posted batch cannot be rewritten  [FIN-IMPORT-ALREADY-POSTED: batch b56cc72c-aaf9-4d79-bf85-f73c8ab49981 is posted ]
 PASS  with the guard dropped, a posted batch is rewritten  [rewritten]
-PASS  after rollback the guard refuses again  [FIN-IMPORT-ALREADY-POSTED: batch 20b0e507-d7ba-49aa-8b3d-2c9658ca7251 is posted ]
+PASS  after rollback the guard refuses again  [FIN-IMPORT-ALREADY-POSTED: batch b56cc72c-aaf9-4d79-bf85-f73c8ab49981 is posted ]
 
 # control C: disable the closure uniqueness rule
 

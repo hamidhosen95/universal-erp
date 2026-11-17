@@ -11,6 +11,8 @@
  *   B. disable the balance trigger       -> an unbalanced entry can be posted
  *   C. disable the AI authority trigger  -> an AI actor can be granted the right to post
  *   D. replace the period-lock function  -> a trading entry can be written into a locked period
+ *   E. replace the immutability guard    -> the lock's *second* door is shown to be the lock's, and to be
+ *                                          exactly one transition wide (epic E21, defect D-89)
  *
  * Control D also proves the door epic E17 opened is *exactly* one entry wide: the function it replaces
  * admits a closing entry that names the locked period and is dated at its end, and refuses everything
@@ -271,6 +273,91 @@ check(
   'after rollback the lock is back and refuses again',
   (afterRestore ?? '').includes('FIN-PERIOD-CLOSED'),
   (afterRestore ?? 'no error').slice(0, 70),
+);
+
+// ---------------------------------------------------------------- control E
+console.log('\n# control E: the second door — recording a reversal (E21)\n');
+
+// A month that is posted into while open, then closed; the reversal that names it lives in November.
+await db.query(
+  `insert into fin.fiscal_period (id,tenant_id,code,starts_on,ends_on,status)
+   values (gen_random_uuid(),$1,'2026-09','2026-09-01','2026-09-30','OPEN')`,
+  [A],
+);
+const september = (await db.query(`select id from fin.fiscal_period where tenant_id=$1 and code='2026-09'`, [A]))
+  .rows[0].id;
+const insertTrading = async (entryNo) => {
+  await db.query(
+    `insert into fin.journal_entry (id,tenant_id,entry_no,entry_date,period_id,currency,description,status)
+     values (gen_random_uuid(),$1,$2,'2026-09-15',$3,'BDT','second door control','DRAFT')`,
+    [A, entryNo, september],
+  );
+  const id = (await db.query(`select id from fin.journal_entry where tenant_id=$1 and entry_no=$2`, [A, entryNo]))
+    .rows[0].id;
+  await db.query(
+    `insert into fin.journal_line (id,tenant_id,entry_id,line_no,account_id,debit,credit,currency)
+     values (gen_random_uuid(),$1,$2,1,$3,90,0,'BDT'),(gen_random_uuid(),$1,$2,2,$4,0,90,'BDT')`,
+    [A, id, cash, revenue],
+  );
+  await db.query(`update fin.journal_entry set status='POSTED', posted_at=now() where id=$1`, [id]);
+  return id;
+};
+const doorEntry = await insertTrading(300);
+const evidenceEntry = await insertTrading(301);
+await db.query(`update fin.fiscal_period set status='CLOSED', closed_at=now() where id=$1`, [september]);
+await db.query(
+  `insert into fin.journal_entry (id,tenant_id,entry_no,entry_date,period_id,currency,description,status,source_type,reversal_of_id,posted_at)
+   values (gen_random_uuid(),$1,302,'2026-11-02',$2,'BDT','Reversal of 301','POSTED','REVERSAL',$3,now())`,
+  [A, openPeriod, evidenceEntry],
+);
+const evidenceReversal = (await db.query(`select id from fin.journal_entry where tenant_id=$1 and entry_no=302`, [A]))
+  .rows[0].id;
+
+const baselineUnevidenced = await attempt(
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=gen_random_uuid() where id=$1`,
+  [evidenceEntry],
+);
+check(
+  'baseline — a mark that names nothing is refused',
+  (baselineUnevidenced ?? '').includes('FIN-ENTRY-IMMUTABLE'),
+  (baselineUnevidenced ?? 'no error').slice(0, 80),
+);
+const baselineRecorded = await attempt(
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=$1 where id=$2`,
+  [evidenceReversal, evidenceEntry],
+);
+check('baseline — the evidenced mark is admitted into the locked month (E21)', baselineRecorded === null,
+  baselineRecorded ?? 'recorded');
+
+// With the immutability guard replaced by a permissive function, the *lock* alone decides — which is the
+// point: the two triggers state different rules and neither may lean on the other.
+await db.exec('begin');
+await db.exec(`create or replace function fin.guard_entry_immutable() returns trigger as $$
+               begin return NEW; end; $$ language plpgsql`);
+const doorAlone = await attempt(
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=$1 where id=$2`,
+  [evidenceReversal, doorEntry],
+);
+check('with the guard off, the lock still admits the reversal mark, because the door is the lock', doorAlone === null,
+  doorAlone ?? 'admitted');
+const tamperedWithGuardOff = await attempt(
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=$1, description='rewritten' where id=$2`,
+  [evidenceReversal, doorEntry],
+);
+check(
+  'with the guard off, the lock still refuses a mark that rewrites the description',
+  (tamperedWithGuardOff ?? '').includes('FIN-PERIOD-CLOSED'),
+  (tamperedWithGuardOff ?? 'no error').slice(0, 80),
+);
+await db.exec('rollback');
+const afterGuardRestored = await attempt(
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=gen_random_uuid() where id=$1`,
+  [doorEntry],
+);
+check(
+  'after rollback the guard is back and an unevidenced mark is refused again',
+  (afterGuardRestored ?? '').includes('FIN-ENTRY-IMMUTABLE'),
+  (afterGuardRestored ?? 'no error').slice(0, 80),
 );
 
 console.log(`\n${failures === 0 ? 'RESULT: PASS (every guard is load-bearing)' : `RESULT: FAIL (${failures} failed)`}`);

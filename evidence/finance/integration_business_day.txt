@@ -9,7 +9,7 @@ tests/integration/test_business_day.py::test_the_tenant_s_day_is_its_region_s_da
 tests/integration/test_business_day.py::test_the_zone_the_dates_mean_is_visible_on_the_tenant PASSED [ 20%]
 tests/integration/test_business_day.py::test_a_region_with_no_known_zone_cannot_become_a_tenant PASSED [ 30%]
 tests/integration/test_business_day.py::test_a_reversal_with_no_date_is_dated_to_the_tenant_s_day PASSED [ 40%]
-tests/integration/test_business_day.py::test_a_closed_month_s_entry_cannot_be_marked_reversed PASSED [ 50%]
+tests/integration/test_business_day.py::test_a_closed_month_s_entry_reversed_with_no_date_is_recorded_on_the_tenant_s_day PASSED [ 50%]
 tests/integration/test_business_day.py::test_a_report_asked_for_today_is_about_the_tenant_s_today PASSED [ 60%]
 tests/integration/test_business_day.py::test_the_same_instant_is_a_different_reporting_day_for_each_tenant PASSED [ 70%]
 tests/integration/test_business_day.py::test_an_approval_policy_in_force_today_is_judged_on_the_tenant_s_today PASSED [ 80%]
@@ -22,4 +22,4 @@ tests/integration/test_business_day.py::test_the_timestamps_stay_utc PASSED [100
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 10 passed, 1 warning in 1.15s =========================
+======================== 10 passed, 1 warning in 2.32s =========================
