@@ -52,7 +52,7 @@ def tenant_business_date(session, tenant_id) -> date:
 
 No schema change, no migration, one new error code, no new route.
 
-## D-89 — found here, numbered, not fixed here
+## D-89 — found here, numbered here, **fixed in E21**
 
 Proving the reversal path surfaced a second defect. The reversal *entry* would be dated in February, and
 February is open — but marking the original `REVERSED` is an **UPDATE to a row inside the locked month**, and

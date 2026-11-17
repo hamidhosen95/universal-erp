@@ -341,4 +341,4 @@ tests/unit/test_clock.py::test_now_is_aware_and_in_utc PASSED            [100%]
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================= 333 passed, 1 warning in 14.54s ========================
+======================= 333 passed, 1 warning in 19.86s ========================

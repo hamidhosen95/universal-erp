@@ -232,31 +232,29 @@ def test_a_reversal_with_no_date_is_dated_to_the_tenant_s_day(books, frozen) -> 
     assert explicit.period_id == books["january"].id
 
 
-def test_a_closed_month_s_entry_cannot_be_marked_reversed(books) -> None:  # type: ignore[no-untyped-def]
-    """**Known limitation, filed as D-89, not fixed here.**
+def test_a_closed_month_s_entry_reversed_with_no_date_is_recorded_on_the_tenant_s_day(books, frozen) -> None:  # type: ignore[no-untyped-def]
+    """E20 and E21 compose, and this is the case that proves it.
 
-    The reversal *entry* would be dated in February and february is open — but marking the original
-    `REVERSED` is an UPDATE to a row inside the locked January, and `fin.assert_period_open` refuses every
-    update into a locked period (ADR-0026 admitted exactly one door, and it is the closing transfer). So
-    after a close, the manual reversal path is unavailable for that month and a correction must be posted as
-    an adjusting entry instead.
-
-    E20 is about dates, and fixing this changes what the period lock admits — an ADR-0026-shaped decision
-    with its own negative controls. It is recorded here so the behaviour is a fact rather than a surprise,
-    and so the epic that changes it has a test to change with it.
+    E20 found **D-89** here: at 19:30Z on 31 January a Dhaka tenant's reversal was dated 31 January, inside
+    the month just closed — and even an explicit February date could not record the mark, because the mark is
+    an update into the locked month. E20 pinned that as a limitation. **E21 fixed it**: the lock now admits the
+    metadata transition, so the tenant's own day dates the reversal and the closed month keeps its figures.
     """
-    entry = _post(books, JANUARY_END, "100", "January, about to be locked")
+    entry = _post(books, JANUARY_END, "100", "January, now locked")
     reporting.run_close(books["tenant"], books["january"].id, actor=books["actor"])
 
-    with pytest.raises((AppError, Exception)) as refused:  # noqa: B017 - the DB raises a CheckViolation
-        fin.reverse_entry(
-            books["tenant"],
-            entry.id,
-            reason="after the close",
-            actor=books["actor"],
-            reversal_date=FEBRUARY_START,
-        )
-    assert "FIN-PERIOD-CLOSED" in str(refused.value)
+    reversal = fin.reverse_entry(
+        books["tenant"], entry.id, reason="wrong customer, next morning", actor=books["actor"]
+    )
+    assert reversal.entry_date == FEBRUARY_START, "the tenant's day, not the server's"
+    assert reversal.period_id == books["february"].id
+
+    marked = fin.get_entry(books["tenant"], entry.id)
+    assert marked.status == "REVERSED"
+    assert marked.reversed_by_id == reversal.id
+    balance = fin.trial_balance(books["tenant"], datetime.date(2026, 2, 28))
+    assert balance.total_debit == balance.total_credit
+    assert all(row.balance == D("0") for row in balance.rows), "the pair nets to nothing over both months"
 
 
 # ------------------------------------------------------------------ AC3: reports

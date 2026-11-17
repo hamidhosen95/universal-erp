@@ -289,6 +289,20 @@ PYCODE
   cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_business_day.py -v --no-header -o addopts=""
 } >"$FINDIR/integration_business_day.txt" 2>&1
 
+{
+  echo "# the period lock's second door: recording a reversal (epic E21)"
+  echo "## engine"
+  "$PY" - <<'PYCODE'
+from sqlalchemy import create_engine, text
+import os
+engine = create_engine(os.environ["ERP_TEST_DATABASE_ADMIN_URL"], future=True)
+with engine.connect() as conn:
+    print(conn.execute(text("select version()")).scalar())
+PYCODE
+  echo
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_locked_reversal.py -v --no-header -o addopts=""
+} >"$FINDIR/integration_locked_reversal.txt" 2>&1
+
 "$PY" - "$PGDATA" <<'PYCODE' >/dev/null 2>&1
 import pathlib, subprocess, sys
 import pgserver
@@ -314,6 +328,7 @@ tail -2 "$FINDIR/integration_period_boundaries.txt"
 tail -2 "$FINDIR/integration_package.txt"
 tail -2 "$FINDIR/integration_concurrency.txt"
 tail -2 "$FINDIR/integration_business_day.txt"
+tail -2 "$FINDIR/integration_locked_reversal.txt"
 echo
 if [ $STATUS -eq 0 ]; then echo "RESULT: PASS -> evidence/platform/integration_pg16.txt (+ evidence/finance/, evidence/procurement/)"
 else echo "RESULT: FAIL -> evidence/platform/integration_pg16.txt"; fi

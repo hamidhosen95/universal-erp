@@ -1,0 +1,24 @@
+# the period lock's second door: recording a reversal (epic E21)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 9 items
+
+tests/integration/test_locked_reversal.py::test_the_reversal_of_a_closed_month_is_recorded_and_the_month_does_not_move PASSED [ 11%]
+tests/integration/test_locked_reversal.py::test_a_mark_that_names_nothing_is_refused PASSED [ 22%]
+tests/integration/test_locked_reversal.py::test_the_mark_must_name_the_reversal_of_this_entry PASSED [ 33%]
+tests/integration/test_locked_reversal.py::test_the_door_does_not_admit_a_draft_reversal PASSED [ 44%]
+tests/integration/test_locked_reversal.py::test_a_reversal_cannot_be_posted_into_the_closed_month PASSED [ 55%]
+tests/integration/test_locked_reversal.py::test_a_new_posting_still_cannot_enter_the_closed_month PASSED [ 66%]
+tests/integration/test_locked_reversal.py::test_a_description_cannot_be_changed_while_the_mark_is_applied PASSED [ 77%]
+tests/integration/test_locked_reversal.py::test_an_entry_cannot_be_reversed_twice PASSED [ 88%]
+tests/integration/test_locked_reversal.py::test_a_draft_cannot_be_reversed PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================= 9 passed, 1 warning in 2.23s =========================

@@ -9,7 +9,8 @@
  *   3. an unbalanced, single-line or wrongly-dimensioned entry cannot be stored;
  *   4. a posted entry cannot be edited or deleted — by trigger *and* by grant absence;
  *   5. a closed period refuses new postings; a closed R&D project refuses new allocations;
- *   6. a reversal restores the books to zero without editing history;
+ *   6. a reversal restores the books to zero without editing history, and its *recording* is the
+ *      only write a closed period admits besides the closing transfer (epic E21);
  *   7. the database refuses to give an AI actor the right to post.
  *
  * Every assertion prints PASS/FAIL; the process exits non-zero on any failure.
@@ -351,6 +352,91 @@ check(
   'reversal nets the pair to zero without altering the original',
   String(totals.d) === String(totals.c),
   `debit=${totals.d} credit=${totals.c}`,
+);
+
+// 6b. the lock's second door (epic E21, defect D-89): a correction is recorded, never re-made
+//
+// Oct is posted into while open, then closed. From then on the only write the month admits besides the
+// closing transfer (E17) is the *recording* of a reversal — and the mark must name the posted reversal of
+// that very entry, or it is refused.
+await db.query(
+  `insert into fin.fiscal_period (id,tenant_id,code,starts_on,ends_on,status)
+   values (gen_random_uuid(),$1,'2026-10','2026-10-01','2026-10-31','OPEN')`,
+  [A],
+);
+const october = (await db.query(`select id from fin.fiscal_period where tenant_id=$1 and code='2026-10'`, [A]))
+  .rows[0].id;
+const postIn = async (entryNo, date, periodId) => {
+  await db.query(
+    `insert into fin.journal_entry (id,tenant_id,entry_no,entry_date,period_id,currency,description,status,source_type,reversal_of_id)
+     values (gen_random_uuid(),$1,$2,$3,$4,'BDT','second-door probe','DRAFT','MANUAL',null)`,
+    [A, entryNo, date, periodId],
+  );
+  const id = (await db.query(`select id from fin.journal_entry where tenant_id=$1 and entry_no=$2`, [A, entryNo]))
+    .rows[0].id;
+  await db.query(
+    `insert into fin.journal_line (id,tenant_id,entry_id,line_no,account_id,debit,credit,currency)
+     values (gen_random_uuid(),$1,$2,1,$3,70,0,'BDT'),(gen_random_uuid(),$1,$2,2,$4,0,70,'BDT')`,
+    [A, id, idOf('1010'), idOf('4000')],
+  );
+  await db.query(`update fin.journal_entry set status='POSTED', posted_at=now() where id=$1`, [id]);
+  return id;
+};
+const octoberEntry = await postIn(150, '2026-10-20', october);
+await db.query(`update fin.fiscal_period set status='CLOSED', closed_at=now() where id=$1`, [october]);
+
+// the reversal, posted in the open November, is the only acceptable evidence
+await db.query(
+  `insert into fin.journal_entry (id,tenant_id,entry_no,entry_date,period_id,currency,description,status,source_type,reversal_of_id,posted_at)
+   values (gen_random_uuid(),$1,151,'2026-11-02',$2,'BDT','Reversal of 150','POSTED','REVERSAL',$3,now())`,
+  [A, periodA, octoberEntry],
+);
+const octoberReversal = (await db.query(`select id from fin.journal_entry where tenant_id=$1 and entry_no=151`, [A]))
+  .rows[0].id;
+const octoberManual = await postIn(152, '2026-11-03', periodA);
+
+await expectRejected(
+  'a mark naming no entry is refused',
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=null where id=$1`,
+  [octoberEntry],
+  'FIN-ENTRY-IMMUTABLE',
+);
+await expectRejected(
+  'a mark naming a random identifier is refused',
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=gen_random_uuid() where id=$1`,
+  [octoberEntry],
+  'FIN-ENTRY-IMMUTABLE',
+);
+await expectRejected(
+  'a mark naming a manual entry is refused',
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=$1 where id=$2`,
+  [octoberManual, octoberEntry],
+  'FIN-ENTRY-IMMUTABLE',
+);
+await expectRejected(
+  'a mark that rewrites the description is refused inside the locked month',
+  `update fin.journal_entry set status='REVERSED', reversed_by_id=$1, description='rewritten' where id=$2`,
+  [octoberReversal, octoberEntry],
+  null,
+);
+await expectRejected(
+  'a reversal entry cannot be posted into the locked month',
+  `insert into fin.journal_entry (id,tenant_id,entry_no,entry_date,period_id,currency,description,status,source_type,reversal_of_id)
+   values (gen_random_uuid(),$1,153,'2026-10-25',$2,'BDT','late reversal','DRAFT','REVERSAL',$3)`,
+  [A, october, octoberEntry],
+  'FIN-PERIOD-CLOSED',
+);
+await db.query(`update fin.journal_entry set status='REVERSED', reversed_by_id=$1 where id=$2`, [
+  octoberReversal,
+  octoberEntry,
+]);
+const markedStatus = (
+  await db.query(`select status, reversed_by_id from fin.journal_entry where id=$1`, [octoberEntry])
+).rows[0];
+check(
+  'the recording of a reversal is admitted into the locked month (E21)',
+  markedStatus.status === 'REVERSED' && markedStatus.reversed_by_id === octoberReversal,
+  `status=${markedStatus.status}`,
 );
 
 // 7. cross-tenant reads of entries

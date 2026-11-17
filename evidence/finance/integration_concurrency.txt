@@ -20,4 +20,4 @@ tests/integration/test_concurrency.py::test_the_close_reports_its_steps_in_the_c
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-========================= 8 passed, 1 warning in 2.40s =========================
+========================= 8 passed, 1 warning in 2.99s =========================
