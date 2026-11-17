@@ -1182,6 +1182,9 @@ CLOSE_STEPS = (
     "LEDGER_BALANCED",
     # E09: goods received and not yet invoiced, reconciled rather than demanded to be nil.
     "GRIR_RECONCILED",
+    # E14: the same argument on the other side of the ledger. A close that reconciles what the
+    # business owes and says nothing about what it is owed is a checklist with a blind side.
+    "AR_RECONCILED",
 )
 
 #: A step answers one of three things, and "not checked" is not "fine": a tenant that declares no
@@ -1309,6 +1312,32 @@ def run_close(
                     STEP_PASSED if recon.agrees else STEP_FAILED,
                     f"ledger {recon.ledger_balance} against a schedule of {recon.schedule_value} "
                     f"({recon.lines} open line(s), difference {recon.difference})",
+                )
+            )
+
+        # E14: the receivable side. Reconciled, never demanded to be nil — a tenant with open
+        # invoices is a tenant doing business, not a tenant with a problem. A tenant that has declared
+        # no control account is SKIPPED with the reason, exactly as the accrual step is, because
+        # "nothing to check" and "checked and fine" must not print the same.
+        from app.finance import ar  # noqa: PLC0415 - reporting is imported by ar's module family
+
+        if not ar.control_declared(session, tenant_id):
+            results.append(
+                (
+                    "AR_RECONCILED",
+                    STEP_SKIPPED,
+                    "no customer control account is declared; receivables are not reconciled",
+                )
+            )
+        else:
+            receivables = ar.reconcile_in_session(session, tenant_id)
+            results.append(
+                (
+                    "AR_RECONCILED",
+                    STEP_PASSED if receivables.reconciled else STEP_FAILED,
+                    f"ledger {receivables.ledger_balance} against a subledger of "
+                    f"{receivables.subledger_open} ({receivables.open_document_count} open"
+                    f" document(s), difference {receivables.difference})",
                 )
             )
 

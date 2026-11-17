@@ -26,6 +26,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0020](ADR-0020-job-semantics.md) | Job semantics: at-least-once, a lock that is an index, a dead letter that stays | ACCEPTED | **Yes** (`platform.job.manage` is human-only) |
 | [0021](ADR-0021-notification-semantics.md) | Notification semantics: a message is a fact, a channel is a job, a recipient is a permission | ACCEPTED | **Yes** (`platform.notification.monitor` is human-only) |
 | [0022](ADR-0022-supervision.md) | Supervision: silence needs two instruments, and the fleet is not tenant data | ACCEPTED | No |
+| [0023](ADR-0023-receivables-close.md) | The close reconciles both sides of the ledger | ACCEPTED | No |
 
 ## Status vocabulary
 

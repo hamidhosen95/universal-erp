@@ -309,4 +309,4 @@ tests/unit/test_schema_model_drift.py::test_ai_authority_trigger_exists PASSED [
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================= 301 passed, 1 warning in 17.62s ========================
+======================= 301 passed, 1 warning in 14.06s ========================

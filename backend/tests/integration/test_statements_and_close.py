@@ -329,10 +329,12 @@ def test_close_run_locks_the_period_when_clean(books) -> None:  # type: ignore[n
     run = reporting.run_close(books["tenant"], books["period"].id, actor=books["actor"])
     assert run.status == "CLOSED"
     assert {step.code for step in run.steps} == set(reporting.CLOSE_STEPS)
-    # E09: the GR/IR step is SKIPPED here, not PASSED — this tenant never declared an accrual
-    # account, and "not checked" is a different fact from "checked, fine" (ADR-0019).
+    # E09 and E14: the two reconciliation steps are SKIPPED here, not PASSED — this tenant declared
+    # neither an accrual account nor a customer control account, and "not checked" is a different
+    # fact from "checked, fine" (ADR-0019, ADR-0023).
     statuses = {step.code: step.status for step in run.steps}
     assert statuses.pop("GRIR_RECONCILED") == "SKIPPED"
+    assert statuses.pop("AR_RECONCILED") == "SKIPPED"
     assert all(status == "PASSED" for status in statuses.values())
 
     with pytest.raises(AppError) as exc:
