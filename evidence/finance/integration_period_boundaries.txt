@@ -1,0 +1,30 @@
+# the edges: gaps, overlaps, and a lock that used to be a one-way door (epic E17)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 15 items
+
+tests/integration/test_period_boundaries.py::test_a_year_locked_before_its_transfers_still_shows_its_trading PASSED [  6%]
+tests/integration/test_period_boundaries.py::test_the_transfer_changed_what_the_lock_could_not PASSED [ 13%]
+tests/integration/test_period_boundaries.py::test_a_locked_period_still_refuses_trading PASSED [ 20%]
+tests/integration/test_period_boundaries.py::test_the_door_is_exactly_one_entry_wide PASSED [ 26%]
+tests/integration/test_period_boundaries.py::test_the_transfer_is_idempotent_after_the_lock PASSED [ 33%]
+tests/integration/test_period_boundaries.py::test_a_date_in_a_gap_between_periods_is_refused_with_the_date PASSED [ 40%]
+tests/integration/test_period_boundaries.py::test_two_periods_may_not_share_one_day PASSED [ 46%]
+tests/integration/test_period_boundaries.py::test_a_period_may_not_end_before_it_starts PASSED [ 53%]
+tests/integration/test_period_boundaries.py::test_a_period_with_nothing_to_close_is_refused PASSED [ 60%]
+tests/integration/test_period_boundaries.py::test_a_period_closed_after_its_transfer_passes_the_step PASSED [ 66%]
+tests/integration/test_period_boundaries.py::test_the_trial_balance_turns_over_the_same_amount_each_side PASSED [ 73%]
+tests/integration/test_period_boundaries.py::test_the_sheet_balances_at_every_month_end_through_a_lock_and_a_transfer PASSED [ 80%]
+tests/integration/test_period_boundaries.py::test_the_equity_statement_rolls_the_result_into_retained_earnings PASSED [ 86%]
+tests/integration/test_period_boundaries.py::test_the_year_sits_beside_the_year_before_it PASSED [ 93%]
+tests/integration/test_period_boundaries.py::test_a_report_over_a_range_no_period_covers_is_empty_not_an_error PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 15 passed, 1 warning in 6.40s =========================

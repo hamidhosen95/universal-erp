@@ -1230,6 +1230,10 @@ CLOSE_STEPS = (
     # E14: the same argument on the other side of the ledger. A close that reconciles what the
     # business owes and says nothing about what it is owed is a checklist with a blind side.
     "AR_RECONCILED",
+    # E17: the result. A lock that says nothing about an untransferred result hides the fact that the
+    # period closed with profit sitting outside retained earnings (defect D-84). Reported, not blocked:
+    # an untransferred result is a legitimate state, and the door now stays open after the lock.
+    "RESULT_TRANSFERRED",
 )
 
 #: A step answers one of three things, and "not checked" is not "fine": a tenant that declares no
@@ -1386,6 +1390,24 @@ def run_close(
                 )
             )
 
+        # E17: has the period's result reached retained earnings? `movements` is the whole period,
+        # closing entries included, so the residue is nil exactly when a closing entry has cleared the
+        # profit-and-loss accounts. SKIPPED is not a soft pass: it names the amount that is still sitting
+        # in the income statement and says it can still be transferred.
+        income = sum((m.amount for m in movements if m.moved and m.account_type == "INCOME"), Decimal("0"))
+        expense = sum((m.amount for m in movements if m.moved and m.account_type == "EXPENSE"), Decimal("0"))
+        residue = income - expense
+        results.append(
+            (
+                "RESULT_TRANSFERRED",
+                STEP_PASSED if residue == 0 else STEP_SKIPPED,
+                "the period's result is nil; nothing is left in the profit-and-loss accounts"
+                if residue == 0
+                else f"{residue} of result is still unclosed; it stays transferable after the lock "
+                "(post_closing_entries)",
+            )
+        )
+
         assert [code for code, _, _ in results] == list(CLOSE_STEPS), "close checklist order drifted"
 
         for code, step_status, detail in results:
@@ -1460,11 +1482,11 @@ def post_closing_entries(
         )
         if period is None:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "no such fiscal period")
-        if period.status != "OPEN":
-            raise AppError(
-                ErrorCode.FIN_PERIOD_CLOSED,
-                f"period {period.code} is {period.status}; a closing entry needs an open period",
-            )
+        # Epic E17: this used to refuse a closed period, which made the lock a one-way door — a period
+        # locked before its result was transferred could never transfer it, so the result was stranded
+        # in the profit-and-loss accounts forever (defect D-84). The transfer is allowed after the lock
+        # and it is the *only* write that is: a trading entry into a locked period is still refused by
+        # the service and by `fin.assert_period_open` (ADR-0026).
         existing = session.scalar(
             select(JournalEntry).where(
                 JournalEntry.tenant_id == tenant_id,

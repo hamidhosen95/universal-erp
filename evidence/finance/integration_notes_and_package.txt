@@ -28,4 +28,4 @@ tests/integration/test_notes_and_package.py::test_a_note_cannot_reach_another_te
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 17 passed, 1 warning in 3.12s =========================
+======================== 17 passed, 1 warning in 2.29s =========================

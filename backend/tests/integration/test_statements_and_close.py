@@ -338,7 +338,12 @@ def test_close_run_locks_the_period_when_clean(books) -> None:  # type: ignore[n
     statuses = {step.code: step.status for step in run.steps}
     assert statuses.pop("GRIR_RECONCILED") == "SKIPPED"
     assert statuses.pop("AR_RECONCILED") == "SKIPPED"
+    # Epic E17: the close now says whether the period's result reached retained earnings. It has not,
+    # and that is reported rather than blocked — the lock no longer strands it (defect D-84).
+    assert statuses.pop("RESULT_TRANSFERRED") == "SKIPPED"
     assert all(status == "PASSED" for status in statuses.values())
+    residue = {step.code: step.detail for step in run.steps}["RESULT_TRANSFERRED"]
+    assert residue is not None and "100" in residue and "unclosed" in residue
 
     with pytest.raises(AppError) as exc:
         _post(books, "1010", "4000", "10")

@@ -651,3 +651,59 @@ before any code ran: 2026 result **60,000**, retained earnings **66,000** at 31 
 6,000 in a December loss, prior year **6,000** as the comparative, bank equal to retained earnings, and a
 trial balance turning over **330,000** a side with revenue and expense at nil. Raw output:
 `evidence/finance/integration_year_close.txt`. See ADR-0025 and `docs/reviews/EPIC_E16.md`.
+
+## 23. The period lock's edges (epic E17, 18 November 2026)
+
+A locked period refuses every journal entry dated inside it. One of those entries is not trading: the
+**closing entry**, which moves a result that has already been computed out of the profit-and-loss accounts
+into retained earnings. Because the refusal had no exception, a tenant who locked a month *before*
+transferring its result stranded that result permanently (defect **D-84**) — and the practice it forbade
+(*lock the months, transfer at year end*) is the ordinary close. There is no reopen, and a later period's
+closing entry cannot sweep an earlier period's range (D-19).
+
+**The lock now has exactly one door**, in the trigger that closed it (`0015`):
+
+```sql
+IF v_status <> 'OPEN' THEN
+    IF NOT (
+        NEW.source_type = 'CLOSING'
+        AND NEW.closes_period_id IS NOT NULL
+        AND NEW.closes_period_id = NEW.period_id   -- names the period it enters
+        AND NEW.entry_date = v_end                  -- dated at that period's end
+    ) THEN
+        RAISE EXCEPTION 'FIN-PERIOD-CLOSED: period % is closed', NEW.period_id ...;
+    END IF;
+END IF;
+```
+
+| Write into a locked period | Result |
+|---|---|
+| a trading entry of any source type | refused (`FIN-PERIOD-CLOSED`) |
+| `CLOSING`, naming that period, dated its `ends_on` | accepted — the transfer of a result |
+| `CLOSING` dated mid-period | refused |
+| `CLOSING` naming a different period | refused |
+| `REVERSAL` of a closing entry | refused: the door is one-way by design, and a correction is an adjusting entry in the next open period |
+
+What a transfer may change in a period that has been reported is the whole safety argument: the **income
+statement does not read it** (E16-1), the trial balance still balances, no cash account moves, and retained
+earnings receives what the period earned. Nothing the period *reported as trading* can change.
+
+**The close checklist gains a seventh step, `RESULT_TRANSFERRED`** — `PASSED` when the period's
+profit-and-loss accounts are nil, `SKIPPED` with the amount when they are not (*"600.0000 of result is
+still unclosed; it stays transferable after the lock"*). It does not block: an untransferred result is a
+legitimate state the equity statement already presents, and blocking would force one closing practice on
+every tenant and rewrite the close contract E10 and E14 proved.
+
+**The edges that were already right** are now proved rather than assumed: a posting dated in a gap between
+periods is refused with the date (`FIN-PERIOD-NOT-FOUND`); two periods may not share one day
+(`FIN-PERIOD-OVERLAP`); a period may not end before it starts (`VALIDATION-FAILED`); a period with no
+profit-and-loss movement refuses to close (`FIN-CLOSE-BLOCKED`); and a **report** over a range no period
+covers is empty rather than an error — a report is a query, a posting is a claim about the book.
+
+The proof is `backend/tests/integration/test_period_boundaries.py` (15 tests, AC1–AC7) — a year locked
+before its twelve transfers, reaching E16's figures to the paisa: 2026 result **60,000**, retained earnings
+**66,000**, prior year **6,000**, turnover **330,000** a side, revenue and expense nil at 31 December — plus
+**control D** in `rls_finance_control.test.mjs`, which bypasses the service and proves the trigger is what
+refuses. Raw output: `evidence/finance/integration_period_boundaries.txt`,
+`evidence/finance/ledger_negative_controls.txt`, `evidence/finance/migration_0015.txt`. See ADR-0026 and
+`docs/reviews/EPIC_E17.md`.
