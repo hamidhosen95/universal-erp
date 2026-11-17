@@ -28,6 +28,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0022](ADR-0022-supervision.md) | Supervision: silence needs two instruments, and the fleet is not tenant data | ACCEPTED | No |
 | [0023](ADR-0023-receivables-close.md) | The close reconciles both sides of the ledger | ACCEPTED | No |
 | [0024](ADR-0024-provenance.md) | Provenance: a trace is a checklist for one entry, and never reads around a permission | ACCEPTED | No |
+| [0025](ADR-0025-closing-entry-boundary.md) | A closing entry belongs to the balance sheet, and the income statement reports trading | ACCEPTED | No |
 
 ## Status vocabulary
 

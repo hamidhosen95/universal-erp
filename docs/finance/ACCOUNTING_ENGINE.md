@@ -605,3 +605,49 @@ payments), no supplier advances (D-45), a debit note folded into the credit note
 creation still on `finance.party.manage` (D-47), withholding as an entered amount (D-48), **no
 payment approval / maker-checker** (D-49), and settlement inside a closed period permitted for a
 set-off that posts nothing (D-50).
+
+## 22. A year of closes (epic E16, 18 November 2026)
+
+Every section above proves **one period**. A year is where a close's arithmetic stops resetting: retained
+earnings accumulates, comparatives are computed rather than entered, and a mistake that cancels inside a
+month stops cancelling. The epic's first act was to read `_MOVEMENT_SQL` and ask what the income statement
+does with a **closing entry**.
+
+It counted it. A closing entry is a posted line, and it is by construction the **inversion of every
+profit-and-loss account for the period** — so a closed month's income statement read nil, and after twelve
+*correct* month-end closes the **annual** statement read nil as well, with the whole year in retained
+earnings (defect **D-77**). The balance sheet, the equity statement and the trial balance were right
+throughout, which is why nothing tied the profit and loss to them and the defect stayed hidden.
+
+**A closing entry is a balance-sheet fact.** One predicate draws the line, with the safe default on the
+include side:
+
+```python
+# `_MOVEMENT_SQL` — `include_closing` defaults to True
+AND (CAST(:include_closing AS boolean) OR e.source_type <> 'CLOSING')
+```
+
+| Reader | Closing entries | Why |
+|---|---|---|
+| Income statement — current **and** prior | excluded | it reports trading; a closing entry is the *transfer* of a result, not a second result |
+| Cash-flow statement | excluded | it derives its result from the profit-and-loss accounts, so a closing entry cancels it |
+| Balance sheet | included | retained earnings is *made of* closing entries |
+| Equity roll-forward | included — with a second load for the result | the transfer is the movement it presents; the result beside it must still be trading |
+| Trial balance, close checklist | included | both read the whole ledger |
+
+Two consequences worth writing down in the engine's manual rather than only in a test:
+
+1. **A statement can need the same range twice, for two questions.** `equity_statement` loads the range
+   with the closing entries for its rows and without them for `result_for_period`; `unclosed_result_at_end`
+   keeps the inclusive load, because it means *result still sitting on the profit-and-loss accounts* and that
+   residue must fall to nil once the result has been transferred. Before E16 no test made the two disagree.
+2. **A year is a report about twelve periods, not a thirteenth close.** Nothing in the engine defines a year,
+   no annual closing entry exists, and the fiscal calendar remains the tenant's (`EPIC_E04B.md` decisions 1–2).
+   Retained earnings accumulates one closing entry at a time, and the balance sheet balances at **every**
+   month end — not only the last.
+
+The proof is `backend/tests/integration/test_year_close.py` (12 tests, AC1–AC8) against a table worked out
+before any code ran: 2026 result **60,000**, retained earnings **66,000** at 31 December after **falling**
+6,000 in a December loss, prior year **6,000** as the comparative, bank equal to retained earnings, and a
+trial balance turning over **330,000** a side with revenue and expense at nil. Raw output:
+`evidence/finance/integration_year_close.txt`. See ADR-0025 and `docs/reviews/EPIC_E16.md`.
