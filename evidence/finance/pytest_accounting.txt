@@ -334,4 +334,4 @@ tests/unit/test_package_checks.py::test_the_refusal_code_is_mapped_and_distinct 
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================= 326 passed, 1 warning in 19.80s ========================
+======================= 326 passed, 1 warning in 20.12s ========================

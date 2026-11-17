@@ -25,12 +25,12 @@ PASS  with the trigger dropped, the grant succeeds  [granted]
 
 # control D: the period lock, and the one door E17 opened
 
-PASS  baseline — a trading entry cannot enter a locked period  [FIN-PERIOD-CLOSED: period 5fd98c7f-b495-49cb-b235-6cfe70f38ccd is clos]
+PASS  baseline — a trading entry cannot enter a locked period  [FIN-PERIOD-CLOSED: period 03b83fcd-8d89-4e01-9857-dec84b606da2 is clos]
 PASS  the transfer of a result may enter a locked period (E17)  [accepted]
-PASS  a closing entry dated anywhere but the period end is still refused  [FIN-PERIOD-CLOSED: period 5fd98c7f-b495-49cb-b235-6cfe70f38ccd is clos]
-PASS  a closing entry naming a different period is still refused  [FIN-PERIOD-CLOSED: period 5fd98c7f-b495-49cb-b235-6cfe70f38ccd is clos]
+PASS  a closing entry dated anywhere but the period end is still refused  [FIN-PERIOD-CLOSED: period 03b83fcd-8d89-4e01-9857-dec84b606da2 is clos]
+PASS  a closing entry naming a different period is still refused  [FIN-PERIOD-CLOSED: period 03b83fcd-8d89-4e01-9857-dec84b606da2 is clos]
 PASS  the open period still admits trading, so the guard is not refusing everything  [accepted]
 PASS  with the lock replaced by a permissive function, the trading entry posts  [posted]
-PASS  after rollback the lock is back and refuses again  [FIN-PERIOD-CLOSED: period 5fd98c7f-b495-49cb-b235-6cfe70f38ccd is clos]
+PASS  after rollback the lock is back and refuses again  [FIN-PERIOD-CLOSED: period 03b83fcd-8d89-4e01-9857-dec84b606da2 is clos]
 
 RESULT: PASS (every guard is load-bearing)

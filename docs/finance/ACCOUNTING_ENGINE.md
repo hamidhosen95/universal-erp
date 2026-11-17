@@ -752,3 +752,92 @@ The proof is `backend/tests/integration/test_package_after_close.py` (8 tests) a
 **120,000**, expense **60,000**, result **60,000**, prior **6,000**, retained earnings **66,000** = bank,
 cash flow reconciled, every note **tied after the closes**, coverage complete. Raw output:
 `evidence/finance/integration_package.txt`. See ADR-0027 and `docs/reviews/EPIC_E18.md`.
+
+## 25. Two writers, one ledger (epic E19, 18 November 2026)
+
+Every proof before this section ran **sequentially**, and the evidence pack has said so in writing since
+E04: *"no load or multi-writer contention test has been executed."* The engine carried three concurrency
+mechanisms nobody had raced — a transactional entry sequence, an advisory lock behind the period-overlap
+trigger, and the row locks the close never took. E19 raced all three. Two came out **sound**; the third was
+**missing**, and that is the epic.
+
+### 25.1 What held
+
+| Mechanism | The race | Result |
+|---|---|---|
+| `fin.entry_sequence` (ADR-0009) | 4 writers × 10 postings, started on a barrier | numbers **1…40**, distinct, **gapless**, every entry balanced, trial balance 400 a side |
+| `fin.assert_period_no_overlap` (`pg_advisory_xact_lock`) | 4 writers declaring the same month at once | exactly **one** `OK`, three `FIN-PERIOD-OVERLAP` refusals, **one** period row |
+
+The sequence is a single `INSERT … ON CONFLICT (tenant_id) DO UPDATE … RETURNING next_no - 1` inside the
+entry's own transaction, so the counter row is the lock and a rollback costs no number. It had never been
+raced; now it has.
+
+### 25.2 D-86 — the close's verdict did not describe what it froze
+
+```
+thread A   run_close(2026-01)   PERIOD_OPEN ✓  NO_DRAFT_ENTRIES ✓  …  all passing   ← a read
+thread B          post_entry(2026-01-31, 250)  → committed                          ← a write
+thread A   … locks the period   →  CLOSED
+entries in the closed period: [(1, 'before'), (2, 'landed during the close')]
+```
+
+`run_close` **read** the period, decided, then **wrote** to it, with no lock in between. A posting that
+committed inside that window was neither seen by the checklist nor refused by the lock: it landed inside a
+closed period and the run recorded "no drafts, balanced, reconciled" about a period that no longer matched
+the verdict it froze. Invisible in every sequential test, because the window only exists when two writers
+overlap.
+
+The fix is two row locks on the object the close freezes — no schema, no new table:
+
+```python
+# reporting.run_close / service.close_period — the lock comes before the first step
+period = session.get(FiscalPeriod, period_id, with_for_update=True)
+
+# service._find_period — every posting, including a closing transfer
+select(FiscalPeriod).where(...).with_for_update(read=True)
+```
+
+`FOR UPDATE` in the close means a posting already in flight **blocks** it, so the checklist reads the period
+as it will lock it; `FOR SHARE` on the posting path means postings still run concurrently with each other and
+exclude only the close. A posting that arrives during a close waits, re-reads the status, and is refused with
+`FIN-PERIOD-CLOSED` — **the race now has two outcomes, not three**:
+
+| Outcome | When |
+|---|---|
+| inside the period **and the checklist saw it** | the posting committed before the close acquired the row |
+| **refused** (`FIN-PERIOD-CLOSED`) | the close held the row when the posting asked |
+
+Lock order is one-way (period row, then the entry sequence), so the pair cannot deadlock.
+
+### 25.3 D-87 — the checklist's order was sorted on a constant
+
+Found by the same epic, in the read path. `fin.close_step.checked_at` carries `now()`, which in PostgreSQL is
+the **transaction's** start time — every step of a run has the *same* value, so
+`ORDER BY checked_at` sorted a constant and a run came back in whatever order the plan produced. The order is
+not decoration: `PERIOD_OPEN` comes first and `RESULT_TRANSFERRED` last, and `run_close` asserts that order
+before writing. A long-standing test had been passing on heap order and failed the first time E19 changed the
+transaction's shape. The read now sorts by the declared `CLOSE_STEPS`, unknown codes last, and a new assertion
+records *why* the column cannot carry the order (`SELECT DISTINCT checked_at` returns one row).
+
+### 25.4 The proof
+
+`backend/tests/integration/test_concurrency.py` — **8 tests**, real threads, one connection per writer, no
+sleeps: a `threading.Barrier` decides when the writers start, an event inside the checklist decides the
+interleaving of the close and the posting. The close-vs-post test is written as the **dichotomy**, not as a
+timing, so it does not flake (three consecutive runs, same result).
+
+Two assertions are worth naming because they prove the lock rather than the outcome:
+
+- **the lock is load-bearing** — one session holds `SELECT … FOR UPDATE` on the period row, a second session's
+  `_find_period` under a 700 ms `statement_timeout` is **cancelled while waiting**, and succeeds once the lock
+  is released. A timeout is proof of waiting; a sleep is not.
+- **idempotency survives a race** — two writers, one `idempotency_key`: exactly one entry, at most one
+  `CONFLICT`, both writers told the same truth.
+
+Also proved: two tenants posting concurrently keep their own sequence (each numbering from 1) and each sees
+only its own entries. Raw output: `evidence/finance/integration_concurrency.txt`. See ADR-0028 and
+`docs/reviews/EPIC_E19.md`.
+
+**What this section does not claim.** Six threads prove a locking discipline, not a capacity plan. There is no
+throughput number here, no soak test, and no answer yet for a multi-process or read-replica deployment, where
+row locks alone are not the whole story. Those are named, not implied.

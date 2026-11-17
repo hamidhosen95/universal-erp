@@ -1276,7 +1276,12 @@ def run_close(
     from app.finance.models import FiscalPeriod
 
     with tenant_session(tenant_id) as session:
-        period = session.get(FiscalPeriod, period_id)
+        # Epic E19: the row lock comes **first**, before a single step is checked. The checklist reads the
+        # period and then applies a write to it; without this lock a posting could commit in between, so the
+        # run would record "no drafts, balanced, reconciled" about a period that no longer matched the
+        # verdict it froze (defect D-86). `FOR UPDATE` waits for in-flight postings (they hold `FOR SHARE`,
+        # `service._find_period`) and refuses the ones that arrive afterwards.
+        period = session.get(FiscalPeriod, period_id, with_for_update=True)
         if period is None or period.tenant_id != tenant_id:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
 
@@ -1451,10 +1456,15 @@ def run_close(
             },
         )
         session.flush()
-        steps = list(
-            session.scalars(
-                select(CloseStep).where(CloseStep.run_id == run.id).order_by(CloseStep.checked_at)
-            )
+        # Epic E19 / D-87: `checked_at` carries `now()`, which is the *transaction's* start time — every step
+        # of a run therefore has the same value, and `ORDER BY checked_at` sorted a constant. The order a run
+        # reports is not decoration: `PERIOD_OPEN` comes first and `RESULT_TRANSFERRED` last, and the code
+        # asserts that order before writing. So the order is read from the checklist's declaration, and a step
+        # the declaration does not know is placed last rather than dropped.
+        position = {code: index for index, code in enumerate(CLOSE_STEPS)}
+        steps = sorted(
+            session.scalars(select(CloseStep).where(CloseStep.run_id == run.id)),
+            key=lambda step: (position.get(step.code, len(CLOSE_STEPS)), step.code),
         )
         payload = CloseRunRead.model_validate(run)
         payload.steps = [CloseStepRead.model_validate(step) for step in steps]

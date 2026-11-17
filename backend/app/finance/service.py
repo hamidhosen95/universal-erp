@@ -184,7 +184,9 @@ def close_period(
     correlation_id: str | None = None,
 ) -> FiscalPeriod:
     with tenant_session(tenant_id, actor) as session:
-        period = session.get(FiscalPeriod, period_id)
+        # Epic E19: the same row lock `run_close` takes, for the same reason — the direct close is the other
+        # door into the same lock, and both must wait for postings already in flight (defect D-86).
+        period = session.get(FiscalPeriod, period_id, with_for_update=True)
         if period is None:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
         if period.status == "CLOSED":
@@ -255,12 +257,18 @@ def _find_period(
     result has nowhere to go: `transfer_for` names the period a closing entry is entering, and it is
     honoured only when it is *that* period, dated exactly at its end. Everything else stays refused.
     """
+    # Epic E19: `FOR SHARE` is what makes the close's verdict true. `run_close` takes this row `FOR UPDATE`
+    # before it runs its steps, so a posting either commits before the checklist reads the period or waits
+    # here and is then refused — there is no state where a posting lands between the verdict and the lock
+    # (defect D-86). Shared, not exclusive: two postings do not block each other, only the close blocks them.
     period = session.scalar(
-        select(FiscalPeriod).where(
+        select(FiscalPeriod)
+        .where(
             FiscalPeriod.tenant_id == tenant_id,
             FiscalPeriod.starts_on <= on_date,
             FiscalPeriod.ends_on >= on_date,
         )
+        .with_for_update(read=True)
     )
     if period is None:
         raise AppError(
