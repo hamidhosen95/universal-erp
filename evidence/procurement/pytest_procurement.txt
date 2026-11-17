@@ -175,4 +175,4 @@ tests/integration/test_p2p_flow.py::test_the_audit_trail_reads_like_the_story SK
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-================== 74 passed, 93 skipped, 1 warning in 12.45s ==================
+================== 74 passed, 93 skipped, 1 warning in 10.33s ==================

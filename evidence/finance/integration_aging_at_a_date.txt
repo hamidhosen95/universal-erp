@@ -1,0 +1,22 @@
+# aging and reconciliation at a date, not at now (epic E22)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 7 items
+
+tests/integration/test_aging_as_at_date.py::test_the_receivable_as_it_stood_on_three_dates PASSED [ 14%]
+tests/integration/test_aging_as_at_date.py::test_a_december_receipt_does_not_move_novembers_aging PASSED [ 28%]
+tests/integration/test_aging_as_at_date.py::test_november_closes_although_december_has_already_happened PASSED [ 42%]
+tests/integration/test_aging_as_at_date.py::test_the_whole_book_is_still_the_whole_book PASSED [ 57%]
+tests/integration/test_aging_as_at_date.py::test_the_report_refuses_at_the_date_it_was_asked_about PASSED [ 71%]
+tests/integration/test_aging_as_at_date.py::test_the_payable_as_it_stood_on_two_dates PASSED [ 85%]
+tests/integration/test_aging_as_at_date.py::test_a_december_payment_does_not_move_novembers_payable_aging PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================= 7 passed, 1 warning in 2.99s =========================

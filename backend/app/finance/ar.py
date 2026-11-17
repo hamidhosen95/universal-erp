@@ -23,9 +23,10 @@ import uuid
 from collections.abc import Iterable, Sequence
 from decimal import Decimal
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import case, delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.finance import service as ledger
 from app.finance.subledger import (  # noqa: F401 — re-exported for callers and tests
@@ -975,35 +976,93 @@ def _post_settlement(
 # ================================================================ reports
 
 
-def _open_items(session: Session, tenant_id: uuid.UUID) -> list[OpenItem]:
+def _allocated_by(as_of: datetime.date) -> ColumnElement[Decimal]:
+    """Everything that has reduced the document by `as_of`, in **ledger sign** (epic E22).
+
+    Two rows can move a document, exactly as `fin.apply_subledger_allocation` does it: an allocation
+    against it (`document_id`), and — for a credit note — the allocations that spend it
+    (`source_document_id`). The allocation carries its accounting date (`allocated_on`), so a report
+    about January is not moved by a receipt banked in March.
+    """
+
+    def total(column) -> ColumnElement[Decimal]:  # type: ignore[no-untyped-def]
+        return (
+            select(func.coalesce(func.sum(ArAllocation.amount), 0))
+            .where(column == ArDocument.id, ArAllocation.allocated_on <= as_of)
+            .correlate(ArDocument)
+            .scalar_subquery()
+        )
+
+    return total(ArAllocation.document_id) + total(ArAllocation.source_document_id)
+
+
+def _open_items(session: Session, tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> list[OpenItem]:
+    """Open items — as they are now, or as they stood on `as_of` (epic E22, D-83).
+
+    With a date, a document's open amount is its total minus what was allocated to it **on or before** that
+    date, and a document dated after it did not exist yet. Without one, the maintained column is the answer and
+    the question is "now" — which is what the aging report used to ask while *printing* a past date.
+    """
+    if as_of is None:
+        rows = session.execute(
+            select(Party.code, Party.name, ArDocument.due_date, ArDocument.open_amount)
+            .join(Party, Party.id == ArDocument.party_id)
+            .where(
+                ArDocument.tenant_id == tenant_id,
+                ArDocument.status == "POSTED",
+                ArDocument.open_amount != ZERO,
+            )
+        ).all()
+        return [
+            OpenItem(party_code=code, party_name=name, due_date=due, open_amount=amount)
+            for code, name, due, amount in rows
+        ]
+
+    allocated_by_then = _allocated_by(as_of)
+    # The sign convention is `open_amount_at_posting`'s, restated in SQL: an invoice opens positive,
+    # a credit note negative, and an allocation moves the open amount toward zero **in ledger sign**.
+    signed = case((ArDocument.document_type.in_(DEBIT_TYPES), 1), else_=-1)
+    open_at = (signed * (ArDocument.total_amount - allocated_by_then)).label("open_amount")
     rows = session.execute(
-        select(Party.code, Party.name, ArDocument.due_date, ArDocument.open_amount)
+        select(
+            Party.code,
+            Party.name,
+            ArDocument.due_date,
+            open_at,
+        )
         .join(Party, Party.id == ArDocument.party_id)
         .where(
             ArDocument.tenant_id == tenant_id,
             ArDocument.status == "POSTED",
-            ArDocument.open_amount != ZERO,
+            ArDocument.document_date <= as_of,
         )
     ).all()
     return [
-        OpenItem(
-            party_code=row[0],
-            party_name=row[1],
-            due_date=row[2],
-            open_amount=row[3],
-        )
-        for row in rows
+        OpenItem(party_code=code, party_name=name, due_date=due, open_amount=amount)
+        for code, name, due, amount in rows
+        if amount != ZERO
     ]
 
 
-def reconciliation(tenant_id: uuid.UUID, *, party_type: str = "CUSTOMER") -> ArReconciliationOut:
-    """The subledger and the ledger, computed two ways. A difference refuses the report."""
+def reconciliation(
+    tenant_id: uuid.UUID, *, party_type: str = "CUSTOMER", as_of: datetime.date | None = None
+) -> ArReconciliationOut:
+    """The subledger and the ledger, computed two ways. A difference refuses the report.
+
+    `as_of` compares the two sides **at a date** (epic E22): the subledger as it stood then, against the
+    control account as it stood then. Without it the comparison is the whole book, which is what "now" means
+    when no date is given.
+    """
     with tenant_session(tenant_id) as session:
-        return reconcile_in_session(session, tenant_id, party_type=party_type)
+        return reconcile_in_session(session, tenant_id, party_type=party_type, as_of=as_of)
 
 
 def reconcile_in_session(
-    session: Session, tenant_id: uuid.UUID, *, party_type: str = "CUSTOMER"
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    party_type: str = "CUSTOMER",
+    as_of: datetime.date | None = None,
 ) -> ArReconciliationOut:
     """The same comparison, inside a caller's transaction — the close checklist's entry point.
 
@@ -1015,40 +1074,44 @@ def reconcile_in_session(
     account = session.get(Account, control.account_id)
     assert account is not None
 
-    subledger = session.scalar(
-        select(func.coalesce(func.sum(ArDocument.open_amount), 0)).where(
-            ArDocument.tenant_id == tenant_id,
-            ArDocument.status == "POSTED",
-            ArDocument.control_account_id == control.account_id,
+    # Epic E22 / D-83: one date on both sides. With `as_of`, the subledger is what was open **then** and the
+    # ledger is the control account **then**; without it, both are the whole book. The aging report always
+    # supplies its own date, so a report can no longer be about two different days.
+    documents = [
+        ArDocument.tenant_id == tenant_id,
+        ArDocument.status == "POSTED",
+        ArDocument.control_account_id == control.account_id,
+    ]
+    entries = [
+        JournalLine.tenant_id == tenant_id,
+        JournalLine.account_id == control.account_id,
+        JournalEntry.status == "POSTED",
+    ]
+    if as_of is not None:
+        documents.append(ArDocument.document_date <= as_of)
+        entries.append(JournalEntry.entry_date <= as_of)
+
+    if as_of is None:
+        subledger = session.scalar(
+            select(func.coalesce(func.sum(ArDocument.open_amount), 0)).where(*documents)
         )
-    )
-    document_count = session.scalar(
-        select(func.count())
-        .select_from(ArDocument)
-        .where(
-            ArDocument.tenant_id == tenant_id,
-            ArDocument.status == "POSTED",
-            ArDocument.control_account_id == control.account_id,
+        open_count = session.scalar(
+            select(func.count()).select_from(ArDocument).where(*documents, ArDocument.open_amount != ZERO)
         )
-    )
-    open_count = session.scalar(
-        select(func.count())
-        .select_from(ArDocument)
-        .where(
-            ArDocument.tenant_id == tenant_id,
-            ArDocument.status == "POSTED",
-            ArDocument.control_account_id == control.account_id,
-            ArDocument.open_amount != ZERO,
+    else:
+        allocated_by_then = _allocated_by(as_of)
+        signed = case((ArDocument.document_type.in_(DEBIT_TYPES), 1), else_=-1)
+        open_at = (signed * (ArDocument.total_amount - allocated_by_then)).label("open_amount")
+        subledger = session.scalar(select(func.coalesce(func.sum(open_at), 0)).where(*documents))
+        open_count = session.scalar(
+            select(func.count()).select_from(ArDocument).where(*documents, open_at != ZERO)
         )
-    )
+
+    document_count = session.scalar(select(func.count()).select_from(ArDocument).where(*documents))
     ledger_total = session.scalar(
         select(func.coalesce(func.sum(JournalLine.base_debit - JournalLine.base_credit), 0))
         .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
-        .where(
-            JournalLine.tenant_id == tenant_id,
-            JournalLine.account_id == control.account_id,
-            JournalEntry.status == "POSTED",
-        )
+        .where(*entries)
     )
 
     result = reconcile(Decimal(str(subledger)), Decimal(str(ledger_total)))
@@ -1083,7 +1146,9 @@ def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> Ag
     if as_of is None:
         with tenant_session(tenant_id) as session:
             as_of = tenant_business_date(session, tenant_id)
-    check = reconciliation(tenant_id)
+    # Epic E22 / D-83: the check is made at the report's own date, and against items as they stood then —
+    # otherwise a month-end aging could only be issued at an instant when nothing had happened since.
+    check = reconciliation(tenant_id, as_of=as_of)
     result = reconcile(check.subledger_open, check.ledger_balance)
     assert_reconciled(
         result,
@@ -1093,7 +1158,7 @@ def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> Ag
 
     with tenant_session(tenant_id) as session:
         edges = aging_edges(session, tenant_id)
-        items = _open_items(session, tenant_id)
+        items = _open_items(session, tenant_id, as_of=as_of)
         rows, totals, grand = age(items, as_of, edges)
         currency = _functional_currency(session, tenant_id) or ""
 

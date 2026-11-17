@@ -103,6 +103,6 @@ the cut-off resolver it genuinely calls.
 
 ## Open, unchanged
 
-**D-83** (AR reconciliation all-time), **D-60**, **D-61**, **D-73**, **D-89** (a closed month's entries cannot
+**D-83** (AR reconciliation all-time — **fixed by E22**), **D-60**, **D-61**, **D-73**, **D-89** (a closed month's entries cannot
 be marked reversed), D-66's `/health/scheduler` half, email transport unproven — and **E07-8 / `ORG-01`**
 (multi-company, carrying D-62), which needs an owner decision rather than more code.

@@ -994,3 +994,72 @@ tenant at 19:30Z on 31 January reverses a January entry with no date given, the 
 and the mark is recorded. Raw output: `evidence/finance/integration_locked_reversal.txt`,
 `evidence/finance/migration_0016.txt`, `evidence/finance/ledger_invariants.txt`,
 `evidence/finance/ledger_negative_controls.txt`. See ADR-0030 and `docs/reviews/EPIC_E21.md`.
+
+## 28. A report at a date (epic E22, 18 November 2026)
+
+E05's aging report took a date and used it for one thing: measuring `due_date` against it. The amounts it
+aged were **today's** open amounts, and the reconciliation it refused on was **today's** reconciliation. A
+report "as at 31 January", issued in March, was a report of March wearing January's date — and it was
+withheld whenever anything had moved since, which is the one condition under which a month-end aging is
+actually wanted. That is **D-83**, and it had a second half: the close's `AR_RECONCILED` step reconciled
+"now", so a February receipt made January unclosable in February, while the GR/IR step one line above had
+reconciled `as_of=period.ends_on` since E09-6.
+
+### 28.1 An open amount is a question about a day
+
+```
+open at as_of  =  sign × ( total_amount − Σ allocations where allocated_on <= as_of )
+                  for documents with document_date <= as_of and status = 'POSTED'
+```
+
+`sign` is `open_amount_at_posting`'s: an invoice opens positive and a credit note negative; a bill opens
+negative and a supplier credit positive. Two allocation relationships count, because
+`fin.apply_subledger_allocation` uses two — the allocations *against* a document (`document_id`) and, for a
+credit note, the allocations that *spend* it (`source_document_id`). Getting the second one wrong was visible
+immediately: the November book reconciled at 9,000 against a ledger of 10,000 because a 1,000 credit note
+applied in November left no row on itself.
+
+The ledger side is the control account's `sum(debit − credit)` over posted lines whose entry is dated on or
+before `as_of` — the statements' own rule (ADR-0019). **One date, both sides**: `reconcile_in_session` builds
+both predicate sets from a single argument, and `aging_report` always passes its own.
+
+### 28.2 Nothing changed for a caller who does not ask
+
+`as_of=None` still means the whole book, so `/ar/reconciliation` and `/ap/reconciliation` without a parameter
+answer exactly as they did, and everyday aging is unchanged. Both routes accept `?as_of=YYYY-MM-DD`
+(`422` for anything else). `AgingReportOut.as_of` already named the day; now it *is* the day. No schema, no
+migration, no new error code, no new permission.
+
+### 28.3 The close reconciles the month it names
+
+`reporting.run_close` now passes `as_of=period.ends_on` to `ar.reconcile_in_session`, matching GR/IR. A
+November close performed after December business reconciles November: the step's detail carries **8,000**, the
+month-end figure, while the whole book says 6,000.
+
+Before the fix the step did not fail — it **passed**, saying *"ledger 6,000 against a subledger of 6,000"* for
+a month that ended at 8,000. Measured against `9637b66`, six of E22's seven integration tests fail; the raw
+output is `evidence/finance/aging_before_e22.txt`. A checklist that reconciles the present and calls it the
+month is worse than one that refuses.
+
+The checklist still has **no payables step** (it reconciles receivables and GR/IR only). That asymmetry is
+recorded as **D-90** in `docs/reviews/EPIC_E22.md`; the payables *report* is dated exactly as the receivable
+one is, but a month can close with `2000` out of step with its subledger.
+
+### 28.4 The proof
+
+`backend/tests/integration/test_aging_as_at_date.py` — **7 tests** on one book with December business done
+before anyone asks about November: the receivable is 10,000 on 27 November, 8,000 on 30 November and 6,000 on
+31 December, each reconciled against a plain-SQL read of `1200` at that date; a December receipt does not move
+November's aging while December's own buckets move; November closes with `AR_RECONCILED` **PASSED**
+on a book that already has December in it, where before the fix the same step passed while naming 6,000; `as_of=None`
+still reports the whole book with its document counts; a manual December posting is invisible to November and
+still refused by December with `FIN-AR-UNRECONCILED`; and the payables side is symmetric in ledger sign
+(−3,000 at 30 November, −2,000 at 31 December) with its aging printed positive.
+
+`backend/tests/unit/test_aging_as_of_maths.py` — **5 tests** on the algebra and its signs, including the
+payable side's, because the payables sign error above was made and caught on paper first.
+
+`backend/tests/api/test_aging_as_of_route.py` — **3 tests**: `?as_of=` reaches the service on both routes, no
+parameter still means `None`, and a malformed date is `422` before any service is asked.
+
+Raw output: `evidence/finance/integration_aging_at_a_date.txt`. See ADR-0031 and `docs/reviews/EPIC_E22.md`.
