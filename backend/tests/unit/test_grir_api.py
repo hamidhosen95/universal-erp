@@ -31,6 +31,7 @@ from tests.conftest import principal
 
 D = Decimal
 TENANT = uuid.UUID("0192f0aa-0000-7000-8000-00000000000a")
+AS_OF = datetime.date(2026, 11, 30)
 USER = uuid.UUID("0192f0aa-0000-7000-8000-0000000000b1")
 TODAY = datetime.date(2026, 11, 30)
 
@@ -220,6 +221,9 @@ def test_a_withdrawal_that_would_strand_a_balance_is_a_422(api: TestClient, monk
 
 # ------------------------------------------------------------------ the open schedule
 def test_the_open_schedule_returns_the_valued_lines(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # Epic E20: the cut-off is the tenant's business day, resolved by the module; the route echoes the one it
+    # computed with, so the response cannot describe a different day from the figures beside it (ADR-0029).
+    monkeypatch.setattr(grir, "cutoff_for", lambda tenant, as_of=None: AS_OF)
     monkeypatch.setattr(grir, "open_schedule", lambda tenant, as_of=None: ([_line()], D("12000")))
     monkeypatch.setattr(grir, "read_settings", lambda tenant: _settings())
     body = api.get("/api/v1/procurement/gr-ir/open").json()
@@ -232,6 +236,7 @@ def test_the_open_schedule_returns_the_valued_lines(api: TestClient, monkeypatch
 def test_the_schedule_is_reported_for_an_undeclared_tenant_too(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     # The value is a fact about the goods, not about the declaration: hiding it would hide exactly
     # the exposure D-55 described.
+    monkeypatch.setattr(grir, "cutoff_for", lambda tenant, as_of=None: AS_OF)
     monkeypatch.setattr(grir, "open_schedule", lambda tenant, as_of=None: ([_line()], D("12000")))
     monkeypatch.setattr(
         grir, "read_settings", lambda tenant: GrirSettings(False, None, None, None, None, None)

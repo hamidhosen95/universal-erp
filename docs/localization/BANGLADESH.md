@@ -23,7 +23,7 @@
 | Currency formatting | `৳ 1,23,456.78` with lakh/crore grouping option | locale config |
 | Fiscal year | July–June default; variants supported (calendar year, other start months) for entities that need them | `PA-05` calendar definitions |
 | Income year vs assessment year | Separate fields on tax documents; both displayed on assessments | tax rule pack |
-| Timezone | `Asia/Dhaka` default per company | company config |
+| Timezone | `Asia/Dhaka` default per company — **implemented in E20** (ADR-0029): derived from the tenant's region (`bd-dhaka-1` → `Asia/Dhaka`), and every date the product invents is the tenant's business day | tenant region, `app/platform/clock.py` |
 | Languages | Bengali (`bn-BD`) and English, equal completeness | `PLT-10` |
 | Numerals | Western (default) or Bengali numerals, per user | user preference |
 | Dates | Gregorian with Bengali month names in Bengali UI; Bangla date display supported for information | `PLT-10` |

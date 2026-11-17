@@ -67,6 +67,7 @@ from app.finance.schemas import (
     PartyUpdate,
 )
 from app.platform.audit import service as audit
+from app.platform.clock import tenant_business_date
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
@@ -1073,8 +1074,15 @@ def control_declared(session: Session, tenant_id: uuid.UUID, party_type: str = "
     return session.get(ArControl, (tenant_id, party_type)) is not None
 
 
-def aging_report(tenant_id: uuid.UUID, as_of: datetime.date) -> AgingReportOut:
-    """Age the open items — but only if the subledger agrees with the ledger first."""
+def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> AgingReportOut:
+    """Age the open items — but only if the subledger agrees with the ledger first.
+
+    `as_of` defaults to the **tenant's** business day (epic E20, ADR-0029): an item due yesterday is overdue
+    where the tenant is, and the ageing must not depend on where the server is.
+    """
+    if as_of is None:
+        with tenant_session(tenant_id) as session:
+            as_of = tenant_business_date(session, tenant_id)
     check = reconciliation(tenant_id)
     result = reconcile(check.subledger_open, check.ledger_balance)
     assert_reconciled(

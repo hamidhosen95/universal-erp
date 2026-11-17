@@ -30,6 +30,13 @@ class Tenant(Base):
     updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
 
+    @property
+    def timezone(self) -> str:
+        """Epic E20: the calendar this tenant's dates mean, derived from its region (ADR-0029)."""
+        from app.platform.clock import zone_name_for
+
+        return zone_name_for(self.region) or "UTC"
+
 
 class TenantSetting(Base):
     __tablename__ = "tenant_setting"

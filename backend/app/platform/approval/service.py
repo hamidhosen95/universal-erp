@@ -35,6 +35,7 @@ from app.platform.approval.schemas import (
     RequestStatus,
 )
 from app.platform.audit import service as audit
+from app.platform.clock import tenant_business_date
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
@@ -159,7 +160,7 @@ def require_approval(
         action_kind=action_kind,
         amount=amount,
         currency=currency,
-        on_date=on_date or datetime.datetime.now(datetime.UTC).date(),
+        on_date=on_date or tenant_business_date(session, tenant_id),
     )
     if policy is None:
         return None
@@ -554,7 +555,7 @@ def gate(
             action_kind=action_kind,
             amount=amount,
             currency=currency,
-            on_date=on_date or datetime.datetime.now(datetime.UTC).date(),
+            on_date=on_date or tenant_business_date(session, tenant_id),
         )
         row = latest_request(session, tenant_id, action_kind, subject_id)
         return GateRead(

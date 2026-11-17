@@ -841,3 +841,89 @@ only its own entries. Raw output: `evidence/finance/integration_concurrency.txt`
 **What this section does not claim.** Six threads prove a locking discipline, not a capacity plan. There is no
 throughput number here, no soak test, and no answer yet for a multi-process or read-replica deployment, where
 row locks alone are not the whole story. Those are named, not implied.
+
+## 26. What a date means (epic E20, 18 November 2026)
+
+Nineteen epics proved what the ledger *contains*. This one proves what a **day** means inside it — and found
+that the product's dates were somebody else's dates.
+
+`docs/localization/BANGLADESH.md` has promised a per-company timezone since Phase 0 (`Asia/Dhaka` default).
+Nothing read it. Every date the product *invents* was `datetime.date.today()` — the **server's** date in UTC:
+
+```python
+service.reverse_entry(...)               date = reversal_date or datetime.date.today()
+api.trial_balance(...)                   as_of or datetime.date.today()
+reporting.balance_sheet(...)             as_of=as_of or datetime.date.today()
+ar.aging_report / ap.aging_report(...)   as_of or datetime.date.today()
+approval.requires_approval(...)          on_date or now().date()
+procurement.gr_ir cut-off                as_of or datetime.date.today()
+```
+
+### 26.1 D-88 — "today" was somebody else's today
+
+Dhaka is UTC+6. Between 18:00 and 24:00 UTC a tenant there is already in tomorrow. With the server at
+**2026-01-31T19:30Z**:
+
+| Act with no date given | Before | The tenant's day |
+|---|---|---|
+| reverse an entry | **31 Jan** — the month already reported on | **1 Feb**, in February's open period |
+| balance sheet / trial balance `as_of` | **31 Jan** | **1 Feb** |
+| AR / AP aging `as_of` | **31 Jan** — nothing due yesterday is overdue | **1 Feb** |
+| approval policy `on_date` | **31 Jan** — the wrong effective-dated authority | **1 Feb** |
+| GR/IR accrual cut-off | **31 Jan** | **1 Feb** |
+
+The error is symmetric — at 02:00Z on 1 February New York is still on 31 January — and **silent**: the answer
+looks like an answer. No test that runs in one timezone can see it.
+
+### 26.2 The clock
+
+One module answers the question, because a question about time needs one place to look:
+
+```python
+def tenant_business_date(session, tenant_id) -> date:
+    """The tenant's calendar day — the day its acts are dated unless it says otherwise."""
+    return now().astimezone(ZoneInfo(tenant_zone_name(session, tenant_id))).date()
+```
+
+- **`REGION_ZONES`** maps region → IANA zone, and it is a **closed** set. `provision_tenant` refuses a region
+  that is not in it (`TENANT-REGION-UNKNOWN`, 422, naming the regions known). Defaulting to UTC would make the
+  wrong day silent, so the product fails closed: a tenant whose calendar it cannot compute cannot exist.
+- **The region is read inside the caller's tenant session** (`platform.tenant` is RLS-scoped), so no cache can
+  go stale and no second connection is opened.
+- **Defaults move, supplied dates never do.** A client that says 31 January means 31 January.
+- **Defaults are visible.** Every report returns the `as_of` it used; the GR/IR route echoes the cut-off it
+  computed with. A default a reader cannot see is a default a reader cannot check.
+- **Instants stay UTC** — `posted_at`, `created_at`, `checked_at` — and so does the scheduler's `next_run_at`.
+  A day is a calendar fact; an instant is not. A ledger that recorded instants in local time could not order
+  them across a DST change, and a daily job scheduled on local midnight could run twice in one day.
+
+`TenantRead.timezone` exposes `Asia/Dhaka`, derived from the region rather than stored: the tenant says where
+it is, the product says what that means.
+
+### 26.3 D-89 — found while proving the reversal, numbered, not fixed here
+
+The reversal *entry* would be dated in February, and February is open — but marking the original `REVERSED` is
+an **UPDATE to a row inside the locked January**, and `fin.assert_period_open` refuses every update into a
+locked period (ADR-0026 admitted exactly one door: the closing transfer). So **after a close, no entry in that
+month can be reversed at all**, even with a reversal date in an open period; a correction must be posted as an
+adjusting entry.
+
+That is a real limitation of the correction path, and it is **not** a date defect: fixing it changes what the
+period lock admits, which is ADR-0026's scope and needs its own negative controls in
+`rls_finance_control.test.mjs`. It is recorded as **D-89**, pinned by a test that states today's behaviour and
+why, and left for the epic that takes on the lock.
+
+### 26.4 The proof
+
+`backend/tests/integration/test_business_day.py` — **10 tests** on PostgreSQL 16.2 with the clock frozen (no
+sleeps, no real time): one instant is two business days for two tenants and the mirror image west of UTC; a
+reversal with no date lands on the tenant's day; reports default to it and say so; effective dating follows
+it; the GR/IR cut-off follows it; an unknown region cannot become a tenant; instants stay UTC.
+`backend/tests/unit/test_clock.py` — **7 tests** with no database: the zone table loads, midnight is a
+boundary in both directions, and London's DST change on 29 March 2026 neither skips nor repeats a day.
+
+Two existing tests were **corrected, not weakened**, with the reason written in each: the trial-balance
+authorisation test asserted that the route invented a date (it no longer does — the service does, so an
+unqualified request means "today where the tenant is"), and the GR/IR route test now stubs the cut-off
+resolver it genuinely calls. Raw output: `evidence/finance/integration_business_day.txt`. See ADR-0029 and
+`docs/reviews/EPIC_E20.md`.
