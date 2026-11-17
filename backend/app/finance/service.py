@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.platform.approval import service as approval
 from app.platform.approval.schemas import ActionKind
 from app.platform.audit import service as audit
+from app.platform.clock import tenant_business_date
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
@@ -331,7 +332,7 @@ def close_rd_project(
         if project.status == "CLOSED":
             raise AppError(ErrorCode.CONFLICT, "R&D project is already closed")
         project.status = "CLOSED"
-        project.closed_on = datetime.date.today()
+        project.closed_on = tenant_business_date(session, tenant_id)  # epic E20 (ADR-0029)
         audit.record(
             session,
             tenant_id=tenant_id,
@@ -617,7 +618,10 @@ def reverse_entry(
                 ErrorCode.FIN_ENTRY_IMMUTABLE,
                 f"only a posted entry can be reversed (this one is {original.status.lower()})",
             )
-        date = reversal_date or datetime.date.today()
+        # Epic E20 / D-88: the day the tenant is working in, not the server's UTC date. At 19:30Z on
+        # 31 January a Dhaka tenant is already on 1 February, and dating the reversal to January put it in a
+        # *closed* period — the product refused an act the tenant was entitled to perform (ADR-0029).
+        date = reversal_date or tenant_business_date(session, tenant_id)
         period = _find_period(session, tenant_id, date)
 
         lines = session.scalars(
@@ -707,9 +711,16 @@ def list_entries(tenant_id: uuid.UUID, limit: int = 50, offset: int = 0) -> list
         return list(rows)
 
 
-def trial_balance(tenant_id: uuid.UUID, as_of: datetime.date, currency: str = "BDT") -> TrialBalance:
-    """Balances from posted lines only; drafts never reach a statement."""
+def trial_balance(
+    tenant_id: uuid.UUID, as_of: datetime.date | None = None, currency: str = "BDT"
+) -> TrialBalance:
+    """Balances from posted lines only; drafts never reach a statement.
+
+    `as_of` defaults to the **tenant's** business day (epic E20, ADR-0029): a report asked for without a
+    date is a report about today where the tenant is, not where the server is.
+    """
     with tenant_session(tenant_id) as session:
+        as_of = as_of or tenant_business_date(session, tenant_id)
         rows = session.execute(
             text(
                 """

@@ -177,7 +177,27 @@ def test_a_ledger_refusal_is_reported_as_problem_json(
     assert "posted" in body["detail"]
 
 
-def test_trial_balance_is_readable(client: TestClient, as_principal: Any) -> None:
+def test_trial_balance_is_readable(client: TestClient, as_principal: Any, monkeypatch: Any) -> None:
+    # Epic E20: the route no longer dates the report — the service does, to the tenant's business day
+    # (ADR-0029), so an unqualified request means "today where the tenant is". Stubbed here because this
+    # test is about permission, not about dates.
+    from decimal import Decimal
+
+    from app.finance import service as fin_service
+    from app.finance.schemas import TrialBalance
+
+    def fake_trial_balance(tenant_id: Any, as_of: Any = None, currency: str = "BDT") -> TrialBalance:
+        assert as_of is None, "the route must not invent a date; the service resolves the tenant's day"
+        return TrialBalance(
+            as_of=datetime.date(2026, 11, 30),
+            currency="BDT",
+            rows=[],
+            total_debit=Decimal("0"),
+            total_credit=Decimal("0"),
+            balanced=True,
+        )
+
+    monkeypatch.setattr(fin_service, "trial_balance", fake_trial_balance)
     as_principal(principal(permissions={Permission.ENTRY_READ}))
     r = client.get("/api/v1/finance/trial-balance")
     assert r.status_code == 200

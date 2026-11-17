@@ -1,0 +1,25 @@
+# what a date means: the tenant's day, not the server's (epic E20)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 10 items
+
+tests/integration/test_business_day.py::test_the_tenant_s_day_is_its_region_s_day_not_the_server_s PASSED [ 10%]
+tests/integration/test_business_day.py::test_the_zone_the_dates_mean_is_visible_on_the_tenant PASSED [ 20%]
+tests/integration/test_business_day.py::test_a_region_with_no_known_zone_cannot_become_a_tenant PASSED [ 30%]
+tests/integration/test_business_day.py::test_a_reversal_with_no_date_is_dated_to_the_tenant_s_day PASSED [ 40%]
+tests/integration/test_business_day.py::test_a_closed_month_s_entry_cannot_be_marked_reversed PASSED [ 50%]
+tests/integration/test_business_day.py::test_a_report_asked_for_today_is_about_the_tenant_s_today PASSED [ 60%]
+tests/integration/test_business_day.py::test_the_same_instant_is_a_different_reporting_day_for_each_tenant PASSED [ 70%]
+tests/integration/test_business_day.py::test_an_approval_policy_in_force_today_is_judged_on_the_tenant_s_today PASSED [ 80%]
+tests/integration/test_business_day.py::test_the_grir_cutoff_is_the_tenant_s_day PASSED [ 90%]
+tests/integration/test_business_day.py::test_the_timestamps_stay_utc PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 10 passed, 1 warning in 1.15s =========================

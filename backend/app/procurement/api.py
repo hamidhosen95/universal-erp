@@ -291,11 +291,12 @@ def gr_ir_open(
     as_of: Annotated[datetime.date | None, Query()] = None,
 ) -> GrirOpenRead:
     assert principal.tenant_id is not None
-    lines, total = grir.open_schedule(principal.tenant_id, as_of=as_of)
+    cutoff = grir.cutoff_for(principal.tenant_id, as_of)  # epic E20: the tenant's day (ADR-0029)
+    lines, total = grir.open_schedule(principal.tenant_id, as_of=cutoff)
     settings = grir.read_settings(principal.tenant_id)
     return GrirOpenRead(
         declared=settings.declared,
-        as_of=as_of or datetime.date.today(),
+        as_of=cutoff,
         total_value=total,
         lines=[
             OpenLineRead(

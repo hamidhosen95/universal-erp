@@ -35,6 +35,24 @@ class TenantCreate(BaseModel):
     ai_processing_policy: AiPolicy = "local_only"
     created_by: uuid.UUID
 
+    @field_validator("region")
+    @classmethod
+    def _validate_region(cls, v: str) -> str:
+        """Epic E20: a region names the calendar this tenant keeps (ADR-0029).
+
+        Unknown regions are refused here rather than defaulted to UTC: a default would make every date the
+        product invents quietly wrong for that tenant, which is exactly the defect E20 fixed.
+        """
+        from app.platform.clock import REGION_ZONES
+
+        if v not in REGION_ZONES:
+            known = ", ".join(sorted(REGION_ZONES))
+            raise AppError(
+                ErrorCode.TENANT_REGION_UNKNOWN,
+                f"region '{v}' has no known time zone; known regions are: {known}",
+            )
+        return v
+
     @field_validator("slug")
     @classmethod
     def _validate_slug(cls, v: str) -> str:
@@ -66,6 +84,8 @@ class TenantRead(BaseModel):
     isolation_mode: IsolationMode
     plan: str
     region: str
+    #: Epic E20: derived from the region (ADR-0029), so a client can see which calendar the dates mean.
+    timezone: str
     status: str
     ai_processing_policy: str
     created_at: datetime.datetime

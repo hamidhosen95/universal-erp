@@ -70,6 +70,7 @@ from app.finance.subledger import (
 from app.platform.approval import service as approval
 from app.platform.approval.schemas import ActionKind
 from app.platform.audit import service as audit
+from app.platform.clock import tenant_business_date
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
@@ -1044,8 +1045,14 @@ def reconciliation(tenant_id: uuid.UUID) -> ApReconciliationOut:
         )
 
 
-def aging_report(tenant_id: uuid.UUID, as_of: datetime.date) -> AgingReportOut:
-    """Age the open bills — but only if the subledger agrees with the ledger first."""
+def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> AgingReportOut:
+    """Age the open bills — but only if the subledger agrees with the ledger first.
+
+    `as_of` defaults to the **tenant's** business day (epic E20, ADR-0029).
+    """
+    if as_of is None:
+        with tenant_session(tenant_id) as session:
+            as_of = tenant_business_date(session, tenant_id)
     check = reconciliation(tenant_id)
     result = reconcile(check.subledger_open, check.ledger_balance)
     assert_reconciled(result, what="the payables aging report", code=ErrorCode.FIN_AP_UNRECONCILED)

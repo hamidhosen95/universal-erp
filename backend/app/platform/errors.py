@@ -44,6 +44,8 @@ class ErrorCode(StrEnum):
     # --- lifecycle / conflicts -------------------------------------------
     TENANT_SLUG_TAKEN = "TENANT-SLUG-TAKEN"
     TENANT_ISOLATION_MODE_INVALID = "TENANT-ISOLATION-MODE-INVALID"
+    # Epic E20: a region names the calendar a tenant keeps; an unknown one has no business day (ADR-0029).
+    TENANT_REGION_UNKNOWN = "TENANT-REGION-UNKNOWN"
     TENANT_TRANSITION_INVALID = "TENANT-TRANSITION-INVALID"
     USER_UNKNOWN = "USER-UNKNOWN"
     USER_EMAIL_TAKEN = "USER-EMAIL-TAKEN"
@@ -204,6 +206,7 @@ _STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.EMAIL_INVALID: 422,
     ErrorCode.TENANT_SLUG_TAKEN: 409,
     ErrorCode.TENANT_ISOLATION_MODE_INVALID: 422,
+    ErrorCode.TENANT_REGION_UNKNOWN: 422,
     ErrorCode.TENANT_TRANSITION_INVALID: 409,
     ErrorCode.USER_UNKNOWN: 404,
     ErrorCode.USER_EMAIL_TAKEN: 409,

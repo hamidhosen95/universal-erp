@@ -65,6 +65,7 @@ from app.finance.schemas import (
     StatementOut,
 )
 from app.platform.audit import service as audit
+from app.platform.clock import tenant_business_date
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
@@ -796,12 +797,17 @@ def profit_and_loss(
 def balance_sheet(
     tenant_id: uuid.UUID,
     *,
-    as_of: datetime.date,
+    as_of: datetime.date | None = None,
     currency: str = "BDT",
     prior_as_of: datetime.date | None = None,
 ) -> StatementOut:
-    """Balance sheet as of a date, optionally with the comparison date beside it."""
+    """Balance sheet as of a date, optionally with the comparison date beside it.
+
+    `as_of` defaults to the **tenant's** business day (epic E20, ADR-0029) — the day being worked, not the
+    server's. The statement says which date it used, so the default is never silent.
+    """
     with tenant_session(tenant_id) as session:
+        as_of = as_of or tenant_business_date(session, tenant_id)
         movements = _load_movements(session, tenant_id, start=None, end=as_of)
         computed = _computed_line(session, tenant_id)
         prior = (

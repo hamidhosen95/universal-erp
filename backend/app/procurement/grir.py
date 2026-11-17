@@ -41,6 +41,7 @@ from sqlalchemy.orm import Session
 from app.finance import service as ledger
 from app.finance.models import Account, JournalEntry, JournalLine
 from app.platform.audit import service as audit
+from app.platform.clock import tenant_business_date
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
@@ -355,7 +356,9 @@ def _open_in_session(
     the cut-off is a reconciling item between this and the ledger, which is exactly what the close
     step reports rather than hides (E09-6).
     """
-    cutoff = as_of or datetime.date.today()
+    # Epic E20 / D-88: the tenant's business day, not the server's — the cut-off decides which receipts are
+    # accrued, and that is an accounting boundary, not a machine timestamp (ADR-0029).
+    cutoff = as_of or tenant_business_date(session, tenant_id)
     rows = session.execute(
         text(
             """
@@ -415,6 +418,18 @@ class GrirReconciliation:
         return self.declared and abs(self.difference) <= TOLERANCE
 
 
+def cutoff_for(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> datetime.date:
+    """The cut-off a schedule run will use — asked separately so a caller can *echo* it (epic E20).
+
+    A response that reports a cut-off different from the one it computed would be the same defect in a
+    different place: the tenant must be able to see which day the figures describe.
+    """
+    if as_of is not None:
+        return as_of
+    with tenant_session(tenant_id) as session:
+        return tenant_business_date(session, tenant_id)
+
+
 def reconcile(tenant_id: uuid.UUID, *, as_of: datetime.date | None = None) -> GrirReconciliation:
     """The ledger's GR/IR balance against the valued open schedule. Reported, not thrown."""
     with tenant_session(tenant_id) as session:
@@ -431,7 +446,7 @@ def reconcile_in_session(
 def _reconcile_in_session(
     session: Session, tenant_id: uuid.UUID, as_of: datetime.date | None
 ) -> GrirReconciliation:
-    cutoff = as_of or datetime.date.today()
+    cutoff = as_of or tenant_business_date(session, tenant_id)  # epic E20 (ADR-0029)
     settings = _settings_in_session(session, tenant_id)
     lines, value = _open_in_session(session, tenant_id, cutoff)
     if not settings.declared:

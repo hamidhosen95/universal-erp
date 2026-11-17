@@ -289,7 +289,8 @@ def trial_balance(
     as_of: Annotated[datetime.date | None, Query()] = None,
 ) -> TrialBalance:
     assert principal.tenant_id is not None
-    return service.trial_balance(principal.tenant_id, as_of or datetime.date.today())
+    # Epic E20: no default here — the service dates the report to the tenant's business day (ADR-0029).
+    return service.trial_balance(principal.tenant_id, as_of)
 
 
 # ---------------------------------------------------------------------- statements
@@ -450,9 +451,7 @@ def balance_sheet(
     prior_as_of: Annotated[datetime.date | None, Query(description="comparison date")] = None,
 ) -> StatementOut:
     assert principal.tenant_id is not None
-    statement = reporting.balance_sheet(
-        principal.tenant_id, as_of=as_of or datetime.date.today(), prior_as_of=prior_as_of
-    )
+    statement = reporting.balance_sheet(principal.tenant_id, as_of=as_of, prior_as_of=prior_as_of)
     return notes_api.annotate(principal.tenant_id, statement)
 
 
@@ -888,7 +887,7 @@ def ar_aging(
     as_of: datetime.date | None = None,
 ) -> AgingReportOut:
     assert principal.tenant_id is not None
-    return ar_api.aging_report(principal.tenant_id, as_of or datetime.date.today())
+    return ar_api.aging_report(principal.tenant_id, as_of)
 
 
 @router.get(
@@ -1060,7 +1059,7 @@ def ap_aging(
     as_of: datetime.date | None = None,
 ) -> AgingReportOut:
     assert principal.tenant_id is not None
-    return ap_api.aging_report(principal.tenant_id, as_of or datetime.date.today())
+    return ap_api.aging_report(principal.tenant_id, as_of)
 
 
 @router.get(
