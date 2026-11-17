@@ -1,0 +1,86 @@
+## migration chain on an empty database (alembic upgrade head)
+date: 2026-11-17T06:07:39Z
+
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## upgrade output (0001 -> 0015 on an empty database)
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> 0001, 0001 — tenancy foundation
+INFO  [alembic.runtime.migration] Running upgrade 0001 -> 0002, 0002 — identity, roles, permissions and the audit trail (epic E02)
+INFO  [alembic.runtime.migration] Running upgrade 0002 -> 0003, 0003 — accounting core: chart of accounts, ledger, periods, R&D dimension (epic E04)
+INFO  [alembic.runtime.migration] Running upgrade 0003 -> 0004, 0004 — statements, period close and opening balances (epic E04b)
+INFO  [alembic.runtime.migration] Running upgrade 0004 -> 0005, 0005 — equity, cash flow, comparatives and drill-down (epic E04c)
+INFO  [alembic.runtime.migration] Running upgrade 0005 -> 0006, 0006 — notes, schedules and the statement package (epic E04d)
+INFO  [alembic.runtime.migration] Running upgrade 0006 -> 0007, 0007 — parties and receivables (epic E05)
+INFO  [alembic.runtime.migration] Running upgrade 0007 -> 0008, 0008 — payables, and one implementation of the subledger invariants (epic E06)
+INFO  [alembic.runtime.migration] Running upgrade 0008 -> 0009, 0009 — the approval kernel: maker-checker for consequential actions (epic E07)
+INFO  [alembic.runtime.migration] Running upgrade 0009 -> 0010, 0010 — procurement slice 1: order, receipt, three-way match (epic E08)
+INFO  [alembic.runtime.migration] Running upgrade 0010 -> 0011, 0011 — the GR/IR accrual: goods received, not invoiced (epic E09)
+INFO  [alembic.runtime.migration] Running upgrade 0011 -> 0012, 0012 — job scheduling: something has to run when nobody is looking (epic E11)
+INFO  [alembic.runtime.migration] Running upgrade 0012 -> 0013, 0013 — notifications: carrying the alarm to a person (epic E12)
+INFO  [alembic.runtime.migration] Running upgrade 0013 -> 0014, 0014 — supervision: the fleet beat and the watchdog (epic E13)
+INFO  [alembic.runtime.migration] Running upgrade 0014 -> 0015, 0015 — the period lock opens one door: the transfer of a result (epic E17)
+
+## revision
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+0015 (head)
+
+## the function 0015 replaced — the one door, as the database now holds it
+CREATE OR REPLACE FUNCTION fin.assert_period_open()
+ RETURNS trigger
+ LANGUAGE plpgsql
+AS $function$
+DECLARE
+    v_status text;
+    v_start  date;
+    v_end    date;
+BEGIN
+    SELECT status, starts_on, ends_on
+      INTO v_status, v_start, v_end
+      FROM fin.fiscal_period
+     WHERE id = NEW.period_id AND tenant_id = NEW.tenant_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'FIN-PERIOD-UNKNOWN: period % does not belong to this tenant', NEW.period_id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.entry_date < v_start OR NEW.entry_date > v_end THEN
+        RAISE EXCEPTION 'FIN-PERIOD-MISMATCH: % is outside period %..%', NEW.entry_date, v_start, v_end
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF v_status <> 'OPEN' THEN
+        -- E17: one door, and only one. A closing entry that names *this* period and is dated at its end
+        -- is the transfer of a result that has already been reported, not a change to the trading that
+        -- produced it (ADR-0026 §2). Every other write into a locked period is refused as before.
+        IF NOT (
+            NEW.source_type = 'CLOSING'
+            AND NEW.closes_period_id IS NOT NULL
+            AND NEW.closes_period_id = NEW.period_id
+            AND NEW.entry_date = v_end
+        ) THEN
+            RAISE EXCEPTION 'FIN-PERIOD-CLOSED: period % is closed', NEW.period_id
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$function$
+
+## downgrade without the flag is refused
+  File "/home/user/universal-erp/backend/migrations/versions/0015_period_edges.py", line 76, in downgrade
+    raise RuntimeError(
+RuntimeError: Downgrade 0015 restores a lock that refuses closing entries. A transfer already posted into a locked period stays in the ledger and becomes unreadable by the close path. Set ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1 after a verified backup.
+
+## downgrade with ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1 restores the previous body
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running downgrade 0015 -> 0014, 0015 — the period lock opens one door: the transfer of a result (epic E17)
+0014
+the exception is gone again: True
+
+## and up again
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade 0014 -> 0015, 0015 — the period lock opens one door: the transfer of a result (epic E17)
+0015 (head)

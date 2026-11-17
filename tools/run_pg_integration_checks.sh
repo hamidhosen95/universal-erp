@@ -233,6 +233,20 @@ PYCODE
   cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_year_close.py -v --no-header -o addopts=""
 } >"$FINDIR/integration_year_close.txt" 2>&1
 
+{
+  echo "# the edges: gaps, overlaps, and a lock that used to be a one-way door (epic E17)"
+  echo "## engine"
+  "$PY" - <<'PYCODE'
+from sqlalchemy import create_engine, text
+import os
+engine = create_engine(os.environ["ERP_TEST_DATABASE_ADMIN_URL"], future=True)
+with engine.connect() as conn:
+    print(conn.execute(text("select version()")).scalar())
+PYCODE
+  echo
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_period_boundaries.py -v --no-header -o addopts=""
+} >"$FINDIR/integration_period_boundaries.txt" 2>&1
+
 "$PY" - "$PGDATA" <<'PYCODE' >/dev/null 2>&1
 import pathlib, subprocess, sys
 import pgserver
@@ -254,6 +268,7 @@ tail -2 "$PROCOUT/integration_p2p_flow.txt"
 tail -2 "$FINDIR/integration_o2c_flow.txt"
 tail -2 "$FINDIR/integration_trace_flow.txt"
 tail -2 "$FINDIR/integration_year_close.txt"
+tail -2 "$FINDIR/integration_period_boundaries.txt"
 echo
 if [ $STATUS -eq 0 ]; then echo "RESULT: PASS -> evidence/platform/integration_pg16.txt (+ evidence/finance/, evidence/procurement/)"
 else echo "RESULT: FAIL -> evidence/platform/integration_pg16.txt"; fi

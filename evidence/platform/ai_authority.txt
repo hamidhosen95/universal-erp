@@ -30,4 +30,4 @@ tests/api/test_authorisation.py::test_every_error_code_is_reachable_in_the_contr
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 22 passed, 1 warning in 2.28s =========================
+======================== 22 passed, 1 warning in 1.80s =========================

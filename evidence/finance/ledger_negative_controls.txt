@@ -23,4 +23,14 @@ PASS  after rollback the unbalanced entry is refused again  [FIN-ENTRY-UNBALANCE
 PASS  baseline — an AI actor cannot be given the right to post  [AI-AUTHORITY-DENIED: permission finance.entry.post is human-only and cannot be g]
 PASS  with the trigger dropped, the grant succeeds  [granted]
 
+# control D: the period lock, and the one door E17 opened
+
+PASS  baseline — a trading entry cannot enter a locked period  [FIN-PERIOD-CLOSED: period dfe7f33a-e06c-4750-9764-0c8f736ad323 is clos]
+PASS  the transfer of a result may enter a locked period (E17)  [accepted]
+PASS  a closing entry dated anywhere but the period end is still refused  [FIN-PERIOD-CLOSED: period dfe7f33a-e06c-4750-9764-0c8f736ad323 is clos]
+PASS  a closing entry naming a different period is still refused  [FIN-PERIOD-CLOSED: period dfe7f33a-e06c-4750-9764-0c8f736ad323 is clos]
+PASS  the open period still admits trading, so the guard is not refusing everything  [accepted]
+PASS  with the lock replaced by a permissive function, the trading entry posts  [posted]
+PASS  after rollback the lock is back and refuses again  [FIN-PERIOD-CLOSED: period dfe7f33a-e06c-4750-9764-0c8f736ad323 is clos]
+
 RESULT: PASS (every guard is load-bearing)

@@ -344,16 +344,21 @@ def _bank_at(books, as_of: datetime.date) -> Decimal:  # type: ignore[no-untyped
 
 
 # ------------------------------------------------------------------ AC8: closing is idempotent, locking is not
-def test_a_closed_year_cannot_be_closed_again(year) -> None:  # type: ignore[no-untyped-def]
-    """Idempotent before the lock, refused after it."""
+def test_a_closed_year_keeps_its_one_closing_entry(year) -> None:  # type: ignore[no-untyped-def]
+    """Idempotent before the lock, and still idempotent after it.
+
+    E16 asserted that a replay against a locked period was *refused* (`FIN-PERIOD-CLOSED`). Epic E17
+    changed that door on purpose: a period locked before its result was transferred could never transfer
+    it, so a month's profit was stranded outside retained earnings forever (defect D-84). The replay is
+    now idempotent after the lock as well — it returns the entry that is already there, and never posts
+    a second one.
+    """
     books = year
     december = _period(books, f"{YEAR}-12")
 
-    from app.platform.errors import AppError, ErrorCode
-
-    with pytest.raises(AppError) as refused:
-        reporting.post_closing_entries(books["tenant"], period_id=december.id, actor=books["actor"])
-    assert refused.value.code is ErrorCode.FIN_PERIOD_CLOSED
+    replay = reporting.post_closing_entries(books["tenant"], period_id=december.id, actor=books["actor"])
+    assert replay.closes_period_id == december.id
+    assert replay.entry_date == december.ends_on
 
     # And the close checklist re-run against a locked period records the failure rather than raising:
     # a checklist that cannot be re-read is a checklist an auditor cannot inspect.

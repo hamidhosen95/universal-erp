@@ -10,6 +10,11 @@
  *   A. disable the immutability trigger  -> a posted entry can be rewritten
  *   B. disable the balance trigger       -> an unbalanced entry can be posted
  *   C. disable the AI authority trigger  -> an AI actor can be granted the right to post
+ *   D. replace the period-lock function  -> a trading entry can be written into a locked period
+ *
+ * Control D also proves the door epic E17 opened is *exactly* one entry wide: the function it replaces
+ * admits a closing entry that names the locked period and is dated at its end, and refuses everything
+ * else, including the three near-misses a wider exception would also have admitted.
  */
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -206,6 +211,67 @@ const granted = await attempt(`select 1`).then(async () => {
 });
 check('with the trigger dropped, the grant succeeds', granted === null, granted ?? 'granted');
 await db.exec('rollback');
+
+// ---------------------------------------------------------------- control D
+console.log('\n# control D: the period lock, and the one door E17 opened\n');
+await db.query(
+  `insert into fin.fiscal_period (id,tenant_id,code,starts_on,ends_on,status,closed_at)
+   values (gen_random_uuid(),$1,'2026-10','2026-10-01','2026-10-31','CLOSED',now())`,
+  [A],
+);
+const lockedPeriod = (await db.query(`select id from fin.fiscal_period where tenant_id=$1 and code='2026-10'`, [A]))
+  .rows[0].id;
+const openPeriod = period;
+
+const insertRawEntry = async (entryNo, date, periodId, sourceType = 'MANUAL', closes = null) =>
+  attempt(
+    `insert into fin.journal_entry
+       (id,tenant_id,entry_no,entry_date,period_id,currency,description,status,source_type,closes_period_id)
+     values (gen_random_uuid(),$1,$2,$3,$4,'BDT','edge control','DRAFT',$5,$6)`,
+    [A, entryNo, date, periodId, sourceType, closes],
+  );
+
+const tradingIntoLocked = await insertRawEntry(200, '2026-10-15', lockedPeriod);
+check(
+  'baseline — a trading entry cannot enter a locked period',
+  (tradingIntoLocked ?? '').includes('FIN-PERIOD-CLOSED'),
+  (tradingIntoLocked ?? 'no error').slice(0, 70),
+);
+const transferIntoLocked = await insertRawEntry(201, '2026-10-31', lockedPeriod, 'CLOSING', lockedPeriod);
+check(
+  'the transfer of a result may enter a locked period (E17)',
+  transferIntoLocked === null,
+  transferIntoLocked ?? 'accepted',
+);
+const midPeriodClosing = await insertRawEntry(202, '2026-10-15', lockedPeriod, 'CLOSING', lockedPeriod);
+check(
+  'a closing entry dated anywhere but the period end is still refused',
+  (midPeriodClosing ?? '').includes('FIN-PERIOD-CLOSED'),
+  (midPeriodClosing ?? 'no error').slice(0, 70),
+);
+const otherPeriodClosing = await insertRawEntry(203, '2026-10-31', lockedPeriod, 'CLOSING', openPeriod);
+check(
+  'a closing entry naming a different period is still refused',
+  (otherPeriodClosing ?? '').includes('FIN-PERIOD-CLOSED'),
+  (otherPeriodClosing ?? 'no error').slice(0, 70),
+);
+const tradingInOpen = await insertRawEntry(204, '2026-11-15', openPeriod);
+check('the open period still admits trading, so the guard is not refusing everything', tradingInOpen === null,
+  tradingInOpen ?? 'accepted');
+
+await db.exec('begin');
+await db.exec(`create or replace function fin.assert_period_open() returns trigger as $$
+               begin return NEW; end; $$ language plpgsql`);
+const withGuardOff = await insertRawEntry(205, '2026-10-15', lockedPeriod);
+check('with the lock replaced by a permissive function, the trading entry posts', withGuardOff === null,
+  withGuardOff ?? 'posted');
+await db.exec('rollback');
+const afterRestore = await insertRawEntry(206, '2026-10-15', lockedPeriod);
+check(
+  'after rollback the lock is back and refuses again',
+  (afterRestore ?? '').includes('FIN-PERIOD-CLOSED'),
+  (afterRestore ?? 'no error').slice(0, 70),
+);
 
 console.log(`\n${failures === 0 ? 'RESULT: PASS (every guard is load-bearing)' : `RESULT: FAIL (${failures} failed)`}`);
 await db.close();

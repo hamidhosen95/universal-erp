@@ -15,7 +15,7 @@ tests/integration/test_year_close.py::test_the_ledger_at_thirty_one_december PAS
 tests/integration/test_year_close.py::test_the_year_sits_beside_the_year_before_it PASSED [ 66%]
 tests/integration/test_year_close.py::test_the_equity_statement_rolls_the_year_forward PASSED [ 75%]
 tests/integration/test_year_close.py::test_the_cash_flow_of_a_year_of_receipts_and_payments PASSED [ 83%]
-tests/integration/test_year_close.py::test_a_closed_year_cannot_be_closed_again PASSED [ 91%]
+tests/integration/test_year_close.py::test_a_closed_year_keeps_its_one_closing_entry PASSED [ 91%]
 tests/integration/test_year_close.py::test_the_closing_entries_are_one_per_period_and_dated_at_its_end PASSED [100%]
 
 =============================== warnings summary ===============================
@@ -24,4 +24,4 @@ tests/integration/test_year_close.py::test_the_closing_entries_are_one_per_perio
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 12 passed, 1 warning in 10.65s ========================
+======================== 12 passed, 1 warning in 7.24s =========================

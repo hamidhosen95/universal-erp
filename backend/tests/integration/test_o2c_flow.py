@@ -549,6 +549,9 @@ def test_the_month_closes_with_receivables_reconciled(month) -> None:  # type: i
         "LEDGER_BALANCED",
         "GRIR_RECONCILED",
         "AR_RECONCILED",
+        # Epic E17's seventh step: the month is locked with its result still in the profit-and-loss
+        # accounts, and the checklist says so. It does not block — the transfer may follow the lock.
+        "RESULT_TRANSFERRED",
     ]
     assert steps["AR_RECONCILED"].status == "PASSED"
     assert "difference 0" in (steps["AR_RECONCILED"].detail or "")

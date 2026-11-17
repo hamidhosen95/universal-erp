@@ -240,7 +240,21 @@ def _entry_total(session: Session, entry_id: uuid.UUID) -> Decimal:
     return Decimal(total or 0)
 
 
-def _find_period(session: Session, tenant_id: uuid.UUID, on_date: datetime.date) -> FiscalPeriod:
+def _find_period(
+    session: Session,
+    tenant_id: uuid.UUID,
+    on_date: datetime.date,
+    *,
+    transfer_for: uuid.UUID | None = None,
+) -> FiscalPeriod:
+    """The period that covers `on_date`, refusing a locked one — except for a closing transfer.
+
+    Epic E17: the lock stops **trading** from changing a period that has already been reported, and a
+    closing entry is not trading (ADR-0025 established that the income statement never reads it). A
+    tenant that locks a month before transferring its result must still be able to transfer it, or the
+    result has nowhere to go: `transfer_for` names the period a closing entry is entering, and it is
+    honoured only when it is *that* period, dated exactly at its end. Everything else stays refused.
+    """
     period = session.scalar(
         select(FiscalPeriod).where(
             FiscalPeriod.tenant_id == tenant_id,
@@ -254,6 +268,8 @@ def _find_period(session: Session, tenant_id: uuid.UUID, on_date: datetime.date)
             f"no fiscal period covers {on_date.isoformat()}; create one before posting",
         )
     if period.status != "OPEN":
+        if transfer_for is not None and transfer_for == period.id and on_date == period.ends_on:
+            return period
         raise AppError(ErrorCode.FIN_PERIOD_CLOSED, f"period {period.code} is closed")
     return period
 
@@ -471,7 +487,7 @@ def post_entry(
             if existing is not None:
                 return _entry_with_lines(session, existing)
 
-        period = _find_period(session, tenant_id, cmd.entry_date)
+        period = _find_period(session, tenant_id, cmd.entry_date, transfer_for=closes_period_id)
         accounts, projects = _resolve_refs(session, tenant_id, cmd)
 
         entry = JournalEntry(
