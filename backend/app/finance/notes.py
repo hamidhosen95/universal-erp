@@ -19,6 +19,8 @@ import uuid
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from typing import Literal
+
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
@@ -28,6 +30,7 @@ from app.finance.models import Note, NoteSection, StatementSection
 from app.finance.schemas import (
     CashFlowOut,
     EquityStatementOut,
+    PackageCheckOut,
     NoteCreate,
     NoteOut,
     NoteRead,
@@ -443,8 +446,18 @@ _LEDGER_SQL = """
 SELECT a.code, a.name, a.account_type, s.code AS section_code,
        -- The range is closed at both ends: a profit-and-loss note must stop where the statement
        -- stops even when the balance sheet is drawn at a later date.
-       COALESCE(SUM(l.base_debit)  FILTER (WHERE e.entry_date BETWEEN :start_date AND :end_date), 0) AS range_debit,
-       COALESCE(SUM(l.base_credit) FILTER (WHERE e.entry_date BETWEEN :start_date AND :end_date), 0) AS range_credit,
+       --
+       -- Epic E18 / D-85: a closing entry is *not* part of a period's trading (epic E16, ADR-0025), and
+       -- this query summed it anyway — so a closed period's revenue schedule read nil against a statement
+       -- that read 5,000, the tie-out fired, and the whole package was withheld exactly when a year-end
+       -- set is asked for. A profit-and-loss account's range therefore excludes closing entries; its
+       -- cumulative figure does not, because retained earnings on the balance sheet is made of them.
+       COALESCE(SUM(l.base_debit)  FILTER (
+           WHERE e.entry_date BETWEEN :start_date AND :end_date
+             AND (a.account_type NOT IN ('INCOME', 'EXPENSE') OR e.source_type <> 'CLOSING')), 0) AS range_debit,
+       COALESCE(SUM(l.base_credit) FILTER (
+           WHERE e.entry_date BETWEEN :start_date AND :end_date
+             AND (a.account_type NOT IN ('INCOME', 'EXPENSE') OR e.source_type <> 'CLOSING')), 0) AS range_credit,
        COALESCE(SUM(l.base_debit), 0)  AS cumulative_debit,
        COALESCE(SUM(l.base_credit), 0) AS cumulative_credit
   FROM fin.journal_line l
@@ -581,17 +594,76 @@ def annotate_cash_flow(tenant_id: uuid.UUID, statement: CashFlowOut) -> CashFlow
     )
 
 
+#: Package checks (epic E18). Each statement validates *itself*; these compare the four with each other.
+CHECK_PASSED: Literal["PASSED", "FAILED"] = "PASSED"
+CHECK_FAILED: Literal["PASSED", "FAILED"] = "FAILED"
+
+
+def package_checks(
+    profit_and_loss: StatementOut,
+    balance_sheet: StatementOut,
+    equity: EquityStatementOut,
+    currency: str = "BDT",
+) -> list[PackageCheckOut]:
+    """Do the statements in the package agree with each other?
+
+    Each component already proves itself: the balance sheet balances, the cash flow reconciles to the cash
+    accounts, the equity statement reconciles to the ledger, every schedule ties to its caption. None of
+    that compares one statement with another, and defect D-77 — an income statement that read nil beside a
+    balance sheet holding the year's profit — was internally well-formed four times over.
+
+    Two comparisons, both of them things a reader would check by hand:
+
+    * `RESULT_TIES` — the result the income statement reports and the result the equity statement rolls
+      forward are the same number, over the same range, under the same rule;
+    * `SHEET_TIES` — the result the balance sheet presents as unclosed is the residue the equity statement
+      says has not been transferred, so the result is presented exactly once.
+
+    A `FAILED` check withholds the package (ADR-0027 §3): this is the deliverable, not a diagnostic.
+    """
+
+    def passed(code: str, ok: bool, detail: str) -> PackageCheckOut:
+        status = CHECK_PASSED if ok else CHECK_FAILED
+        return PackageCheckOut(code=code, status=status, detail=detail)
+
+    result_ties = profit_and_loss.net_result == equity.result_for_period
+    sheet_ties = balance_sheet.net_result == equity.unclosed_result_at_end
+    return [
+        passed(
+            "RESULT_TIES",
+            result_ties,
+            f"the income statement's result {profit_and_loss.net_result} against the equity statement's "
+            f"{equity.result_for_period}",
+        ),
+        passed(
+            "SHEET_TIES",
+            sheet_ties,
+            f"the result presented on the balance sheet {balance_sheet.net_result} against the unclosed "
+            f"result in equity {equity.unclosed_result_at_end}",
+        ),
+    ]
+
+
 def statement_package(
     tenant_id: uuid.UUID,
     *,
     start: datetime.date,
     end: datetime.date,
     as_of: datetime.date | None = None,
+    prior_start: datetime.date | None = None,
+    prior_end: datetime.date | None = None,
     currency: str = "BDT",
 ) -> StatementPackageOut:
-    """The complete set, or the refusal of the component that cannot be trusted."""
+    """The complete set, or the refusal of the component that cannot be trusted.
+
+    `prior_start`/`prior_end` give the income statement its comparison column, computed by the same engine
+    under the same rule (epics E04c and E16) — an annual package without one is not a statutory set, and a
+    tenant had no way to ask for one through this route.
+    """
     as_of = as_of or end
-    pnl = reporting.profit_and_loss(tenant_id, start=start, end=end)
+    pnl = reporting.profit_and_loss(
+        tenant_id, start=start, end=end, prior_start=prior_start, prior_end=prior_end
+    )
     sheet = reporting.balance_sheet(tenant_id, as_of=as_of)
     equity: EquityStatementOut = reporting.equity_statement(tenant_id, start=start, end=end)
     cash_flow: CashFlowOut = reporting.cash_flow_statement(tenant_id, start=start, end=end)
@@ -604,6 +676,14 @@ def statement_package(
         balance_sheet=sheet,
         currency=currency,
     )
+    checks = package_checks(pnl, sheet, equity, currency=currency)
+    failed = [check for check in checks if check.status == CHECK_FAILED]
+    if failed:
+        raise AppError(
+            ErrorCode.FIN_PACKAGE_UNRECONCILED,
+            "the statements in this package do not agree with each other; the set is withheld",
+            extra={"checks": [{"code": c.code, "detail": c.detail} for c in failed]},
+        )
     return StatementPackageOut(
         currency=currency,
         period_start=start,
@@ -614,6 +694,7 @@ def statement_package(
         equity=equity,
         cash_flow=annotate_cash_flow(tenant_id, cash_flow),
         notes=notes,
+        checks=checks,
         complete=notes.complete,
     )
 

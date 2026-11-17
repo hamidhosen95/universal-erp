@@ -686,6 +686,18 @@ class NotesOut(BaseModel):
     complete: bool
 
 
+class PackageCheckOut(BaseModel):
+    """One cross-statement check, with the two numbers it compared (epic E18).
+
+    The vocabulary is the close's and the trace's (ADR-0023, ADR-0024): a named check, `PASSED` or
+    `FAILED`, and a detail that names both figures. A `FAILED` check withholds the package.
+    """
+
+    code: str
+    status: Literal["PASSED", "FAILED"]
+    detail: str
+
+
 class StatementPackageOut(BaseModel):
     """A complete set of financial statements, or the reason one is not complete."""
 
@@ -698,6 +710,8 @@ class StatementPackageOut(BaseModel):
     equity: EquityStatementOut
     cash_flow: CashFlowOut
     notes: NotesOut
+    #: The four statements must agree with each other, not only with themselves (epic E18).
+    checks: list[PackageCheckOut] = []
     complete: bool
 
 

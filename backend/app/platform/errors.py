@@ -91,6 +91,10 @@ class ErrorCode(StrEnum):
     FIN_NOTE_NO_SECTIONS = "FIN-NOTE-NO-SECTIONS"
     FIN_NOTE_SECTION_MISMATCH = "FIN-NOTE-SECTION-MISMATCH"
     FIN_NOTE_SCHEDULE_MISMATCH = "FIN-NOTE-SCHEDULE-MISMATCH"
+    #: Epic E18: the four statements in a package disagree with each other. Each validates itself; the
+    #: set had no check of its own, so a package whose income statement read nil beside a balance sheet
+    #: holding the year's profit would have passed every check it had.
+    FIN_PACKAGE_UNRECONCILED = "FIN-PACKAGE-UNRECONCILED"
     # --- parties and receivables (epic E05) -------------------------------
     FIN_PARTY_UNKNOWN = "FIN-PARTY-UNKNOWN"
     FIN_PARTY_CODE_TAKEN = "FIN-PARTY-CODE-TAKEN"
@@ -243,6 +247,7 @@ _STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.FIN_NOTE_NO_SECTIONS: 422,
     ErrorCode.FIN_NOTE_SECTION_MISMATCH: 422,
     ErrorCode.FIN_NOTE_SCHEDULE_MISMATCH: 422,
+    ErrorCode.FIN_PACKAGE_UNRECONCILED: 422,
     ErrorCode.FIN_PARTY_UNKNOWN: 404,
     ErrorCode.FIN_PARTY_CODE_TAKEN: 409,
     ErrorCode.FIN_PARTY_INVALID: 422,

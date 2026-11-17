@@ -30,6 +30,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0024](ADR-0024-provenance.md) | Provenance: a trace is a checklist for one entry, and never reads around a permission | ACCEPTED | No |
 | [0025](ADR-0025-closing-entry-boundary.md) | A closing entry belongs to the balance sheet, and the income statement reports trading | ACCEPTED | No |
 | [0026](ADR-0026-period-lock-and-transfer.md) | The period lock stops trading; the transfer of a result is not trading | ACCEPTED | No |
+| [0027](ADR-0027-package-integrity.md) | The package is a set: its statements must agree with each other, and a closing entry is not a schedule line | ACCEPTED | No |
 
 ## Status vocabulary
 
