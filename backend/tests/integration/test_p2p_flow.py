@@ -543,6 +543,9 @@ def test_the_month_closes_with_the_accrual_open_and_the_period_locks(month) -> N
         # is SKIPPED with its reason rather than passing silently — a proof epic on the other side
         # found the asymmetry, and the P2P month reports it honestly.
         "AR_RECONCILED",
+        # E23 / D-90: payables, reconciled at the period end like every other step. This tenant borrows
+        # nothing from a customer and owes a supplier, so this is the side that carries the balance.
+        "AP_RECONCILED",
         # E17: the result is still in the profit-and-loss accounts when the month locks, and the
         # checklist says so instead of leaving it to be discovered years later (defect D-84).
         "RESULT_TRANSFERRED",
@@ -559,6 +562,13 @@ def test_the_month_closes_with_the_accrual_open_and_the_period_locks(month) -> N
     assert "1200" in (steps["GRIR_RECONCILED"].detail or "")
     assert steps["AR_RECONCILED"].status == "SKIPPED"
     assert "no customer control account" in (steps["AR_RECONCILED"].detail or "")
+    # E23: and the side this tenant does have is reconciled. The payable nets to zero here because the
+    # bill was raised *and paid* inside November — a real zero, not an empty book, which is why the
+    # carrying-balance case is proved separately in `test_close_both_sides_and_drafts.py` — and the
+    # 1,200 that is still owed is on the accrual, where the GR/IR step reads it.
+    assert steps["AP_RECONCILED"].status == "PASSED"
+    assert "difference 0" in (steps["AP_RECONCILED"].detail or "")
+    assert "ledger 0.0000 against a subledger of 0.0000" in (steps["AP_RECONCILED"].detail or "")
     assert run.status == "CLOSED"
 
     # The lock is real. A draft may still be keyed (it is not in the ledger yet) but nothing can be

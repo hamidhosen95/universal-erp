@@ -1,0 +1,234 @@
+# the same eleven tests, run against the commit before E23 (7b0a909)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## code under test
+7b0a909
+Merge pull request #28 from hamidhosen95/arena/37fdc97c-universal-erp
+
+============================= test session starts ==============================
+collecting ... collected 11 items
+
+tests/integration/test_close_both_sides_and_drafts.py::test_a_month_with_payables_reconciles_them FAILED [  9%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_payables_disagreement_blocks_the_lock FAILED [ 18%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_tenant_that_owes_nobody_is_not_failed_for_it FAILED [ 27%]
+tests/integration/test_close_both_sides_and_drafts.py::test_the_payables_step_reconciles_the_month_not_the_present FAILED [ 36%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_bill_in_the_month_blocks_the_close FAILED [ 45%]
+tests/integration/test_close_both_sides_and_drafts.py::test_posting_the_draft_lets_the_month_close FAILED [ 54%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_invoice_blocks_it_too FAILED [ 63%]
+tests/integration/test_close_both_sides_and_drafts.py::test_both_kinds_are_counted_together_and_named FAILED [ 72%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_outside_the_month_does_not_block PASSED [ 81%]
+tests/integration/test_close_both_sides_and_drafts.py::test_the_checklist_is_eight_steps_and_says_so FAILED [ 90%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_cannot_be_posted_into_a_closed_month PASSED [100%]
+
+=================================== FAILURES ===================================
+__________________ test_a_month_with_payables_reconciles_them __________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ece6-c66b-70ef-8a75-7989eceb056c'), user_id=UUID('0192f0aa-0000-7000-8000-0000...n.monitor'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ece6-c66b-70ef-8a75-7989eceb056c')}
+
+    def test_a_month_with_payables_reconciles_them(books) -> None:  # type: ignore[no-untyped-def]
+        """5,000 billed, 2,000 paid: the payable is 3,000 — and the step prints it in ledger sign (−3,000)."""
+        bill = _bill(books)
+        _pay(books, bill.id)
+    
+        run = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
+        steps = _steps(run)
+    
+>       assert steps["AP_RECONCILED"].status == "PASSED"
+E       KeyError: 'AP_RECONCILED'
+
+tests/integration/test_close_both_sides_and_drafts.py:172: KeyError
+_________________ test_a_payables_disagreement_blocks_the_lock _________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ece6-c7b3-7777-a3c2-dc1ed75551ce'), user_id=UUID('0192f0aa-0000-7000-8000-0000...n.monitor'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ece6-c7b3-7777-a3c2-dc1ed75551ce')}
+
+    def test_a_payables_disagreement_blocks_the_lock(books) -> None:  # type: ignore[no-untyped-def]
+        """A manual line against 2000 is exactly what the step exists to catch — on either side."""
+        bill = _bill(books)
+        _pay(books, bill.id)
+        fin.post_entry(
+            books["tenant"],
+            JournalEntryCreate(
+                entry_date=NOV_30,
+                currency="BDT",
+                description="someone posted straight to the payables control",
+                lines=[
+                    JournalLineIn(account_code="5000", debit=D("9")),
+                    JournalLineIn(account_code="2000", credit=D("9")),
+                ],
+            ),
+            actor=books["actor"],
+        )
+    
+        run = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
+        steps = _steps(run)
+    
+>       assert steps["AP_RECONCILED"].status == "FAILED"
+E       KeyError: 'AP_RECONCILED'
+
+tests/integration/test_close_both_sides_and_drafts.py:203: KeyError
+_____________ test_a_tenant_that_owes_nobody_is_not_failed_for_it ______________
+
+tenant = UUID('01a1ece6-c883-7664-9f30-3e73ebb772c1')
+actor = <function actor.<locals>._make at 0x7fa020b719e0>
+
+    def test_a_tenant_that_owes_nobody_is_not_failed_for_it(tenant, actor) -> None:  # type: ignore[no-untyped-def]
+        """No declared payable control is a statement about the tenant, not a failure of the close."""
+        me = actor(tenant)
+        for code, name, kind, cash in (
+            ("1010", "Bank", "ASSET", True),
+            ("4000", "Sales", "INCOME", False),
+        ):
+            fin.create_account(
+                tenant, AccountCreate(code=code, name=name, account_type=kind, is_cash=cash), actor=me
+            )
+        fin.create_period(
+            tenant,
+            PeriodCreate(code="2026-11", starts_on=datetime.date(2026, 11, 1), ends_on=NOV_30),
+            actor=me,
+        )
+        reporting.bootstrap_sections(tenant, actor=me)
+        for account_code, section_code in (("1010", "BS-ASSET-CURRENT"), ("4000", "PL-INCOME")):
+            reporting.set_mapping(
+                tenant, MappingSet(account_code=account_code, section_code=section_code), actor=me
+            )
+    
+        period = next(p for p in fin.list_periods(tenant) if p.code == "2026-11")
+        run = reporting.run_close(tenant, period.id, actor=me)
+        steps = _steps(run)
+    
+>       assert steps["AP_RECONCILED"].status == "SKIPPED"
+E       KeyError: 'AP_RECONCILED'
+
+tests/integration/test_close_both_sides_and_drafts.py:241: KeyError
+_________ test_the_payables_step_reconciles_the_month_not_the_present __________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ece6-c8e3-751e-83ca-bbe21d91dc75'), user_id=UUID('0192f0aa-0000-7000-8000-0000...n.monitor'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ece6-c8e3-751e-83ca-bbe21d91dc75')}
+
+    def test_the_payables_step_reconciles_the_month_not_the_present(books) -> None:  # type: ignore[no-untyped-def]
+        """E22's rule, on the side that had no step to apply it to: December's payment does not decide November."""
+        bill = _bill(books)
+        _pay(books, bill.id)  # 2,000 on 28 November
+        _pay(books, bill.id, amount="1000", on=DEC_5)  # 1,000 already paid in December
+    
+        run = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
+        steps = _steps(run)
+    
+>       assert steps["AP_RECONCILED"].status == "PASSED"
+E       KeyError: 'AP_RECONCILED'
+
+tests/integration/test_close_both_sides_and_drafts.py:256: KeyError
+_______________ test_a_draft_bill_in_the_month_blocks_the_close ________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ece6-c9af-7ff7-af63-14561c4eec37'), user_id=UUID('0192f0aa-0000-7000-8000-0000...n.monitor'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ece6-c9af-7ff7-af63-14561c4eec37')}
+
+    def test_a_draft_bill_in_the_month_blocks_the_close(books) -> None:  # type: ignore[no-untyped-def]
+        """A draft has no entry, so `NO_DRAFT_ENTRIES` used to count nothing and the month closed over it."""
+        _bill(books, number="BILL-DRAFT", on=NOV_25, amount="800", post=False)
+    
+        run = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
+        steps = _steps(run)
+    
+>       assert steps["NO_DRAFT_ENTRIES"].status == "FAILED"
+E       AssertionError: assert 'PASSED' == 'FAILED'
+E         
+E         - FAILED
+E         + PASSED
+
+tests/integration/test_close_both_sides_and_drafts.py:270: AssertionError
+_________________ test_posting_the_draft_lets_the_month_close __________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ece6-ca56-7fa2-8cf5-884b7e0cb2b9'), user_id=UUID('0192f0aa-0000-7000-8000-0000...n.monitor'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ece6-ca56-7fa2-8cf5-884b7e0cb2b9')}
+
+    def test_posting_the_draft_lets_the_month_close(books) -> None:  # type: ignore[no-untyped-def]
+        """The step is a gate, not a wall: finish the document and the same close passes."""
+        draft = _bill(books, number="BILL-DRAFT", on=NOV_25, amount="800", post=False)
+        blocked = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
+>       assert _steps(blocked)["NO_DRAFT_ENTRIES"].status == "FAILED"
+E       AssertionError: assert 'PASSED' == 'FAILED'
+E         
+E         - FAILED
+E         + PASSED
+
+tests/integration/test_close_both_sides_and_drafts.py:281: AssertionError
+______________________ test_a_draft_invoice_blocks_it_too ______________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ece6-cb05-7769-9fc9-02a0c195db2f'), user_id=UUID('0192f0aa-0000-7000-8000-0000...n.monitor'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ece6-cb05-7769-9fc9-02a0c195db2f')}
+
+    def test_a_draft_invoice_blocks_it_too(books) -> None:  # type: ignore[no-untyped-def]
+        """The same question on the receivable side — a draft invoice is equally unfinished."""
+        _draft_invoice(books)
+    
+        run = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
+        steps = _steps(run)
+    
+>       assert steps["NO_DRAFT_ENTRIES"].status == "FAILED"
+E       AssertionError: assert 'PASSED' == 'FAILED'
+E         
+E         - FAILED
+E         + PASSED
+
+tests/integration/test_close_both_sides_and_drafts.py:301: AssertionError
+________________ test_both_kinds_are_counted_together_and_named ________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ece6-cbbd-73c4-9348-44fbab57cf2d'), user_id=UUID('0192f0aa-0000-7000-8000-0000...n.monitor'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ece6-cbbd-73c4-9348-44fbab57cf2d')}
+
+    def test_both_kinds_are_counted_together_and_named(books) -> None:  # type: ignore[no-untyped-def]
+        """One draft entry, one draft invoice, one draft bill: the detail counts each and names the documents."""
+        _draft_invoice(books, number="INV-DRAFT")
+        _bill(books, number="BILL-DRAFT", on=NOV_25, amount="800", post=False)
+        fin.post_entry(
+            books["tenant"],
+            JournalEntryCreate(
+                entry_date=NOV_20,
+                currency="BDT",
+                description="a journal somebody left keyed",
+                lines=[
+                    JournalLineIn(account_code="5000", debit=D("10")),
+                    JournalLineIn(account_code="1010", credit=D("10")),
+                ],
+            ),
+            actor=books["actor"],
+            # post is False by default: the entry stays DRAFT, which is the point of this test.
+        )
+    
+        run = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
+        detail = _steps(run)["NO_DRAFT_ENTRIES"].detail or ""
+    
+>       assert "2 draft documents" in detail
+E       AssertionError: assert '2 draft documents' in '0 draft entries in the period'
+
+tests/integration/test_close_both_sides_and_drafts.py:327: AssertionError
+________________ test_the_checklist_is_eight_steps_and_says_so _________________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ece6-cd9e-7ee9-becf-59d4cf1e2d92'), user_id=UUID('0192f0aa-0000-7000-8000-0000...n.monitor'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ece6-cd9e-7ee9-becf-59d4cf1e2d92')}
+
+    def test_the_checklist_is_eight_steps_and_says_so(books) -> None:  # type: ignore[no-untyped-def]
+        """The order is a promise the run asserts against its own declaration; this pins the list itself."""
+        _bill(books)
+        run = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
+    
+        assert [step.code for step in run.steps] == list(reporting.CLOSE_STEPS)
+>       assert len(reporting.CLOSE_STEPS) == 8
+E       AssertionError: assert 7 == 8
+E        +  where 7 = len(('PERIOD_OPEN', 'NO_DRAFT_ENTRIES', 'ALL_BALANCES_MAPPED', 'LEDGER_BALANCED', 'GRIR_RECONCILED', 'AR_RECONCILED', ...))
+E        +    where ('PERIOD_OPEN', 'NO_DRAFT_ENTRIES', 'ALL_BALANCES_MAPPED', 'LEDGER_BALANCED', 'GRIR_RECONCILED', 'AR_RECONCILED', ...) = reporting.CLOSE_STEPS
+
+tests/integration/test_close_both_sides_and_drafts.py:348: AssertionError
+=============================== warnings summary ===============================
+../../../home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_a_month_with_payables_reconciles_them
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_a_payables_disagreement_blocks_the_lock
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_a_tenant_that_owes_nobody_is_not_failed_for_it
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_the_payables_step_reconciles_the_month_not_the_present
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_bill_in_the_month_blocks_the_close
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_posting_the_draft_lets_the_month_close
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_invoice_blocks_it_too
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_both_kinds_are_counted_together_and_named
+FAILED tests/integration/test_close_both_sides_and_drafts.py::test_the_checklist_is_eight_steps_and_says_so
+==================== 9 failed, 2 passed, 1 warning in 2.64s ====================

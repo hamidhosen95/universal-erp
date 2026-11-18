@@ -290,6 +290,20 @@ PYCODE
 } >"$FINDIR/integration_business_day.txt" 2>&1
 
 {
+  echo "# the close's two blind spots: payables, and the document nobody finished (epic E23)"
+  echo "## engine"
+  "$PY" - <<'PYCODE'
+from sqlalchemy import create_engine, text
+import os
+engine = create_engine(os.environ["ERP_TEST_DATABASE_ADMIN_URL"], future=True)
+with engine.connect() as conn:
+    print(conn.execute(text("select version()")).scalar())
+PYCODE
+  echo
+  cd "$ROOT/backend" && "$PY" -m pytest tests/integration/test_close_both_sides_and_drafts.py -v --no-header -o addopts=""
+} >"$FINDIR/integration_close_both_sides.txt" 2>&1
+
+{
   echo "# aging and reconciliation at a date, not at now (epic E22)"
   echo "## engine"
   "$PY" - <<'PYCODE'
@@ -344,6 +358,7 @@ tail -2 "$FINDIR/integration_concurrency.txt"
 tail -2 "$FINDIR/integration_business_day.txt"
 tail -2 "$FINDIR/integration_locked_reversal.txt"
 tail -2 "$FINDIR/integration_aging_at_a_date.txt"
+tail -2 "$FINDIR/integration_close_both_sides.txt"
 echo
 if [ $STATUS -eq 0 ]; then echo "RESULT: PASS -> evidence/platform/integration_pg16.txt (+ evidence/finance/, evidence/procurement/)"
 else echo "RESULT: FAIL -> evidence/platform/integration_pg16.txt"; fi

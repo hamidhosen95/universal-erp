@@ -1063,3 +1063,70 @@ payable side's, because the payables sign error above was made and caught on pap
 parameter still means `None`, and a malformed date is `422` before any service is asked.
 
 Raw output: `evidence/finance/integration_aging_at_a_date.txt`. See ADR-0031 and `docs/reviews/EPIC_E22.md`.
+
+## 29. The close sees both sides (epic E23, 18 November 2026)
+
+The checklist has grown one step at a time, each time because somebody walked a real month and found a question
+it did not ask. E23 asked the question about the checklist itself: **what is in this month that the list does not
+look at?** Two things, and both were invisible to every test because nothing called them.
+
+### 29.1 D-90 — payables were never reconciled at all
+
+`AR_RECONCILED` compared the receivable subledger with `1200`; nothing compared `fin.ap_document` with `2000`. A
+month could close with the payables ledger disagreeing with its own subledger by any amount, and the checklist
+said nothing.
+
+The reason was **structural, not editorial**: `ap.reconciliation` opened its own session, so it could not be
+called from inside the close's transaction. Receivables has had `reconcile_in_session` since E05 — which is
+precisely why one side was reachable from a checklist and the other was not. An asymmetry in the shape of the
+code had become an asymmetry in the control.
+
+`AP_RECONCILED` is now the eighth step, immediately after its mirror, reconciling at `period.ends_on` (E22's
+rule for the receivable step, E09-6's for the accrual step before it). A tenant that has declared no payable
+control account gets `SKIPPED` with its reason, never `PASSED`. A disagreement fails the step, fails the run,
+and blocks the lock with `AP_RECONCILED:` as the failure code.
+
+Both steps are now produced by **one helper** — `reporting.subledger_step`, parameterised by side through
+`SUBLEDGER_STEPS` — so they differ by three names and nothing else and cannot drift again. `ap.reconcile_in_session`
+exists so that the payables side is reachable at all.
+
+### 29.2 D-91 — the document nobody finished
+
+`NO_DRAFT_ENTRIES` counted `fin.journal_entry` rows in `DRAFT`. A draft invoice or bill is **not an entry yet**:
+it carries the date it *will* post on, has no journal, and was therefore never counted. The month closed over it,
+and after the lock that document can never post on its own date (`FIN-PERIOD-CLOSED`) — somebody has to find it,
+redate it, and explain why.
+
+The step keeps its code (a consumer switching on step codes must not break for a sharpening) and now counts both:
+
+```
+1 draft entry and 2 draft documents: INV-9 (invoice), BILL-3 (bill) in the period
+```
+
+Names, not only counts, because a count tells a reviewer there is work and a name tells them which work. The list
+stops at 20 names **and** a 380-character budget — `CloseStep.detail` is 500 characters, and twenty long document
+numbers produce 688, which the column would have cut mid-name. Whatever is left becomes "and N more". A month
+with only draft entries prints exactly what it printed before.
+
+What a checklist can see is a **moment**: a document keyed after the close is outside its knowledge. That limit is
+named rather than papered over (ADR-0032 §6).
+
+### 29.3 The proof
+
+`backend/tests/integration/test_close_both_sides_and_drafts.py` — **11 tests** on a tenant that sells and buys:
+5,000 billed and 2,000 paid closes November with `AP_RECONCILED` PASSED reading `subledger of -3000`, `difference
+0`, `1 open document(s)`; a manual credit of 9 to `2000` fails the step (`ledger -3009` against `-3000`,
+difference 9), fails the run with `AP_RECONCILED:` and leaves the period `OPEN`; a tenant with no payable control
+is `SKIPPED` with its reason and still closes; a December payment leaves the November step reconciling November
+(−3,000) while the whole book is −2,000; a draft bill blocks the close and is named, posting it lets the same
+close pass with the bill now on the payables step; a draft invoice blocks it too; both kinds are counted and named
+together; a draft dated in December leaves November clean; the checklist is eight steps with the payables step
+immediately after its mirror; and a draft still cannot be posted into a closed month.
+
+`backend/tests/unit/test_close_steps.py` — **9 tests** on the checklist's own arithmetic: the eight steps in
+order, the two sides described once, the skip wording, and the draft summary's wording, truncation and the
+500-character bound (which is how the 688-character overflow was found).
+
+Measured against `7b0a909`, **9 of the 11 fail** — the two that pass are the December draft and the closed-month
+refusal, both true before this epic. Raw output: `evidence/finance/close_before_e23.txt` and
+`evidence/finance/integration_close_both_sides.txt`. See ADR-0032 and `docs/reviews/EPIC_E23.md`.

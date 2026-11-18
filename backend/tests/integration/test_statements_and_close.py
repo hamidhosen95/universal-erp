@@ -338,6 +338,7 @@ def test_close_run_locks_the_period_when_clean(books) -> None:  # type: ignore[n
     statuses = {step.code: step.status for step in run.steps}
     assert statuses.pop("GRIR_RECONCILED") == "SKIPPED"
     assert statuses.pop("AR_RECONCILED") == "SKIPPED"
+    assert statuses.pop("AP_RECONCILED") == "SKIPPED"  # epic E23: the other side of the same question
     # Epic E17: the close now says whether the period's result reached retained earnings. It has not,
     # and that is reported rather than blocked — the lock no longer strands it (defect D-84).
     assert statuses.pop("RESULT_TRANSFERRED") == "SKIPPED"

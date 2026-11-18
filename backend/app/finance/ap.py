@@ -219,6 +219,16 @@ def control_of(session: Session, tenant_id: uuid.UUID) -> ArControl:
     return control
 
 
+def control_declared(session: Session, tenant_id: uuid.UUID, party_type: str = "SUPPLIER") -> bool:
+    """Whether this tenant has declared a payable control account (epic E23).
+
+    The close checklist needs the difference between "reconciled" and "nothing to reconcile" on both sides,
+    and it is the same question — so it is one implementation asked with the other party type
+    (`ar.control_declared` reads the same declaration table).
+    """
+    return ar.control_declared(session, tenant_id, party_type)
+
+
 def get_control(tenant_id: uuid.UUID) -> ArControlRead:
     with tenant_session(tenant_id) as session:
         control = control_of(session, tenant_id)
@@ -1039,58 +1049,70 @@ def reconciliation(tenant_id: uuid.UUID, *, as_of: datetime.date | None = None) 
     `as_of` compares both sides **at a date** (epic E22, D-83); without it the comparison is the whole book.
     """
     with tenant_session(tenant_id) as session:
-        control = control_of(session, tenant_id)
-        account = session.get(Account, control.account_id)
-        assert account is not None
+        return reconcile_in_session(session, tenant_id, as_of=as_of)
 
-        documents = [
-            ApDocument.tenant_id == tenant_id,
-            ApDocument.status == "POSTED",
-            ApDocument.control_account_id == control.account_id,
-        ]
-        entries = [
-            JournalLine.tenant_id == tenant_id,
-            JournalLine.account_id == control.account_id,
-            JournalEntry.status == "POSTED",
-        ]
-        if as_of is not None:
-            documents.append(ApDocument.document_date <= as_of)
-            entries.append(JournalEntry.entry_date <= as_of)
 
-        if as_of is None:
-            subledger = session.scalar(
-                select(func.coalesce(func.sum(ApDocument.open_amount), 0)).where(*documents)
-            )
-            open_count = session.scalar(
-                select(func.count()).select_from(ApDocument).where(*documents, ApDocument.open_amount != ZERO)
-            )
-        else:
-            allocated_by_then = _allocated_by(as_of)
-            signed = case((ApDocument.document_type.in_(BILL_TYPES), -1), else_=1)
-            open_at = (signed * (ApDocument.total_amount - allocated_by_then)).label("open_amount")
-            subledger = session.scalar(select(func.coalesce(func.sum(open_at), 0)).where(*documents))
-            open_count = session.scalar(
-                select(func.count()).select_from(ApDocument).where(*documents, open_at != ZERO)
-            )
+def reconcile_in_session(
+    session: Session, tenant_id: uuid.UUID, *, as_of: datetime.date | None = None
+) -> ApReconciliationOut:
+    """The same check inside the caller's own transaction (epics E22, E23).
 
-        document_count = session.scalar(select(func.count()).select_from(ApDocument).where(*documents))
-        ledger_total = session.scalar(
-            select(func.coalesce(func.sum(JournalLine.base_debit - JournalLine.base_credit), 0))
-            .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
-            .where(*entries)
+    Receivables has had this entry point since E05, which is why the close could reconcile receivables and
+    never payables: `reconciliation` opens its own session and a checklist step runs inside the close's
+    (defect D-90). Both sides now answer the same question through the same shape.
+    """
+    control = control_of(session, tenant_id)
+    account = session.get(Account, control.account_id)
+    assert account is not None
+
+    documents = [
+        ApDocument.tenant_id == tenant_id,
+        ApDocument.status == "POSTED",
+        ApDocument.control_account_id == control.account_id,
+    ]
+    entries = [
+        JournalLine.tenant_id == tenant_id,
+        JournalLine.account_id == control.account_id,
+        JournalEntry.status == "POSTED",
+    ]
+    if as_of is not None:
+        documents.append(ApDocument.document_date <= as_of)
+        entries.append(JournalEntry.entry_date <= as_of)
+
+    if as_of is None:
+        subledger = session.scalar(
+            select(func.coalesce(func.sum(ApDocument.open_amount), 0)).where(*documents)
+        )
+        open_count = session.scalar(
+            select(func.count()).select_from(ApDocument).where(*documents, ApDocument.open_amount != ZERO)
+        )
+    else:
+        allocated_by_then = _allocated_by(as_of)
+        signed = case((ApDocument.document_type.in_(BILL_TYPES), -1), else_=1)
+        open_at = (signed * (ApDocument.total_amount - allocated_by_then)).label("open_amount")
+        subledger = session.scalar(select(func.coalesce(func.sum(open_at), 0)).where(*documents))
+        open_count = session.scalar(
+            select(func.count()).select_from(ApDocument).where(*documents, open_at != ZERO)
         )
 
-        result = reconcile(Decimal(str(subledger)), Decimal(str(ledger_total)))
-        return ApReconciliationOut(
-            party_type="SUPPLIER",
-            control_account_code=account.code,
-            subledger_open=result.subledger,
-            ledger_balance=result.ledger,
-            difference=result.difference,
-            document_count=int(document_count or 0),
-            open_document_count=int(open_count or 0),
-            reconciled=result.reconciled,
-        )
+    document_count = session.scalar(select(func.count()).select_from(ApDocument).where(*documents))
+    ledger_total = session.scalar(
+        select(func.coalesce(func.sum(JournalLine.base_debit - JournalLine.base_credit), 0))
+        .join(JournalEntry, JournalEntry.id == JournalLine.entry_id)
+        .where(*entries)
+    )
+
+    result = reconcile(Decimal(str(subledger)), Decimal(str(ledger_total)))
+    return ApReconciliationOut(
+        party_type="SUPPLIER",
+        control_account_code=account.code,
+        subledger_open=result.subledger,
+        ledger_balance=result.ledger,
+        difference=result.difference,
+        document_count=int(document_count or 0),
+        open_document_count=int(open_count or 0),
+        reconciled=result.reconciled,
+    )
 
 
 def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> AgingReportOut:
