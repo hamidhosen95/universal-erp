@@ -108,7 +108,7 @@ def api(client: TestClient, as_principal):  # type: ignore[no-untyped-def]
 
 
 # ---------------------------------------------------------------------------- the surface
-def test_the_surface_is_the_eighteen_routes_the_plan_named() -> None:
+def test_the_surface_is_the_nineteen_routes_the_plan_named() -> None:
     app = create_app()
     paths = app.openapi()["paths"]
     operations = {
@@ -138,8 +138,10 @@ def test_the_surface_is_the_eighteen_routes_the_plan_named() -> None:
         # E24 — releasing an accrual that will never be invoiced (D-60)
         ("/api/v1/procurement/gr-ir/write-offs", "GET"),
         ("/api/v1/procurement/gr-ir/write-offs", "POST"),
+        # E25 — putting a written-off accrual back (D-92)
+        ("/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores", "POST"),
     }
-    assert len(operations) == 18
+    assert len(operations) == 19
 
 
 def test_every_route_declares_a_permission_and_a_tag() -> None:

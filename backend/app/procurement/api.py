@@ -9,6 +9,7 @@ can receive the goods it ordered can, with one more bug, buy them too.
 from __future__ import annotations
 
 import datetime
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, status
@@ -20,6 +21,7 @@ from app.platform.identity.principal import Principal
 from app.procurement import grir, service
 from app.procurement.schemas import (
     GrirDeclareIn,
+    GrirRestoreCreate,
     GrirWriteOffCreate,
     GrirWriteOffRead,
     GrirOpenRead,
@@ -349,6 +351,38 @@ def write_off_gr_ir(
     return _write_off_read(released)
 
 
+@router.post(
+    "/procurement/gr-ir/write-offs/{write_off_id}/restores",
+    response_model=GrirWriteOffRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Put a written-off accrual back (the correction path for a release that was wrong)",
+)
+def restore_gr_ir_write_off(
+    write_off_id: uuid.UUID,
+    cmd: GrirRestoreCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.GRIR_WRITE_OFF))],
+) -> GrirWriteOffRead:
+    """Defect D-92. The mirror of the write-off: DR the order line's account, CR GR/IR.
+
+    Bounded by what the named write-off released and by what has not already been restored against it. The
+    permission is the write-off's own: releasing a liability and putting one back are the same authority used in
+    two directions (ADR-0034 §5).
+    """
+    assert principal.tenant_id is not None
+    on = cmd.restored_on or grir.cutoff_for(principal.tenant_id)
+    restored = grir.restore(
+        principal.tenant_id,
+        write_off_id=write_off_id,
+        quantity=cmd.quantity,
+        restored_on=on,
+        reason=cmd.reason,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    return _write_off_read(restored)
+
+
 @router.get(
     "/procurement/gr-ir/write-offs",
     response_model=list[GrirWriteOffRead],
@@ -372,6 +406,8 @@ def _write_off_read(row: grir.WriteOff) -> GrirWriteOffRead:
         written_off_on=row.written_off_on,
         reason=row.reason,
         entry_id=row.entry_id,
+        kind=row.kind,
+        restores_id=row.restores_id,
     )
 
 

@@ -1248,3 +1248,97 @@ entry. The follow-up is a *restore* — a signed row that puts the accrual back,
 is named rather than half-built. **Who may release above an amount** (D-93) is a maker-checker threshold and needs an
 owner policy: the amount, and who counts as a checker in a three-user tenant. There is **no automatic aging
 write-off**, because a job that frees money without a person is what ADR-0008 exists to prevent.
+
+## 31. Undoing a mistake: the restore (epic E25, 18 November 2026)
+
+E24 added the write-off and filed the trap it created in the same breath: **D-92 — a write-off that turns out to be
+wrong cannot be undone.** Every refusal behind that trap is right on its own — the row is immutable, and
+`prc.assert_grir_leg` refuses any journal that moves the GR/IR account without a document — and together they left a
+clerk with no door.
+
+The shape of the failure is worth stating plainly, because it is not an accounting error:
+
+```text
+what was recorded     write-off 100 × 120.00 on PO-1 line 1   →  DR 2100 12,000 / CR 5000 12,000
+what was true         40 units will never be invoiced; 60 will
+what the product said received 100, billed 0, released 100    →  outstanding 0, and nothing to bill
+what the bill met     PROC-MATCH-OVER: 60 units against a delivery the ledger was told never happened
+what the clerk could do  UPDATE refused (grant and trigger), DELETE refused, reversal refused,
+                         manual journal into 2100 refused … write around the ledger
+```
+
+**The product is stuck, and being stuck is worse than being wrong.**
+
+### 31.1 The second direction
+
+A restore is a row in the same table — `kind = 'RESTORE'`, `restores_id` naming the write-off it undoes — and a posted
+journal that mirrors it: **DR the order line's own account, CR the GR/IR account**, for `quantity × the write-off's
+unit price`.
+
+```text
+the correction       restore 60 of the 100 units
+                     DR 5000 7,200 / CR 2100 7,200      (entry PRC_GRIR_WRITE_OFF, source = the restore row)
+the record           WRITE_OFF 100  "the supplier waived the balance"
+                     RESTORE    60  "the supplier invoiced 60 after all"  (restores_id → the write-off)
+the schedule         received 100, billed 0, written off 40 (net), outstanding 60, value 7,200
+the bill that arrives 60 units, matched, posted → the accrual clears, the schedule is empty, difference 0
+```
+
+The mistake is not edited. It sits on the record with its reason, and the correction sits beside it with its own — which
+is the same rule the ledger lives by for a wrong journal, applied to a decision about a liability.
+
+### 31.2 Bounded twice, and by rows rather than by dates
+
+A restore may not exceed what the named write-off released, nor what remains of it after earlier restores against the
+same row. The bound is arithmetic, not temporal: a backdated restore cannot exceed what stands released today. The
+*date* orders the schedule (ADR-0031) and is subject to the period lock (ADR-0029), like any other posting.
+
+### 31.3 One implementation, two directions
+
+The service has one record-and-post function (`_record_release_in_session`) and the guard has one function with a
+`kind` arm; the legs are the same two accounts with the sign flipped, the proof at commit is the same proof. The
+review surface is therefore the *direction*, not a second copy of the machinery — ADR-0032's rule, applied to a
+direction.
+
+`prc.gr_ir_expected` returns a **signed** amount — `−amount` for a restore — so E09's leg proof accepts the mirror entry
+by the same comparison it applies to a receipt, a bill and a write-off. The GR/IR account still has exactly one rule
+about what may move it.
+
+### 31.4 The net in the schedule
+
+`prc.gr_ir_written_off(line, as_of)` is now *what stands released*, not *what was ever released*: write-offs less
+restores, at the date the schedule names. A line released by 100 and restored by 40 prints `written_off 40` and
+`outstanding 60`; a line restored in full comes back into the open schedule and is billable again. Both readers — the
+schedule and the reconciliation — wanted the net figure, which is why changing the helper changed nothing else.
+
+### 31.5 The proof
+
+`backend/tests/integration/test_grir_write_off.py` — **10 new tests** (28 in the file) on PostgreSQL 16.2:
+
+* a restore of 60 against a write-off of 100 brings 7,200 back — read from `fin.journal_line` as `5000` DR 7,200 /
+  `2100` CR 7,200 — leaves the schedule at 7,200, `written_off 40`, `outstanding 60`, and the reconciliation **agrees**;
+* 60 then 50 against a write-off of 100 is `PROC-GRIR-RESTORE-OVER` naming the 40 that is left, and nothing moved;
+* two restores of 60 and 40 exhaust it exactly, the write-off row still reads 100, and the line is fully accrued again;
+* a restore of a restore is `PROC-GRIR-RESTORE-INVALID` ("undoing a restore is writing off again");
+* a restore with a four-character reason is refused, in the service and by the schema's own bound;
+* another tenant's write-off is not a write-off (`PROC-GRIR-RESTORE-INVALID`, RLS first, the guard second);
+* a hand-written restore pointed at another line's write-off is refused with the service bypassed;
+* **the point of the epic**: after restoring 60, a 60-unit bill is matched and posted, the accrual clears, the schedule
+  empties and the reconciliation agrees — where before E25 that bill was `PROC-MATCH-OVER`;
+* a restore is dated: a schedule as at the 10th is unmoved by one dated the 20th, and a closed month refuses it;
+* the release list carries both directions, with `kind` and `restores_id`.
+
+`backend/tests/unit/test_grir_api.py` — **6 more**: the route exists and needs the write-off's own permission, an AI is
+refused with the service never called, `201` carries the journal and the `kind`, the default date is the tenant's
+business day, a short reason is 422 before the service runs, and over-restoring is `409` with its code.
+
+Measured against `3467b77`, the sixteen new tests **all fail** (and the route-inventory contract test, updated to
+nineteen routes, fails with them). Raw output: `evidence/procurement/grir_write_off_restore_before_e25.txt` and
+`evidence/procurement/grir_write_off_restore.txt`. See ADR-0034 and `docs/reviews/EPIC_E25.md`.
+
+### 31.6 What it does not do
+
+**No approval threshold** (D-93): who may release or restore above an amount is an owner policy, unchanged by this
+epic. **No restore of a restore** — undoing a restore is a write-off, by design. **No reversal of either journal**:
+`fin.reverse` still refuses both, because the correction path is the restore and the ledger keeps one rule about what
+may move `2100`. And **the write-off itself is still immutable**: this epic adds a direction, not an edit path.

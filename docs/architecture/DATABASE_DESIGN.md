@@ -570,10 +570,17 @@ any other posting into the account. The row is append-only (`SELECT, INSERT` for
 `UPDATE`/`DELETE`/`TRUNCATE`), and `prc.gr_ir_written_off(line, as_of)` subtracts it from the schedule at
 the date the schedule names.
 
+**Restoring it (epic E25, ADR-0034).** `prc.gr_ir_write_off` carries a direction: `kind` (`WRITE_OFF` |
+`RESTORE`) and `restores_id`, which a restore uses to name the write-off it undoes. A restore is the mirror
+entry — `DR` the line's own account, `CR` the declared account — bounded by what that write-off released and
+by what remains of it; `prc.gr_ir_expected()` returns a signed amount, so `assert_grir_leg()` accepts it
+through the same comparison as a receipt or a bill, and `prc.gr_ir_written_off()` reports the **net** standing
+released. Both kinds are append-only under the same grant and the same triggers.
+
 **What is deliberately absent.** No stock, no valuation, no landed cost, no FX revaluation of the
-accrual, no tolerance, no amendment path, no *undo* of a write-off (**D-92**: the row is immutable and the
-entry may not be reversed — a restore is the named follow-up), no approval threshold on a release
-(**D-93**), and no retroactive backfill (**D-61**).
+accrual, no tolerance, no amendment path, no *edit* of a write-off and no reversal of either journal
+(**D-92** is closed by the restore; the record gains a direction, not an edit path), no approval threshold
+on a release (**D-93**), and no retroactive backfill (**D-61**).
 
 
 ## 5. Platform tables (abridged)

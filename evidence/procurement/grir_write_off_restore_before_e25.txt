@@ -1,0 +1,476 @@
+# the restore's sixteen tests, run against the commit before E25 (3467b77)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## code under test
+3467b77
+Merge pull request #30 from hamidhosen95/arena/f030b528-universal-erp
+
+..................FFFFFFFFFFF......................FFFFFF                [100%]
+=================================== FAILURES ===================================
+_____________________ test_a_restore_puts_the_accrual_back _____________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-82a8-7c96-877c-d211885ec7d9'), user_id=UUID('01a1ed68-8300-7935-9ec5-cbfa....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-82a8-7c96-877c-d211885ec7d9')}
+
+    def test_a_restore_puts_the_accrual_back(delivered) -> None:
+        """The mirror of the write-off: DR the line's account, CR GR/IR — 60 of 100 units, so 7,200 comes back."""
+        books = delivered
+        released = _write_off(books, quantity="100")
+        assert _ledger(books, "2100") == D("0")
+    
+>       restored = _restore(books, released.id, quantity="60")
+
+tests/integration/test_grir_write_off.py:516: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed68-82a8-7c96-877c-d211885ec7d9'), user_id=UUID('01a1ed68-8300-7935-9ec5-cbfa....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-82a8-7c96-877c-d211885ec7d9')}
+write_off_id = UUID('01a1ed68-839e-769a-a16a-39f99e800ed0')
+
+    def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+>       return grir.restore(
+            books["tenant"],
+            write_off_id=write_off_id,
+            quantity=D(quantity),
+            restored_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:500: AttributeError
+_____________ test_a_restore_is_bounded_by_the_write_off_it_undoes _____________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-83ce-7874-ace5-13492e7f0138'), user_id=UUID('01a1ed68-842d-731f-acd2-28a5....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-83ce-7874-ace5-13492e7f0138')}
+
+    def test_a_restore_is_bounded_by_the_write_off_it_undoes(delivered) -> None:
+        """60 + 50 against a write-off of 100 is a refusal with the number that is left, not a rounding."""
+        books = delivered
+        released = _write_off(books, quantity="100")
+>       _restore(books, released.id, quantity="60")
+
+tests/integration/test_grir_write_off.py:556: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed68-83ce-7874-ace5-13492e7f0138'), user_id=UUID('01a1ed68-842d-731f-acd2-28a5....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-83ce-7874-ace5-13492e7f0138')}
+write_off_id = UUID('01a1ed68-84cb-7981-b682-9d63db158ca4')
+
+    def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+>       return grir.restore(
+            books["tenant"],
+            write_off_id=write_off_id,
+            quantity=D(quantity),
+            restored_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:500: AttributeError
+__________________ test_a_write_off_can_be_restored_in_parts ___________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-84e3-7125-911c-16c40c316fac'), user_id=UUID('01a1ed68-8538-79cd-9d2c-6f50....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-84e3-7125-911c-16c40c316fac')}
+
+    def test_a_write_off_can_be_restored_in_parts(delivered) -> None:
+        """Two restores of 60 and 40 exactly exhaust a write-off of 100; the write-off is untouched by both."""
+        books = delivered
+        released = _write_off(books, quantity="100")
+>       _restore(books, released.id, quantity="60")
+
+tests/integration/test_grir_write_off.py:569: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed68-84e3-7125-911c-16c40c316fac'), user_id=UUID('01a1ed68-8538-79cd-9d2c-6f50....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-84e3-7125-911c-16c40c316fac')}
+write_off_id = UUID('01a1ed68-85cb-725c-991b-9b977d083bd8')
+
+    def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+>       return grir.restore(
+            books["tenant"],
+            write_off_id=write_off_id,
+            quantity=D(quantity),
+            restored_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:500: AttributeError
+____________________ test_a_restore_of_a_restore_is_refused ____________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-85e4-7c3c-9e7c-d31edd7e8414'), user_id=UUID('01a1ed68-8634-7494-bd9b-7fca....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-85e4-7c3c-9e7c-d31edd7e8414')}
+
+    def test_a_restore_of_a_restore_is_refused(delivered) -> None:
+        """Undoing a restore is writing off again — a different verb, with the bound that goes with it."""
+        books = delivered
+        released = _write_off(books, quantity="100")
+>       restored = _restore(books, released.id, quantity="100")
+
+tests/integration/test_grir_write_off.py:587: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed68-85e4-7c3c-9e7c-d31edd7e8414'), user_id=UUID('01a1ed68-8634-7494-bd9b-7fca....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-85e4-7c3c-9e7c-d31edd7e8414')}
+write_off_id = UUID('01a1ed68-86cf-7c66-9860-79d20e9380c9')
+
+    def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+>       return grir.restore(
+            books["tenant"],
+            write_off_id=write_off_id,
+            quantity=D(quantity),
+            restored_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:500: AttributeError
+________________________ test_a_restore_needs_a_reason _________________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-8779-7191-a1e7-f7b4f323c4b1'), user_id=UUID('01a1ed68-87d2-735c-b5a4-ecf7....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8779-7191-a1e7-f7b4f323c4b1')}
+
+    def test_a_restore_needs_a_reason(delivered) -> None:
+        books = delivered
+        released = _write_off(books)
+        with pytest.raises(AppError) as refused:
+>           _restore(books, released.id, reason="oops")
+
+tests/integration/test_grir_write_off.py:599: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed68-8779-7191-a1e7-f7b4f323c4b1'), user_id=UUID('01a1ed68-87d2-735c-b5a4-ecf7....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8779-7191-a1e7-f7b4f323c4b1')}
+write_off_id = UUID('01a1ed68-8875-7fea-a0bd-a067d8cdab5c')
+
+    def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+>       return grir.restore(
+            books["tenant"],
+            write_off_id=write_off_id,
+            quantity=D(quantity),
+            restored_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:500: AttributeError
+___________ test_another_tenant_cannot_restore_this_one_s_write_off ____________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-8892-762b-a7f9-0e0999eb6888'), user_id=UUID('01a1ed68-88e8-7fbb-8a38-9cf4....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8892-762b-a7f9-0e0999eb6888')}
+app_settings = Settings(env='test', api_prefix='/api/v1', database_url=PostgresDsn('postgresql+psycopg://app_rw:app_rw@127.0.0.1:5543...mtp_password=None, smtp_starttls=True, smtp_timeout_seconds=10.0, runner_stale_seconds=300, schedule_grace_seconds=900)
+
+    def test_another_tenant_cannot_restore_this_one_s_write_off(delivered, app_settings) -> None:  # type: ignore[no-untyped-def]
+        """RLS does it: another tenant's write-off id is simply not a write-off."""
+        from app.platform.identity.permissions import Permission
+        from app.platform.identity.principal import HUMAN, Principal
+        from app.platform.tenancy.schemas import TenantCreate
+        from app.platform.tenancy.service import provision_tenant
+    
+        books = delivered
+        released = _write_off(books)
+        other = provision_tenant(
+            TenantCreate(
+                slug=f"other-{uuid.uuid4().hex[:8]}",
+                name="Other Trading",
+                region="bd-dhaka-1",
+                created_by=uuid.uuid4(),
+            )
+        ).id
+        outsider = Principal(
+            tenant_id=other,
+            user_id=books["actor"].user_id,
+            email="buyer@acme.test",
+            roles=("OWNER",),
+            permissions=frozenset(Permission),
+            actor_type=HUMAN,
+        )
+        with pytest.raises(AppError) as refused:
+>           grir.restore(
+                other,
+                write_off_id=released.id,
+                quantity=D("100"),
+                restored_on=NOV_20,
+                reason="the supplier invoiced after all",
+                actor=outsider,
+            )
+E           AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:630: AttributeError
+____________ test_a_restore_must_name_a_write_off_on_the_same_line _____________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-89b0-7a5c-9def-581ee18fd24b'), user_id=UUID('01a1ed68-8a09-79e2-962b-ae35....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-89b0-7a5c-9def-581ee18fd24b')}
+
+    def test_a_restore_must_name_a_write_off_on_the_same_line(delivered) -> None:  # type: ignore[no-untyped-def]
+        """The guard refuses a hand-written restore pointed at another line's write-off, service bypassed."""
+        books = delivered
+        released = _write_off(books, quantity="100")
+        order(books, order_no="PO-2", approve=True)
+        receipt(books, receipt_no="GRN-2", order_no="PO-2", quantity="10", actor=books["keeper"])
+    
+        with tenant_session(books["tenant"]) as session:
+            other_line = session.execute(
+                text(
+                    """
+                    SELECT l.id, l.account_id, l.tenant_id
+                      FROM prc.purchase_order_line l
+                      JOIN prc.purchase_order o ON o.id = l.order_id
+                     WHERE o.order_no = 'PO-2' AND l.line_no = 1
+                    """
+                )
+            ).one()
+            with pytest.raises(DBAPIError) as refused:
+                session.execute(
+                    text(
+                        """
+                        INSERT INTO prc.gr_ir_write_off (
+                            id, tenant_id, order_line_id, kind, restores_id, quantity, unit_price, amount,
+                            written_off_on, reason, entry_id, created_by
+                        ) VALUES (
+                            gen_random_uuid(), :t, :line, 'RESTORE', :restores, 5, 120, 600,
+                            :on, 'the supplier invoiced', :entry, :by
+                        )
+                        """
+                    ),
+                    {
+                        "t": str(books["tenant"]),
+                        "line": str(other_line.id),
+                        "restores": str(released.id),
+                        "on": NOV_20,
+                        "entry": str(released.entry_id),
+                        "by": str(books["actor"].user_id),
+                    },
+                )
+>       assert "PROC-GRIR-RESTORE-INVALID" in str(refused.value)
+E       assert 'PROC-GRIR-RESTORE-INVALID' in '(psycopg.errors.UndefinedColumn) column "kind" of relation "gr_ir_write_off" does not exist\nLINE 3: ...             ...7d\', \'by\': \'01a1ed68-8a09-79e2-962b-ae356930d924\'}]\n(Background on this error at: https://sqlalche.me/e/20/f405)'
+E        +  where '(psycopg.errors.UndefinedColumn) column "kind" of relation "gr_ir_write_off" does not exist\nLINE 3: ...             ...7d\', \'by\': \'01a1ed68-8a09-79e2-962b-ae356930d924\'}]\n(Background on this error at: https://sqlalche.me/e/20/f405)' = str(ProgrammingError('(psycopg.errors.UndefinedColumn) column "kind" of relation "gr_ir_write_off" does not exist\nLINE 3:...          id, tenant_id, order_line_id, kind, rest...\n                                                             ^'))
+E        +    where ProgrammingError('(psycopg.errors.UndefinedColumn) column "kind" of relation "gr_ir_write_off" does not exist\nLINE 3:...          id, tenant_id, order_line_id, kind, rest...\n                                                             ^') = <ExceptionInfo ProgrammingError('(psycopg.errors.UndefinedColumn) column "kind" of relation "gr_ir_write_off" does not...id, tenant_id, order_line_id, kind, rest...\n                                                             ^') tblen=12>.value
+
+tests/integration/test_grir_write_off.py:683: AssertionError
+___________________ test_a_restored_line_can_be_billed_again ___________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-8ae9-7501-8675-44fb60d6eb6e'), user_id=UUID('01a1ed68-8b3e-7792-8aed-6193....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8ae9-7501-8675-44fb60d6eb6e')}
+
+    def test_a_restored_line_can_be_billed_again(delivered) -> None:  # type: ignore[no-untyped-def]
+        """The point of the epic: 60 units that were written off by mistake can be matched to the bill that arrived.
+    
+        Before E25 this bill was refused — `PROC-MATCH-OVER`, because the delivery had been released and the line holds
+        nothing billable — which is what "the product is stuck" means in practice.
+        """
+        from app.finance import ap
+        from app.procurement.schemas import MatchCreate
+    
+        books = delivered
+        released = _write_off(books, quantity="100")
+>       _restore(books, released.id, quantity="60")
+
+tests/integration/test_grir_write_off.py:698: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed68-8ae9-7501-8675-44fb60d6eb6e'), user_id=UUID('01a1ed68-8b3e-7792-8aed-6193....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8ae9-7501-8675-44fb60d6eb6e')}
+write_off_id = UUID('01a1ed68-8be8-7a24-baca-1efbcb4034d3')
+
+    def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+>       return grir.restore(
+            books["tenant"],
+            write_off_id=write_off_id,
+            quantity=D(quantity),
+            restored_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:500: AttributeError
+___________________ test_a_restore_is_dated_like_any_posting ___________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-8c03-7a15-87c8-45113a9cadf1'), user_id=UUID('01a1ed68-8c7b-7a9b-801c-3505....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8c03-7a15-87c8-45113a9cadf1')}
+
+    def test_a_restore_is_dated_like_any_posting(delivered) -> None:  # type: ignore[no-untyped-def]
+        """A schedule as at the 10th is not moved by a restore dated the 20th (ADR-0031), and a closed month refuses it."""
+        books = delivered
+        released = _write_off(books, quantity="100", on=NOV_5)
+>       _restore(books, released.id, quantity="100", on=NOV_20)
+
+tests/integration/test_grir_write_off.py:720: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed68-8c03-7a15-87c8-45113a9cadf1'), user_id=UUID('01a1ed68-8c7b-7a9b-801c-3505....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8c03-7a15-87c8-45113a9cadf1')}
+write_off_id = UUID('01a1ed68-8d1c-7165-9b9f-0762d8804082')
+
+    def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+>       return grir.restore(
+            books["tenant"],
+            write_off_id=write_off_id,
+            quantity=D(quantity),
+            restored_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:500: AttributeError
+________________ test_the_release_list_carries_both_directions _________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed68-8d36-75a4-a2d4-9f31bd8c3c67'), user_id=UUID('01a1ed68-8d8e-715e-83cd-3447....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8d36-75a4-a2d4-9f31bd8c3c67')}
+
+    def test_the_release_list_carries_both_directions(delivered) -> None:
+        books = delivered
+        released = _write_off(books, quantity="100")
+>       _restore(books, released.id, quantity="40")
+
+tests/integration/test_grir_write_off.py:751: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed68-8d36-75a4-a2d4-9f31bd8c3c67'), user_id=UUID('01a1ed68-8d8e-715e-83cd-3447....job.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed68-8d36-75a4-a2d4-9f31bd8c3c67')}
+write_off_id = UUID('01a1ed68-8e31-7a1a-9be9-2246037c3d79')
+
+    def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+>       return grir.restore(
+            books["tenant"],
+            write_off_id=write_off_id,
+            quantity=D(quantity),
+            restored_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'restore'
+
+tests/integration/test_grir_write_off.py:500: AttributeError
+_______________ test_the_four_routes_are_the_ones_the_plan_named _______________
+
+    def test_the_four_routes_are_the_ones_the_plan_named() -> None:
+        paths = create_app().openapi()["paths"]
+        operations = {
+            (path, method.upper())
+            for path, item in paths.items()
+            if path.startswith("/api/v1/procurement/gr-ir")
+            for method in item
+        }
+>       assert operations == {
+            ("/api/v1/procurement/gr-ir", "GET"),
+            ("/api/v1/procurement/gr-ir", "PUT"),
+            ("/api/v1/procurement/gr-ir/open", "GET"),
+            ("/api/v1/procurement/gr-ir/reconciliation", "GET"),
+            ("/api/v1/procurement/gr-ir/write-offs", "GET"),
+            ("/api/v1/procurement/gr-ir/write-offs", "POST"),
+            ("/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores", "POST"),
+        }
+E       AssertionError: assert {('/api/v1/pr...ffs', 'POST')} == {('/api/v1/pr... 'POST'), ...}
+E         
+E         Extra items in the right set:
+E         ('/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores', 'POST')
+E         Use -v to get more diff
+
+tests/unit/test_grir_api.py:97: AssertionError
+_________ test_the_restore_is_the_sixth_route_and_needs_the_same_hand __________
+
+    def test_the_restore_is_the_sixth_route_and_needs_the_same_hand() -> None:
+        paths = create_app().openapi()["paths"]
+>       assert "/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores" in paths
+E       AssertionError: assert '/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores' in {'/api/v1/audit/events': {'get': {'operationId': 'list_events_api_v1_audit_events_get', 'parameters': [{'in': 'query',...nt': {'application/json': {...}}, 'description': 'Validation Error'}}, 'summary': 'Revoke a refresh token', ...}}, ...}
+
+tests/unit/test_grir_api.py:444: AssertionError
+____________________ test_an_ai_may_not_restore_an_accrual _____________________
+
+api = <starlette.testclient.TestClient object at 0x7f4128260790>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f412962e410>
+as_principal = <function as_principal.<locals>._use at 0x7f41298e2340>
+
+    def test_an_ai_may_not_restore_an_accrual(api: TestClient, monkeypatch, as_principal) -> None:  # type: ignore[no-untyped-def]
+        ai = principal(actor_type="AI", tenant_id=TENANT)
+        called: dict[str, Any] = {}
+    
+        def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+            called["yes"] = True
+            return _write_off_read(kind="RESTORE", restores_id=WRITE_OFF_ID)
+    
+>       monkeypatch.setattr(grir, "restore", fake)
+E       AttributeError: <module 'app.procurement.grir' from '/tmp/e25-before/backend/app/procurement/grir.py'> has no attribute 'restore'
+
+tests/unit/test_grir_api.py:460: AttributeError
+__________ test_a_restore_is_created_with_201_and_names_the_write_off __________
+
+api = <starlette.testclient.TestClient object at 0x7f4129025f50>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f412962e1d0>
+
+    def test_a_restore_is_created_with_201_and_names_the_write_off(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        seen: dict[str, Any] = {}
+    
+        def fake(tenant_id, *, write_off_id, quantity, restored_on, reason, actor, correlation_id=None):  # type: ignore[no-untyped-def]
+            seen.update(write_off_id=write_off_id, quantity=quantity, on=restored_on, reason=reason)
+            return _write_off_read(
+                kind="RESTORE",
+                restores_id=write_off_id,
+                quantity=quantity,
+                written_off_on=restored_on,
+                amount=D("7200"),
+            )
+    
+>       monkeypatch.setattr(grir, "restore", fake)
+E       AttributeError: <module 'app.procurement.grir' from '/tmp/e25-before/backend/app/procurement/grir.py'> has no attribute 'restore'
+
+tests/unit/test_grir_api.py:482: AttributeError
+__________ test_a_restore_without_a_date_uses_the_tenant_business_day __________
+
+api = <starlette.testclient.TestClient object at 0x7f4128debe90>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f412b3432d0>
+
+    def test_a_restore_without_a_date_uses_the_tenant_business_day(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        monkeypatch.setattr(grir, "cutoff_for", lambda tenant_id, as_of=None: datetime.date(2026, 12, 2))
+        seen: dict[str, Any] = {}
+    
+        def fake(tenant_id, *, write_off_id, quantity, restored_on, reason, actor, correlation_id=None):  # type: ignore[no-untyped-def]
+            seen["on"] = restored_on
+            return _write_off_read(kind="RESTORE", restores_id=write_off_id, written_off_on=restored_on)
+    
+>       monkeypatch.setattr(grir, "restore", fake)
+E       AttributeError: <module 'app.procurement.grir' from '/tmp/e25-before/backend/app/procurement/grir.py'> has no attribute 'restore'
+
+tests/unit/test_grir_api.py:508: AttributeError
+______ test_a_restore_without_a_reason_is_refused_before_the_service_runs ______
+
+api = <starlette.testclient.TestClient object at 0x7f41290133d0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4123618c50>
+
+    def test_a_restore_without_a_reason_is_refused_before_the_service_runs(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        called: dict[str, Any] = {}
+    
+        def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+            called["yes"] = True
+            return _write_off_read(kind="RESTORE")
+    
+>       monkeypatch.setattr(grir, "restore", fake)
+E       AttributeError: <module 'app.procurement.grir' from '/tmp/e25-before/backend/app/procurement/grir.py'> has no attribute 'restore'
+
+tests/unit/test_grir_api.py:524: AttributeError
+_________ test_restoring_more_than_is_released_is_a_409_with_the_code __________
+
+api = <starlette.testclient.TestClient object at 0x7f4123790750>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7f4128d8a4d0>
+
+    def test_restoring_more_than_is_released_is_a_409_with_the_code(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+        def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+            raise AppError(
+                ErrorCode.PROC_GRIR_RESTORE_OVER,
+                "50.0000 units exceed the 40.0000 still released by write-off 0192f0aa",
+            )
+    
+>       monkeypatch.setattr(grir, "restore", fake)
+E       AttributeError: <module 'app.procurement.grir' from '/tmp/e25-before/backend/app/procurement/grir.py'> has no attribute 'restore'
+
+tests/unit/test_grir_api.py:540: AttributeError
+=========================== short test summary info ============================
+FAILED tests/integration/test_grir_write_off.py::test_a_restore_puts_the_accrual_back
+FAILED tests/integration/test_grir_write_off.py::test_a_restore_is_bounded_by_the_write_off_it_undoes
+FAILED tests/integration/test_grir_write_off.py::test_a_write_off_can_be_restored_in_parts
+FAILED tests/integration/test_grir_write_off.py::test_a_restore_of_a_restore_is_refused
+FAILED tests/integration/test_grir_write_off.py::test_a_restore_needs_a_reason
+FAILED tests/integration/test_grir_write_off.py::test_another_tenant_cannot_restore_this_one_s_write_off
+FAILED tests/integration/test_grir_write_off.py::test_a_restore_must_name_a_write_off_on_the_same_line
+FAILED tests/integration/test_grir_write_off.py::test_a_restored_line_can_be_billed_again
+FAILED tests/integration/test_grir_write_off.py::test_a_restore_is_dated_like_any_posting
+FAILED tests/integration/test_grir_write_off.py::test_the_release_list_carries_both_directions
+FAILED tests/unit/test_grir_api.py::test_the_four_routes_are_the_ones_the_plan_named
+FAILED tests/unit/test_grir_api.py::test_the_restore_is_the_sixth_route_and_needs_the_same_hand
+FAILED tests/unit/test_grir_api.py::test_an_ai_may_not_restore_an_accrual - A...
+FAILED tests/unit/test_grir_api.py::test_a_restore_is_created_with_201_and_names_the_write_off
+FAILED tests/unit/test_grir_api.py::test_a_restore_without_a_date_uses_the_tenant_business_day
+FAILED tests/unit/test_grir_api.py::test_a_restore_without_a_reason_is_refused_before_the_service_runs
+FAILED tests/unit/test_grir_api.py::test_restoring_more_than_is_released_is_a_409_with_the_code
+17 failed, 40 passed in 16.86s

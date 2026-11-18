@@ -283,7 +283,7 @@ class GrirWriteOffCreate(BaseModel):
 
 
 class GrirWriteOffRead(BaseModel):
-    """One released accrual, with the journal that carries it."""
+    """One release — a write-off or the restore of one — with the journal that carries it."""
 
     id: uuid.UUID
     order_no: str
@@ -294,3 +294,21 @@ class GrirWriteOffRead(BaseModel):
     written_off_on: datetime.date
     reason: str
     entry_id: uuid.UUID
+    #: `WRITE_OFF` or `RESTORE` (epic E25). A client that lists releases has to be able to tell them apart.
+    kind: str = "WRITE_OFF"
+    restores_id: uuid.UUID | None = None
+
+
+class GrirRestoreCreate(BaseModel):
+    """Put a written-off accrual back (epic E25, defect D-92)."""
+
+    quantity: Decimal = Field(gt=0, decimal_places=4)
+    restored_on: datetime.date | None = Field(
+        default=None,
+        description="The accounting date of the restore; defaults to the tenant's business day",
+    )
+    reason: str = Field(
+        min_length=8,
+        max_length=500,
+        description="Why the release was wrong — a restore puts a liability back on the balance sheet",
+    )
