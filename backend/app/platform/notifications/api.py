@@ -9,6 +9,9 @@ Two routes a person uses and one an operator uses:
 * `GET /platform/notification-deliveries` is the operational view: what was sent, and — the reason it
   exists — what **could not be**. It enumerates who was told what, which is a fact about people, so
   `platform.notification.monitor` is human-only (ADR-0008, ADR-0021).
+* `POST /platform/notification-deliveries/{id}/replay` (epic E27) is the door out of the dead-letter state: an
+  email the transport buried goes back in the queue, once more, on a person's say-so. It carries its own
+  human-only permission — seeing that an alarm was lost is monitoring, mailing everybody again is an act.
 """
 
 from __future__ import annotations
@@ -77,3 +80,15 @@ def deliveries(
     limit: int = 100,
 ) -> list[DeliveryRead]:
     return service.deliveries(_tenant(principal), status=status, limit=limit)
+
+
+@router.post(
+    "/platform/notification-deliveries/{delivery_id}/replay",
+    response_model=DeliveryRead,
+    summary="Put a buried delivery back in the queue, once (human-only)",
+)
+def replay(
+    delivery_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.NOTIFICATION_REPLAY))],
+) -> DeliveryRead:
+    return service.replay(_tenant(principal), delivery_id, actor=principal)

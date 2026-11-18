@@ -258,6 +258,91 @@ await loadBearing('an email delivery marked read', {
   marker: 'notification_delivery_read_chk',
 });
 
+// ------------------------------------------------------------ 3b. the dead letter's one door (epic E27)
+// The fixture is created here rather than with the others: the controls above update every email delivery in
+// the tenant, and a buried one would be refused by the wrong rule ("it is dead") before reaching the one they own.
+// A buried email delivery for the dead-letter controls (epic E27). Buried the way the sweep buries one: it fails, it
+// runs out of attempts, and the failure was permanent.
+const deadId = (
+  await db.query(
+    `insert into platform.notification (id,tenant_id,template_code,locale,severity,subject,body,dedupe_key)
+     values (gen_random_uuid(),$1,'JOB_DEAD','en','CRITICAL','Job gave up','It used its last attempt','job-run:buried')
+     returning id`,
+    [A],
+  )
+).rows[0].id;
+await db.query(
+  `insert into platform.notification_delivery
+     (id,tenant_id,notification_id,user_id,channel,status)
+   values (gen_random_uuid(),$1,$2,$3,'EMAIL','PENDING')`,
+  [A, deadId, PERSON_A2],
+);
+// Buried by the state machine, not by the INSERT: a delivery is born pending and `DEAD` is reached by failing.
+await db.query(
+  `update platform.notification_delivery
+      set status = 'DEAD', attempts = 3, last_error = 'SMTPAuthenticationError: refused', permanent = true
+    where notification_id = $1 and channel = 'EMAIL'`,
+  [deadId],
+);
+
+await loadBearing('a replay that forgets the attempts it made', {
+  role: 'app_rw',
+  remove: 'drop trigger trg_notification_delivery_valid on platform.notification_delivery',
+  sql: `update platform.notification_delivery
+           set status = 'PENDING', replays = replays + 1, permanent = false, attempts = 0,
+               not_before = now()
+         where channel = 'EMAIL' and status = 'DEAD'`,
+  marker: 'NOTIFY-DELIVERY-IMMUTABLE: delivery',
+});
+
+await loadBearing('a replay count that does not grow', {
+  role: 'app_rw',
+  remove: 'drop trigger trg_notification_delivery_valid on platform.notification_delivery',
+  sql: `update platform.notification_delivery
+           set status = 'PENDING', replays = 5, permanent = false
+         where channel = 'EMAIL' and status = 'DEAD'`,
+  marker: 'NOTIFY-DELIVERY-NOT-REPLAYABLE',
+});
+
+
+// ------------------------------------------------ 3c. the permanent mark has two doors (epic E27)
+// The trigger names the reason; the check constraint refuses the same row even with the trigger gone. Both are
+// control harness material because dropping either one alone must not be enough.
+await db.exec('begin');
+await db.query("select set_config('app.tenant_id',$1,true)", [A]);
+const asRuntime = async (fn) => {
+  await db.exec('set role app_rw');
+  try {
+    return await fn();
+  } finally {
+    await db.exec('reset role');
+  }
+};
+const mark = () =>
+  db.query(`update platform.notification_delivery set permanent = true where channel = 'IN_APP'`);
+
+const markBaseline = await asRuntime(() => tryIt(mark));
+await db.exec('drop trigger trg_notification_delivery_valid on platform.notification_delivery');
+const markWithoutTrigger = await asRuntime(() => tryIt(mark));
+await db.exec('alter table platform.notification_delivery drop constraint notification_delivery_permanent_chk');
+const markWithNeitherDoor = await asRuntime(() => tryIt(mark));
+await db.exec('rollback');
+check(
+  'the trigger refuses a permanent mark on a delivery that has not failed',
+  (markBaseline ?? '').includes('NOTIFY-DELIVERY-INVALID: the permanent mark belongs to a delivery'),
+  markBaseline ?? 'no error raised',
+);
+check(
+  'and the check constraint refuses it too, with the trigger gone',
+  (markWithoutTrigger ?? '').includes('notification_delivery_permanent_chk'),
+  markWithoutTrigger ?? 'no error raised',
+);
+check(
+  'with both doors gone it goes through — neither door is decoration',
+  markWithNeitherDoor === null,
+  markWithNeitherDoor ?? 'accepted',
+);
+
 // ------------------------------------------------------------ 4. forward only, and undeletable
 await loadBearing('a sent delivery un-sent', {
   role: 'app_rw',

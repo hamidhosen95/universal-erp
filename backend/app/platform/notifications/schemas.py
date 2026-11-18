@@ -39,6 +39,10 @@ class DeliveryRead(BaseModel):
     sent_at: datetime.datetime | None
     read_at: datetime.datetime | None
     last_error: str | None
+    #: Epic E27: the last failure was one a retry cannot fix — worth knowing *before* deciding to replay.
+    permanent: bool = False
+    #: How many times an operator has put this delivery back in the queue.
+    replays: int = 0
     template_code: str
     severity: str
     subject: str
