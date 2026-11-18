@@ -74,7 +74,10 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('procurement.settings.manage', 'procurement', 'Declare, re-point or withdraw the GR/IR account',   true),
     -- Epic E24 / D-60: releasing an accrual that will never be invoiced. Ranked with the declaration,
     -- because both decide what the balance sheet says about goods on the dock.
-    ('procurement.gr_ir.write_off',  'procurement', 'Write off an accrual that will never be invoiced',  true)
+    ('procurement.gr_ir.write_off',  'procurement', 'Write off an accrual that will never be invoiced',  true),
+    -- Epic E26 / D-61: accruing what arrived before the account was declared. Writing a missing accrual into
+    -- a period and saying which account it belongs to is the E09 decision, taken for history.
+    ('procurement.gr_ir.catch_up',   'procurement', 'Accrue receipts recorded before the GR/IR declaration', true)
 ON CONFLICT (code) DO NOTHING;
 
 -- The scheduler (epic E11). Reading the schedule and the run history is a monitoring question; deciding

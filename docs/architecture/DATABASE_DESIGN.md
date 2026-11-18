@@ -549,7 +549,7 @@ function guards a `fin` table other than `fin.ap_document`.
 
 | Object | Key | Holds / does | Guards |
 |---|---|---|---|
-| `prc.control_account` | `(tenant_id, kind)`; `kind CHECK IN ('GR_IR')` | The account where the dock is accrued, `account_id` → `fin.account`, `declared_by`/`declared_at` | `assert_control_account_valid()` (an actor is in scope; the account is an **active, postable `LIABILITY`**, and **not** the supplier control account; the old account must hold **zero** before a re-point; a **first** declaration is refused while any receipt exists without an entry, because the bill against it would debit an accrual that was never made), `assert_control_account_removable()` (a declaration that still holds value cannot be withdrawn), `touch_versioned` |
+| `prc.control_account` | `(tenant_id, kind)`; `kind CHECK IN ('GR_IR')` | The account where the dock is accrued, `account_id` → `fin.account`, `declared_by`/`declared_at` | `assert_control_account_valid()` (an actor is in scope; the account is an **active, postable `LIABILITY`**, and **not** the supplier control account; the old account must hold **zero** before a re-point; a **first** declaration is refused while any line still holds received quantity that was never accrued — as of E26 a deferred check, `trg_control_account_stale`, so that a declaration and the catch-up which accrues what came before it can commit together, because the bill against an un-accrued delivery would debit an accrual that was never made), `assert_control_account_removable()` (a declaration that still holds value cannot be withdrawn), `touch_versioned` |
 | `prc.goods_receipt.entry_id` → `fin.journal_entry`, unique where not null | — | The entry that accrued this delivery — `NULL` when nothing is declared | `assert_receipt_accrued()`: **declared ⇒ the receipt carries an entry; not declared ⇒ it carries none.** Both directions, because a half-accrued delivery is D-55 again, silently |
 | `prc.assert_grir_leg()` — `AFTER UPDATE` trigger on `fin.journal_entry` | — | On the transition to `POSTED`, recomputes what the entry **should** move through the account and refuses any difference above **0.00005** | `trg_journal_entry_grir_leg`. The direction is the document's: a receipt **credits** the account (`Σ receipt lines × order price`), a bill **debits** it (`Σ match rows × order price`), and an entry that touches the account with a `source_type` naming no known document is treated as expected zero — so a hand-written journal is refused. Everything that does not touch the account passes untouched |
 | `fin.ap_document` (existing) | — | Unchanged shape | `assert_match_valid()` now also refuses a **credit note** match — a hole found by the leg proof (`docs/reviews/EPIC_E09.md` §1.3) |
@@ -577,10 +577,26 @@ by what remains of it; `prc.gr_ir_expected()` returns a signed amount, so `asser
 through the same comparison as a receipt or a bill, and `prc.gr_ir_written_off()` reports the **net** standing
 released. Both kinds are append-only under the same grant and the same triggers.
 
+**Catching up the deliveries that came first (epic E26, ADR-0035).** `prc.gr_ir_catch_up` is the backfill
+**D-61** described: one row per order line, grouped by a `batch_id` that names the act — quantity, the order's
+`unit_price`, amount, the accounting date, an 8–500 character reason, the journal and the person — and a posted
+entry that is **the accrual that receipt would have made** (`DR` the line's own account, `CR` the declared
+account). The bound is recomputed from the documents, never from the caller: `prc.gr_ir_stranded(line)` is the
+received quantity whose receipt carries no entry, less `prc.gr_ir_caught_up(line)`, so a repeat is a refusal
+rather than a doubled liability. `prc.gr_ir_expected()` gains a fifth arm (`PRC_GRIR_CATCH_UP`, returning a
+**negative** amount like a restore), so `assert_grir_leg()` accepts the late accrual through the same
+comparison as everything else. And the first-declaration refusal **moves to commit**: `trg_control_account_stale`
+is a `DEFERRABLE INITIALLY DEFERRED` constraint trigger that asks at commit whether any line still holds
+received quantity that was never accrued (`prc.gr_ir_stale_lines`), which is what lets a declaration and its
+catch-up be one transaction — and what keeps a lone declaration refused with E09's code and sentence. Append-only
+(`SELECT, INSERT`, with `UPDATE`/`DELETE`/`TRUNCATE` refused by trigger), RLS forced with one policy, an open
+period only, `procurement.gr_ir.catch_up` human-only.
+
 **What is deliberately absent.** No stock, no valuation, no landed cost, no FX revaluation of the
-accrual, no tolerance, no amendment path, no *edit* of a write-off and no reversal of either journal
-(**D-92** is closed by the restore; the record gains a direction, not an edit path), no approval threshold
-on a release (**D-93**), and no retroactive backfill (**D-61**).
+accrual, no tolerance, no amendment path, no *edit* of a write-off and no reversal of any of the four journals
+(**D-92** is closed by the restore, **D-61** by the catch-up; the record gains directions, not edit paths), no
+approval threshold on a release, a restore or a catch-up (**D-93**), no automatic catch-up at declaration (a
+person decides, with a reason), and no catch-up into a closed period with or without approval.
 
 
 ## 5. Platform tables (abridged)

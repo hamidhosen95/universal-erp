@@ -178,7 +178,7 @@ E09's 24 — 15 accrual, 9 reconciliation).
 | Id | Defect | Severity | What closes it |
 |---|---|---|---|
 | **D-60** | **An accrual that will never reverse** — a supplier who never invoices, or an order closed with received-but-unbilled value, leaves a standing balance that is reported but never cleared | Medium | A write-off route with a reason, a named approver and an account — a decision nobody has made. Until then it is visible in the open schedule and in the close step's detail, which is the honest minimum |
-| **D-61** | **Receipts taken before a declaration are never accrued** — the trigger refuses a declaration made after them, so a tenant cannot half-migrate | Low (greenfield) | A migration-time backfill that posts the accrual into an **open** period; doing it into a closed one is what the period lock exists to prevent |
+| **D-61** | **Receipts taken before a declaration are never accrued** — the trigger refuses a declaration made after them, so a tenant cannot half-migrate (*closed by E26, ADR-0035*) | Low (greenfield) | A migration-time backfill that posts the accrual into an **open** period; doing it into a closed one is what the period lock exists to prevent |
 | **D-62** | **The account is tenant-wide** | Low–Medium | The same missing organisation model behind D-51 and D-59: one GR/IR account for the group, not one per company. Closes with `ORG-01` |
 | D-55 (residual) | **No item master, no stock, no valuation** — the accrual gets the *timing* right and says nothing about what the goods are worth on hand | Medium | `PA-04` + `INV-*`, which is where DR GR/IR becomes DR stock instead of DR expense |
 

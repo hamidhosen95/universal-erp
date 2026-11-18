@@ -1,0 +1,41 @@
+# the catch-up's nineteen integration tests and the GR/IR API contracts, run against the commit before E26 (7fa8296)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11)
+
+## code under test
+7fa8296 Merge pull request #31 from hamidhosen95/arena/968639d1-universal-erp
+
+>       monkeypatch.setattr(grir, "catch_up_list", lambda *a, **k: [_catch_up_entry()])
+E       AttributeError: <module 'app.procurement.grir' from '/tmp/e26-before/backend/app/procurement/grir.py'> has no attribute 'catch_up_list'
+
+tests/unit/test_grir_api.py:758: AttributeError
+=========================== short test summary info ============================
+FAILED tests/integration/test_grir_catch_up.py::test_the_catch_up_posts_the_accrual_that_receipt_would_have_made
+FAILED tests/integration/test_grir_catch_up.py::test_one_batch_one_journal_per_line_and_the_total_is_the_sum
+FAILED tests/integration/test_grir_catch_up.py::test_the_reconciliation_ties_afterwards_and_the_close_passes
+FAILED tests/integration/test_grir_catch_up.py::test_the_expected_movement_is_recomputed_for_the_fifth_kind
+FAILED tests/integration/test_grir_catch_up.py::test_declaring_and_catching_up_is_one_transaction
+FAILED tests/integration/test_grir_catch_up.py::test_a_partial_catch_up_cannot_declare_what_it_leaves_stranded
+FAILED tests/integration/test_grir_catch_up.py::test_a_catch_up_without_a_declaration_says_how_to_declare_one
+FAILED tests/integration/test_grir_catch_up.py::test_a_second_identically_shaped_catch_up_is_refused
+FAILED tests/integration/test_grir_catch_up.py::test_naming_an_already_accrued_line_is_refused_rather_than_silently_ignored
+FAILED tests/integration/test_grir_catch_up.py::test_more_than_was_stranded_is_refused_before_a_journal_exists
+FAILED tests/integration/test_grir_catch_up.py::test_the_database_refuses_more_than_was_stranded_with_the_service_bypassed
+FAILED tests/integration/test_grir_catch_up.py::test_a_catch_up_into_a_closed_month_is_refused
+FAILED tests/integration/test_grir_catch_up.py::test_the_database_refuses_a_catch_up_row_whose_journal_was_never_posted
+FAILED tests/integration/test_grir_catch_up.py::test_the_database_refuses_a_catch_up_row_pointed_at_another_documents_journal
+FAILED tests/integration/test_grir_catch_up.py::test_a_catch_up_is_history_and_cannot_be_changed_or_removed
+FAILED tests/integration/test_grir_catch_up.py::test_a_reason_is_required_because_a_migration_without_one_is_a_vanished_month
+FAILED tests/integration/test_grir_catch_up.py::test_the_preview_reports_what_was_stranded_and_whether_it_could_be_posted
+FAILED tests/integration/test_grir_catch_up.py::test_the_catch_up_list_is_the_record_of_the_migration
+FAILED tests/unit/test_grir_api.py::test_the_seven_routes_are_the_ones_the_plan_named
+FAILED tests/unit/test_grir_api.py::test_catching_up_is_human_only_and_reading_what_is_stranded_is_not
+FAILED tests/unit/test_grir_api.py::test_an_ai_may_read_what_is_stranded - At...
+FAILED tests/unit/test_grir_api.py::test_an_ai_may_not_accrue_what_was_stranded
+FAILED tests/unit/test_grir_api.py::test_a_catch_up_is_created_with_201_and_its_journal
+FAILED tests/unit/test_grir_api.py::test_a_catch_up_without_a_date_uses_the_tenant_business_day
+FAILED tests/unit/test_grir_api.py::test_a_short_reason_is_refused_before_the_service_runs
+FAILED tests/unit/test_grir_api.py::test_a_catch_up_over_the_bound_is_a_409_with_the_code
+FAILED tests/unit/test_grir_api.py::test_a_catch_up_into_a_closed_period_carries_the_finance_code
+FAILED tests/unit/test_grir_api.py::test_the_catch_up_list_is_the_record - At...
+28 failed, 29 passed in 16.62s

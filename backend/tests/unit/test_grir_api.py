@@ -86,7 +86,7 @@ def api(client: TestClient, as_principal):  # type: ignore[no-untyped-def]
 
 
 # ------------------------------------------------------------------ the contracts
-def test_the_four_routes_are_the_ones_the_plan_named() -> None:
+def test_the_seven_routes_are_the_ones_the_plan_named() -> None:
     paths = create_app().openapi()["paths"]
     operations = {
         (path, method.upper())
@@ -102,6 +102,10 @@ def test_the_four_routes_are_the_ones_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir/write-offs", "GET"),
         ("/api/v1/procurement/gr-ir/write-offs", "POST"),
         ("/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores", "POST"),
+        # E26 — the deliveries that were never accrued (D-61)
+        ("/api/v1/procurement/gr-ir/stranded", "GET"),
+        ("/api/v1/procurement/gr-ir/catch-ups", "GET"),
+        ("/api/v1/procurement/gr-ir/catch-ups", "POST"),
     }
 
 
@@ -544,3 +548,214 @@ def test_restoring_more_than_is_released_is_a_409_with_the_code(api: TestClient,
     )
     assert response.status_code == 409
     assert response.json()["code"] == "PROC-GRIR-RESTORE-OVER"
+
+
+# ------------------------------------------------------------ catching up on D-61 (epic E26)
+def _stranded_line(**overrides: Any) -> grir.StrandedLine:
+    data: dict[str, Any] = {
+        "line_id": uuid.uuid4(),
+        "account_id": uuid.uuid4(),
+        "order_no": "PO-1",
+        "line_no": 1,
+        "account_code": "5000",
+        "stranded": D("100"),
+        "caught_up": D("0"),
+        "unit_price": D("120"),
+    }
+    data.update(overrides)
+    return grir.StrandedLine(**data)
+
+
+def _preview(**overrides: Any) -> grir.CatchUpPreview:
+    data: dict[str, Any] = {
+        "declared": False,
+        "as_of": TODAY,
+        "period_open": True,
+        "lines": (_stranded_line(),),
+    }
+    data.update(overrides)
+    return grir.CatchUpPreview(**data)
+
+
+def _catch_up_entry(**overrides: Any) -> grir.CatchUpEntry:
+    data: dict[str, Any] = {
+        "id": uuid.uuid4(),
+        "batch_id": BATCH_ID,
+        "order_no": "PO-1",
+        "line_no": 1,
+        "quantity": D("100"),
+        "unit_price": D("120"),
+        "amount": D("12000"),
+        "accrued_on": datetime.date(2026, 11, 5),
+        "reason": "one pallet arrived before the account was declared",
+        "entry_id": uuid.uuid4(),
+    }
+    data.update(overrides)
+    return grir.CatchUpEntry(**data)
+
+
+def _catch_up(**overrides: Any) -> grir.CatchUp:
+    data: dict[str, Any] = {
+        "batch_id": BATCH_ID,
+        "accrued_on": datetime.date(2026, 11, 5),
+        "reason": "one pallet arrived before the account was declared",
+        "entries": (_catch_up_entry(),),
+    }
+    data.update(overrides)
+    return grir.CatchUp(**data)
+
+
+BATCH_ID = uuid.uuid4()
+
+
+def test_catching_up_is_human_only_and_reading_what_is_stranded_is_not() -> None:
+    # The catch-up declares an account *and* writes the accrual into a period: the E09 decision, taken for
+    # history (ADR-0008, ADR-0035).
+    assert Permission.GRIR_CATCH_UP in HUMAN_ONLY
+    assert Permission.ORDERS_READ not in HUMAN_ONLY
+
+
+def test_an_ai_may_read_what_is_stranded(api: TestClient, monkeypatch, as_principal) -> None:  # type: ignore[no-untyped-def]
+    """Knowing what is un-accrued is information; accruing it is a decision."""
+    monkeypatch.setattr(grir, "cutoff_for", lambda *a, **k: datetime.date(2026, 12, 2))
+    monkeypatch.setattr(grir, "stranded_lines", lambda *a, **k: _preview())
+    response = as_principal(principal(actor_type="AI", tenant_id=TENANT)).get(
+        "/api/v1/procurement/gr-ir/stranded"
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["clean"] is False
+    assert body["declared"] is False
+    assert body["period_open"] is True
+    assert body["total_value"] == "12000.0000"
+    assert body["lines"][0] == {
+        "order_no": "PO-1",
+        "line_no": 1,
+        "account_code": "5000",
+        "stranded": "100",
+        "caught_up": "0",
+        "room": "100.0000",
+        "unit_price": "120",
+        "value": "12000.0000",
+    }
+
+
+def test_an_ai_may_not_accrue_what_was_stranded(api: TestClient, monkeypatch, as_principal) -> None:  # type: ignore[no-untyped-def]
+    ai = principal(actor_type="AI", tenant_id=TENANT)
+    assert Permission.GRIR_CATCH_UP not in ai.permissions
+    called: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> grir.CatchUp:
+        called["yes"] = True
+        return _catch_up()
+
+    monkeypatch.setattr(grir, "catch_up", fake)
+    response = as_principal(ai).post(
+        "/api/v1/procurement/gr-ir/catch-ups",
+        json={"reason": "one pallet arrived before the account was declared", "declare_account_code": "2100"},
+    )
+    assert response.status_code == 403
+    assert "yes" not in called
+
+
+def test_a_catch_up_is_created_with_201_and_its_journal(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    seen: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> grir.CatchUp:
+        seen.update(kwargs)
+        return _catch_up()
+
+    monkeypatch.setattr(grir, "catch_up", fake)
+    response = api.post(
+        "/api/v1/procurement/gr-ir/catch-ups",
+        json={
+            "lines": [{"order_no": "PO-1", "line_no": 1}],
+            "accrued_on": "2026-11-05",
+            "reason": "one pallet arrived before the account was declared",
+            "declare_account_code": "2100",
+        },
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["batch_id"] == str(BATCH_ID)
+    assert body["total_value"] == "12000.0000"
+    assert body["entries"][0]["quantity"] == "100"
+    assert body["entries"][0]["line_no"] == 1
+    # The date is passed through exactly as supplied, and the declaration travels with the act.
+    assert seen["accrued_on"] == datetime.date(2026, 11, 5)
+    assert seen["declare_account_code"] == "2100"
+    assert [line.order_no for line in seen["lines"]] == ["PO-1"]
+
+
+def test_a_catch_up_without_a_date_uses_the_tenant_business_day(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Epic E20 (ADR-0029): a date the product invents is the tenant's, not the server's."""
+    seen: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> grir.CatchUp:
+        seen.update(kwargs)
+        return _catch_up(accrued_on=datetime.date(2026, 12, 2))
+
+    monkeypatch.setattr(grir, "catch_up", fake)
+    monkeypatch.setattr(grir, "cutoff_for", lambda *a, **k: datetime.date(2026, 12, 2))
+    response = api.post(
+        "/api/v1/procurement/gr-ir/catch-ups",
+        json={"reason": "one pallet arrived before the account was declared"},
+    )
+    assert response.status_code == 201
+    assert seen["accrued_on"] == datetime.date(2026, 12, 2)
+
+
+def test_a_short_reason_is_refused_before_the_service_runs(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    called: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> grir.CatchUp:
+        called["yes"] = True
+        return _catch_up()
+
+    monkeypatch.setattr(grir, "catch_up", fake)
+    response = api.post("/api/v1/procurement/gr-ir/catch-ups", json={"reason": "short"})
+    assert response.status_code == 422
+    assert "yes" not in called
+
+
+def test_a_catch_up_over_the_bound_is_a_409_with_the_code(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def fake(*args: Any, **kwargs: Any) -> grir.CatchUp:
+        raise AppError(
+            ErrorCode.PROC_GRIR_CATCH_UP_OVER,
+            "150.0000 units exceed the 100.0000 received and never accrued on order line 0192f0aa",
+        )
+
+    monkeypatch.setattr(grir, "catch_up", fake)
+    monkeypatch.setattr(grir, "cutoff_for", lambda *a, **k: datetime.date(2026, 12, 2))
+    response = api.post(
+        "/api/v1/procurement/gr-ir/catch-ups",
+        json={"reason": "one pallet arrived before the account was declared", "declare_account_code": "2100"},
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "PROC-GRIR-CATCH-UP-OVER"
+
+
+def test_a_catch_up_into_a_closed_period_carries_the_finance_code(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """The period lock answers with its own code: a reported month is not rewritten by a migration."""
+
+    def fake(*args: Any, **kwargs: Any) -> grir.CatchUp:
+        raise AppError(ErrorCode.FIN_PERIOD_CLOSED, "period 2026-11 is closed")
+
+    monkeypatch.setattr(grir, "catch_up", fake)
+    response = api.post(
+        "/api/v1/procurement/gr-ir/catch-ups",
+        json={
+            "reason": "one pallet arrived before the account was declared",
+            "accrued_on": "2026-11-25",
+            "declare_account_code": "2100",
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "FIN-PERIOD-CLOSED"
+
+
+def test_the_catch_up_list_is_the_record(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(grir, "catch_up_list", lambda *a, **k: [_catch_up_entry()])
+    response = api.get("/api/v1/procurement/gr-ir/catch-ups")
+    assert response.status_code == 200
+    assert response.json()[0]["batch_id"] == str(BATCH_ID)

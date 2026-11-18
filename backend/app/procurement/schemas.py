@@ -312,3 +312,84 @@ class GrirRestoreCreate(BaseModel):
         max_length=500,
         description="Why the release was wrong — a restore puts a liability back on the balance sheet",
     )
+
+
+class GrirStrandedLineRead(BaseModel):
+    """One order line received while nothing was declared — the quantity no journal ever accrued."""
+
+    order_no: str
+    line_no: int
+    account_code: str
+    stranded: Decimal
+    caught_up: Decimal
+    room: Decimal
+    unit_price: Decimal
+    value: Decimal
+
+
+class GrirStrandedRead(BaseModel):
+    """What a declaration would leave un-accrued, and whether a catch-up could be posted today."""
+
+    declared: bool
+    as_of: datetime.date
+    period_open: bool
+    clean: bool
+    total_value: Decimal
+    lines: list[GrirStrandedLineRead]
+
+
+class GrirCatchUpLineIn(BaseModel):
+    """One line to accrue. A missing quantity means *all of it*."""
+
+    order_no: str = Field(min_length=1, max_length=40)
+    line_no: int = Field(ge=1)
+    quantity: Decimal | None = Field(default=None, gt=0, decimal_places=4)
+
+
+class GrirCatchUpCreate(BaseModel):
+    """Accrue the deliveries received before the declaration (epic E26, defect D-61)."""
+
+    #: Empty means every stranded line, in full: the migration case.
+    lines: list[GrirCatchUpLineIn] = Field(default_factory=list, max_length=200)
+    accrued_on: datetime.date | None = Field(
+        default=None,
+        description="The accounting date of the accrual; defaults to the tenant's business day. Must fall in an "
+        "open period — a reported month is not rewritten by a migration.",
+    )
+    reason: str = Field(
+        min_length=8,
+        max_length=500,
+        description="Why these deliveries are being accrued now — the sentence that makes this a migration "
+        "rather than a vanished month",
+    )
+    declare_account_code: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Declare this GR/IR account in the same act, when the tenant has never declared one. The "
+        "declaration and the accrual commit together or not at all.",
+    )
+
+
+class GrirCatchUpEntryRead(BaseModel):
+    """One line's late accrual, with the journal that carries it."""
+
+    id: uuid.UUID
+    batch_id: uuid.UUID
+    order_no: str
+    line_no: int
+    quantity: Decimal
+    unit_price: Decimal
+    amount: Decimal
+    accrued_on: datetime.date
+    reason: str
+    entry_id: uuid.UUID
+
+
+class GrirCatchUpRead(BaseModel):
+    """The act: the batch, the lines it accrued, and what it is worth."""
+
+    batch_id: uuid.UUID
+    accrued_on: datetime.date
+    reason: str
+    total_value: Decimal
+    entries: list[GrirCatchUpEntryRead]

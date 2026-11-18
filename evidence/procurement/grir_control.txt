@@ -13,6 +13,8 @@ PASS  declaring an expense account as the accrual account — refused at baselin
 PASS  declaring an expense account as the accrual account — with trg_control_account_valid gone, the same statement goes through  [accepted — it is load-bearing]
 PASS  withdrawing a declaration that still holds value — refused at baseline  [PROC-GRIR-ACCOUNT-INVALID: the GR/IR account still holds -12000.0000; it cannot be withdrawn]
 PASS  withdrawing a declaration that still holds value — with trg_control_account_removable gone, the same statement goes through  [accepted — it is load-bearing]
+PASS  declaring after a delivery that was never accrued — refused at commit  [PROC-GRIR-ACCOUNT-INVALID: 1 order line(s) hold received quantity that was never accrued; a GR/IR account is declared before the first delivery, or declared together with the catch-up that accrues what came before it]
+PASS  declaring after a delivery that was never accrued — with trg_control_account_stale gone, it goes through  [accepted — it is load-bearing]
 PASS  E09 grants nothing new on the ledger  [INSERT,SELECT,UPDATE]
 
 RESULT: PASS (every accrual guard is load-bearing)

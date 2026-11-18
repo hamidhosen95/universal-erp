@@ -1,7 +1,7 @@
 # applied canonical DDL from backend/sql
 # engine: PostgreSQL 18.6 (PGlite 0.5.16)
 
-PASS  the write-off is the seventh procurement table  [control_account,goods_receipt,goods_receipt_line,gr_ir_write_off,invoice_match,purchase_order,purchase_order_line]
+PASS  the catch-up is the eighth procurement table  [control_account,goods_receipt,goods_receipt_line,gr_ir_catch_up,gr_ir_write_off,invoice_match,purchase_order,purchase_order_line]
 PASS  RLS is enabled and forced on the declaration, with exactly one policy  [{"relname":"control_account","relrowsecurity":true,"relforcerowsecurity":true,"policies":1}]
 PASS  without tenant context no declaration is visible  [{"n":0}]
 PASS  a receipt carries the entry that accrued it  [{"n":1}]
@@ -16,10 +16,27 @@ PASS  a restore must name a write-off, and a write-off must not name anything  [
 PASS  what stands released is signed: a restore subtracts from it  [
     SELECT coalesce(round(sum(CASE WHEN w.kind = 'RESTORE' THEN -w.quantity ELSE w.quantity END), 4), 0)
       FROM prc]
+PASS  RLS is enabled and forced on the catch-up, with exactly one policy  [{"relname":"gr_ir_catch_up","relrowsecurity":true,"relforcerowsecurity":true,"policies":1}]
+PASS  without tenant context no catch-up is visible  [{"n":0}]
+PASS  the runtime role may read and insert a catch-up and nothing else  [INSERT,SELECT]
+PASS  four triggers: the guard, the deferred proof, the immutability one and the truncate one  [trg_gr_ir_catch_up_guard,trg_gr_ir_catch_up_immutable,trg_gr_ir_catch_up_proof,trg_gr_ir_catch_up_truncate]
+PASS  the first-declaration refusal now runs at commit, so a declaration and its catch-up are one act  [{"tgdeferrable":true,"tginitdeferred":true}]
+PASS  what counts as stale is net of the catch-ups already taken  [
+    SELECT count(*)::integer FROM (
+        SELECT g.order_line_id
+          FROM prc.goods_receipt_line g
+          JO]
+PASS  the expectation knows the fifth kind of document  [
+DECLARE
+    v_expected numeric(20,4);
+BEGIN
+    IF p_source_type = 'PRC_RECEIPT' THEN
+        SELECT round(sum(g.quantity * ol.unit_price), 4) INTO v_expected
+]
 PASS  declaring an expense account is refused  [PROC-GRIR-ACCOUNT-INVALID: a GR/IR account must be a LIABILITY account, not EXPENSE]
 PASS  declaring the supplier control account is refused  [PROC-GRIR-ACCOUNT-INVALID: the supplier control account is where bills are posted, not where the dock is accrued]
-PASS  a declaration names the account and the person  [{"account_id":"8ad70866-443f-4fdb-8312-6752a8cafda5","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
-PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-221496534 carries an accrual, but no GR/IR account is declared]
+PASS  a declaration names the account and the person  [{"account_id":"22238a22-492b-46c7-9121-4a812e606314","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
+PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-61395498 carries an accrual, but no GR/IR account is declared]
 PASS  an undeclared tenant still records deliveries, unaccrued
 PASS  a declared tenant cannot record a receipt that carries no accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-A-0 is not accrued; a tenant that declares a GR/IR account accrues every receipt]
 PASS  a declared tenant accrues a receipt that carries its entry  [0->1]
@@ -28,7 +45,7 @@ PASS  an accrual that posts the wrong value is refused  [PROC-GRIR-LEG-INVALID: 
 PASS  a matched bill takes exactly the matched value out of the account  [{"moved":"12000.0000"}]
 PASS  a bill that takes the wrong value out of the account is refused  [PROC-GRIR-LEG-INVALID: entry 6 moves 500.0000 through GR/IR; the documents account for 12000.0000]
 PASS  a hand-written journal against the account is refused  [PROC-GRIR-LEG-INVALID: entry 7 moves 100.0000 through GR/IR; the documents account for 0]
-PASS  four guards and no others  [trg_control_account_removable,trg_control_account_valid,trg_goods_receipt_accrued,trg_journal_entry_grir_leg]
+PASS  nine guards and no others  [trg_control_account_removable,trg_control_account_stale,trg_control_account_valid,trg_goods_receipt_accrued,trg_gr_ir_catch_up_guard,trg_gr_ir_catch_up_immutable,trg_gr_ir_catch_up_proof,trg_gr_ir_catch_up_truncate,trg_journal_entry_grir_leg]
 PASS  the balance helper agrees with the ledger  [{"balance":"-12000.0000"}]
 
 RESULT: PASS (the accrual guards hold)

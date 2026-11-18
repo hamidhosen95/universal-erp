@@ -221,3 +221,38 @@ class GrIrWriteOff(Base):
         TIMESTAMP(timezone=True), server_default=FetchedValue()
     )
     created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+
+
+class GrIrCatchUp(Base):
+    """A late accrual (epic E26, defect D-61): quantity received before an account was declared.
+
+    A row per order line, grouped by `batch_id` — the act, not the line. The guards in `105_gr_ir_catch_up.sql`
+    refuse an update and a delete, and `app_rw` holds no grant for either: what was received is a fact, and a
+    catch-up is the journal that finally says so.
+    """
+
+    __tablename__ = "gr_ir_catch_up"
+    __table_args__ = (
+        UniqueConstraint("entry_id", name="gr_ir_catch_up_entry_uniq"),
+        UniqueConstraint("batch_id", "order_line_id", name="gr_ir_catch_up_batch_uniq"),
+        {"schema": "prc"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.tenant.id"))
+    #: The migration this line belongs to: one decision, however many lines it accrued.
+    batch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    order_line_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("prc.purchase_order_line.id")
+    )
+    quantity: Mapped[Decimal] = mapped_column(MONEY)
+    unit_price: Mapped[Decimal] = mapped_column(MONEY)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    accrued_on: Mapped[datetime.date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String)
+    entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"))
+    correlation_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=FetchedValue()
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))

@@ -128,7 +128,7 @@ the outcome a reviewer should expect from E08/E09's design, and it is worth nami
 |---|---|
 | **D-55** (goods received, not invoiced disappear) | unchanged — closed for a declaring tenant by E09; the flow now shows the month *with* the accrual and without |
 | **D-60** (an accrual that will never reverse) | unchanged. `PO-1` closes short with **20 units never delivered and never received**, so nothing is stranded here; a stranded accrual is still only reported, never written off |
-| **D-61** (pre-declaration receipts stay un-accrued) | unchanged, and deliberately not exercised: the flow declares before the first delivery |
+| **D-61** (pre-declaration receipts stay un-accrued) | closed by E26 (ADR-0035, `prc.gr_ir_catch_up`); this flow still declares before the first delivery, so the catch-up is not on its path |
 | **D-62** (the account is tenant-wide) | unchanged — the same missing organisation model as D-51/D-59 |
 
 No new defect is filed. The closed-period code inconsistency in §4 was a small, contained bug with an

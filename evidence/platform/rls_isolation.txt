@@ -33,8 +33,8 @@ PASS  RLS forced on platform.tenant_setting
 PASS  RLS enabled on platform.user_role
 PASS  RLS forced on platform.user_role
 PASS  a policy exists for every tenant table  [policies=14]
-PASS  permission catalogue seeded  [n=46 seeded=46]
-PASS  human-only permissions marked  [n=27 seeded=27]
+PASS  permission catalogue seeded  [n=47 seeded=47]
+PASS  human-only permissions marked  [n=28 seeded=28]
 PASS  no tenant context: platform.tenant is empty  [rows=0]
 PASS  no tenant context: platform.tenant_setting is empty  [rows=0]
 PASS  no tenant context: platform.app_user is empty  [rows=0]
@@ -42,7 +42,7 @@ PASS  no tenant context: platform.role is empty  [rows=0]
 PASS  no tenant context: platform.role_permission is empty  [rows=0]
 PASS  no tenant context: platform.user_role is empty  [rows=0]
 PASS  no tenant context: platform.audit_event is empty  [rows=0]
-PASS  global permission catalogue readable without tenant context  [n=46 seeded=46]
+PASS  global permission catalogue readable without tenant context  [n=47 seeded=47]
 PASS  tenant A sees exactly one tenant
 PASS  tenant A sees only its own users  [agent@a.test,owner@a.test]
 PASS  tenant A sees only its own roles  [AI_AGENT,OWNER]
