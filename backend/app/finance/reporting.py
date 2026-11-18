@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import datetime
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -1236,11 +1237,53 @@ CLOSE_STEPS = (
     # E14: the same argument on the other side of the ledger. A close that reconciles what the
     # business owes and says nothing about what it is owed is a checklist with a blind side.
     "AR_RECONCILED",
+    # E23: the other side of the same blind spot (defect D-90). E14 added receivables because a close
+    # that reconciles what the business owes and not what it is owed has a blind side; the mirror — what
+    # it *owes* — was missing for nine epics. One helper now answers for both sides.
+    "AP_RECONCILED",
     # E17: the result. A lock that says nothing about an untransferred result hides the fact that the
     # period closed with profit sitting outside retained earnings (defect D-84). Reported, not blocked:
     # an untransferred result is a legitimate state, and the door now stays open after the lock.
     "RESULT_TRANSFERRED",
 )
+
+#: The two subledger steps, described once. A step's code decides which side it is about; everything else —
+#: the skip when nothing is declared, the date, the sentence — is the same for both, which is the point.
+SUBLEDGER_STEPS: dict[str, tuple[str, str, str]] = {
+    "AR_RECONCILED": ("CUSTOMER", "customer", "receivables"),
+    "AP_RECONCILED": ("SUPPLIER", "payable", "payables"),
+}
+
+
+def subledger_step(
+    code: str, session: Session, tenant_id: uuid.UUID, ends_on: datetime.date
+) -> tuple[str, str, str]:
+    """One subledger, reconciled against its control account **at the period end** (epics E14, E22, E23).
+
+    Skips — with its reason — when the tenant has declared no control account for that side: a tenant that
+    sells nothing has no receivables, and reporting its close as a failure would teach it to ignore the step.
+    Never demands a nil balance: an open invoice is a business, not a problem.
+    """
+    from app.finance import ap, ar  # noqa: PLC0415 - reporting is imported by their module family
+
+    party_type, label, plural = SUBLEDGER_STEPS[code]
+    module = ar if party_type == "CUSTOMER" else ap
+    if not module.control_declared(session, tenant_id, party_type):
+        return (
+            code,
+            STEP_SKIPPED,
+            f"no {label} control account is declared; {plural} are not reconciled",
+        )
+    # E22 / D-83: the period, not the present. A February receipt banked before the January close must not
+    # decide whether January reconciles — the GR/IR step has read `period.ends_on` since E09-6.
+    result = module.reconcile_in_session(session, tenant_id, as_of=ends_on)
+    return (
+        code,
+        STEP_PASSED if result.reconciled else STEP_FAILED,
+        f"ledger {result.ledger_balance} against a subledger of {result.subledger_open} "
+        f"({result.open_document_count} open document(s), difference {result.difference})",
+    )
+
 
 #: A step answers one of three things, and "not checked" is not "fine": a tenant that declares no
 #: GR/IR account has its accrual step recorded as SKIPPED with the reason, never as PASSED, because a
@@ -1264,6 +1307,71 @@ def _draft_count(session: Session, tenant_id: uuid.UUID, period: object) -> int:
         )
         or 0
     )
+
+
+#: How many unfinished documents the checklist names before it stops counting them out. A reviewer needs
+#: the first few by name to act; a close is not a report. The budget is a second bound, because a name can be
+#: long: `CloseStep.detail` is 500 characters and a list that overflows it would be cut mid-document.
+DRAFT_NAMES_SHOWN = 20
+DRAFT_DETAIL_BUDGET = 380
+
+
+def _draft_documents_in_session(
+    session: Session, tenant_id: uuid.UUID, period: object
+) -> list[tuple[str, str]]:
+    """Draft invoices and bills whose date falls in the period (epic E23, defect D-91).
+
+    A draft is not in the ledger yet, so `_draft_count` cannot see it — but it carries the date it *will*
+    post on, and after the lock that date is inside a closed month. A checklist that counts draft journals
+    and not draft documents is counting half of the unfinished month.
+    """
+    from app.finance.models import FiscalPeriod
+
+    assert isinstance(period, FiscalPeriod)
+    names: list[tuple[str, str]] = []
+    sides = (
+        ("fin.ar_document", "invoice"),
+        ("fin.ap_document", "bill"),
+    )
+    for table, label in sides:
+        rows = session.execute(
+            text(
+                f"SELECT document_no FROM {table} "  # noqa: S608 — two literal table names, no input
+                "WHERE tenant_id = :t AND status = 'DRAFT' AND document_date BETWEEN :s AND :e "
+                "ORDER BY document_no"
+            ),
+            {"t": str(tenant_id), "s": period.starts_on, "e": period.ends_on},
+        ).scalars()
+        names.extend((number, label) for number in rows)
+    return names
+
+
+def draft_summary(entries: int, documents: Sequence[tuple[str, str]]) -> str:
+    """The `NO_DRAFT_ENTRIES` detail: what is unfinished, by kind and by name (epic E23).
+
+    Pure, so the wording can be proved without a database. A count tells a reviewer there is work; a name
+    tells them which work — and a document with no entry beside it is exactly the case this step used to miss.
+    """
+    parts: list[str] = []
+    if entries:
+        parts.append(f"{entries} draft entr{'y' if entries == 1 else 'ies'}")
+    if documents:
+        shown: list[str] = []
+        for number, label in documents[:DRAFT_NAMES_SHOWN]:
+            candidate = f"{number} ({label})"
+            # The first name is always printed, however long it is; after that the budget decides.
+            if shown and len(", ".join([*shown, candidate])) > DRAFT_DETAIL_BUDGET:
+                break
+            shown.append(candidate)
+        more = len(documents) - len(shown)
+        suffix = f" and {more} more" if more > 0 else ""
+        parts.append(
+            f"{len(documents)} draft document{'s' if len(documents) != 1 else ''}: "
+            f"{', '.join(shown)}{suffix}"
+        )
+    if not parts:
+        return "no draft entries and no draft documents in the period"
+    return " and ".join(parts) + " in the period"
 
 
 def run_close(
@@ -1311,11 +1419,15 @@ def run_close(
                 f"period {period.code} is {period.status.lower()}",
             )
         )
+        # E23 / D-91: a draft *document* is not an entry yet, so counting journals counted half the
+        # unfinished month. A bill keyed in November and left in draft blocks the close exactly as a draft
+        # journal does — after the lock it can never post on its own date.
+        drafts = _draft_documents_in_session(session, tenant_id, period)
         results.append(
             (
                 "NO_DRAFT_ENTRIES",
-                STEP_PASSED if briefs == 0 else STEP_FAILED,
-                f"{briefs} draft entr{'y' if briefs == 1 else 'ies'} in the period",
+                STEP_PASSED if briefs == 0 and not drafts else STEP_FAILED,
+                draft_summary(briefs, drafts),
             )
         )
 
@@ -1375,34 +1487,13 @@ def run_close(
                 )
             )
 
-        # E14: the receivable side. Reconciled, never demanded to be nil — a tenant with open
-        # invoices is a tenant doing business, not a tenant with a problem. A tenant that has declared
-        # no control account is SKIPPED with the reason, exactly as the accrual step is, because
-        # "nothing to check" and "checked and fine" must not print the same.
-        from app.finance import ar  # noqa: PLC0415 - reporting is imported by ar's module family
-
-        if not ar.control_declared(session, tenant_id):
-            results.append(
-                (
-                    "AR_RECONCILED",
-                    STEP_SKIPPED,
-                    "no customer control account is declared; receivables are not reconciled",
-                )
-            )
-        else:
-            # Epic E22 / D-83: the close reconciles the **period**, not the present — the same rule the GR/IR
-            # step one line above has followed since E09-6. Without this, a February receipt banked before the
-            # January close failed January's own checklist.
-            receivables = ar.reconcile_in_session(session, tenant_id, as_of=period.ends_on)
-            results.append(
-                (
-                    "AR_RECONCILED",
-                    STEP_PASSED if receivables.reconciled else STEP_FAILED,
-                    f"ledger {receivables.ledger_balance} against a subledger of "
-                    f"{receivables.subledger_open} ({receivables.open_document_count} open"
-                    f" document(s), difference {receivables.difference})",
-                )
-            )
+        # E14 and E23: the two subledgers. Reconciled, never demanded to be nil — a tenant with open
+        # invoices is a tenant doing business, not a tenant with a problem. A tenant that has declared no
+        # control account is SKIPPED with the reason, because "nothing to check" and "checked and fine"
+        # must not print the same. One helper answers for both sides so the two steps cannot drift: an
+        # asymmetry between them is exactly how D-90 survived nine epics (ADR-0032).
+        results.append(subledger_step("AR_RECONCILED", session, tenant_id, period.ends_on))
+        results.append(subledger_step("AP_RECONCILED", session, tenant_id, period.ends_on))
 
         # E17: has the period's result reached retained earnings? `movements` is the whole period,
         # closing entries included, so the residue is nil exactly when a closing entry has cleared the

@@ -44,7 +44,7 @@ in the checklist said which day it had answered about. The GR/IR step one line a
 | `ar.py`, `ap.py` — `_open_items(..., as_of=)` | `sign × (total − allocated by then)` for documents dated on or before the date; the sign is `open_amount_at_posting`'s (`CASE` per side), so a payable stays negative and a supplier credit positive |
 | `ar.py`, `ap.py` — `reconciliation(..., as_of=)`, `reconcile_in_session(..., as_of=)` | both sides from **one** date: the documents' `document_date`, the allocations' `allocated_on`, the ledger's `entry_date`; the open count uses the same dated predicate |
 | `ar.py`, `ap.py` — `aging_report` | always passes its own date to both halves |
-| `reporting.run_close` | the `AR_RECONCILED` step reconciles `as_of=period.ends_on`, matching GR/IR |
+| `reporting.run_close` | the `AR_RECONCILED` step reconciles `as_of=period.ends_on`, matching GR/IR (the payables step that did not exist was filed as D-90 and is delivered by **E23**) |
 | `finance/api.py` | `?as_of=YYYY-MM-DD` on `/ar/reconciliation` and `/ap/reconciliation`; no parameter keeps the whole book |
 
 No schema, no migration, no new route, no new permission, no new error code.

@@ -549,6 +549,10 @@ def test_the_month_closes_with_receivables_reconciled(month) -> None:  # type: i
         "LEDGER_BALANCED",
         "GRIR_RECONCILED",
         "AR_RECONCILED",
+        # E23 / D-90: the mirror of the step above. This tenant buys nothing on account, so the payables
+        # step is SKIPPED with its reason — the assertion stays exact and now names the step that was
+        # missing from the checklist entirely.
+        "AP_RECONCILED",
         # Epic E17's seventh step: the month is locked with its result still in the profit-and-loss
         # accounts, and the checklist says so. It does not block — the transfer may follow the lock.
         "RESULT_TRANSFERRED",
@@ -558,6 +562,8 @@ def test_the_month_closes_with_receivables_reconciled(month) -> None:  # type: i
     # It passed *because* the 10,000 is reconciled, not because the book is empty (as with E09-5).
     assert "10000" in (steps["AR_RECONCILED"].detail or "")
     assert steps["GRIR_RECONCILED"].status == "SKIPPED"  # this tenant buys nothing on account
+    assert steps["AP_RECONCILED"].status == "SKIPPED"  # nor does it owe anybody: no payable control declared
+    assert "no payable control account" in (steps["AP_RECONCILED"].detail or "")
     assert run.status == "CLOSED"
     assert _period(books["tenant"], "2026-11").status == "CLOSED"
 

@@ -35,6 +35,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0029](ADR-0029-the-business-day.md) | A tenant's day, not the server's: every date the product invents is the day in the tenant's region (`clock.tenant_business_date`), unknown regions are refused at provisioning, and instants stay UTC | ACCEPTED | No |
 | [0030](ADR-0030-lock-second-door.md) | The period lock's second door: a reversal may be *recorded* inside a locked period (metadata only, every meaningful column identical), and a mark must name the posted reversal of that entry — in every period | ACCEPTED | No |
 | [0031](ADR-0031-report-at-a-date.md) | A report at a date: an open amount at `as_of` is `total − allocations on or before` it, signed as `open_amount_at_posting` signs it; the ledger uses the same date, the aging report always passes its own date, `as_of=None` keeps the whole book, and the close reconciles `period.ends_on` | ACCEPTED | No |
+| [0032](ADR-0032-the-close-sees-both-sides-and-the-drafts.md) | The close sees both sides and the drafts: `AP_RECONCILED` becomes the eighth step at `period.ends_on`, the two subledger steps are produced by one helper parameterised by side, `ap.reconcile_in_session` exists, and `NO_DRAFT_ENTRIES` counts draft documents as well as draft entries and names them | ACCEPTED | No |
 
 ## Status vocabulary
 

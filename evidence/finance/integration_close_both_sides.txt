@@ -1,0 +1,26 @@
+# the close's two blind spots: payables, and the document nobody finished (epic E23)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+============================= test session starts ==============================
+collecting ... collected 11 items
+
+tests/integration/test_close_both_sides_and_drafts.py::test_a_month_with_payables_reconciles_them PASSED [  9%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_payables_disagreement_blocks_the_lock PASSED [ 18%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_tenant_that_owes_nobody_is_not_failed_for_it PASSED [ 27%]
+tests/integration/test_close_both_sides_and_drafts.py::test_the_payables_step_reconciles_the_month_not_the_present PASSED [ 36%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_bill_in_the_month_blocks_the_close PASSED [ 45%]
+tests/integration/test_close_both_sides_and_drafts.py::test_posting_the_draft_lets_the_month_close PASSED [ 54%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_invoice_blocks_it_too PASSED [ 63%]
+tests/integration/test_close_both_sides_and_drafts.py::test_both_kinds_are_counted_together_and_named PASSED [ 72%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_outside_the_month_does_not_block PASSED [ 81%]
+tests/integration/test_close_both_sides_and_drafts.py::test_the_checklist_is_eight_steps_and_says_so PASSED [ 90%]
+tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_cannot_be_posted_into_a_closed_month PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 11 passed, 1 warning in 2.95s =========================
