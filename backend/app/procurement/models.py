@@ -204,6 +204,12 @@ class GrIrWriteOff(Base):
     order_line_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("prc.purchase_order_line.id")
     )
+    #: `WRITE_OFF` releases the accrual; `RESTORE` puts it back (epic E25). One record, two directions.
+    kind: Mapped[str] = mapped_column(String)
+    #: For a restore: the write-off it undoes. Null for a write-off, and a check constraint ties the two together.
+    restores_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("prc.gr_ir_write_off.id"), nullable=True
+    )
     quantity: Mapped[Decimal] = mapped_column(MONEY)
     unit_price: Mapped[Decimal] = mapped_column(MONEY)
     amount: Mapped[Decimal] = mapped_column(MONEY)

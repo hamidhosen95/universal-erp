@@ -101,6 +101,7 @@ def test_the_four_routes_are_the_ones_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir/reconciliation", "GET"),
         ("/api/v1/procurement/gr-ir/write-offs", "GET"),
         ("/api/v1/procurement/gr-ir/write-offs", "POST"),
+        ("/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores", "POST"),
     }
 
 
@@ -432,3 +433,114 @@ def test_the_write_offs_can_be_read_back(api: TestClient, monkeypatch) -> None: 
     assert len(body) == 1
     assert body[0]["order_no"] == "PO-1"
     assert body[0]["reason"] == "the supplier waived the balance"
+
+
+# ------------------------------------------------------------------ putting an accrual back (epic E25, D-92)
+WRITE_OFF_ID = uuid.UUID("0192f0aa-0000-7000-8000-0000000000c1")
+
+
+def test_the_restore_is_the_sixth_route_and_needs_the_same_hand() -> None:
+    paths = create_app().openapi()["paths"]
+    assert "/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores" in paths
+    assert "post" in paths["/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores"]
+    # Releasing a liability and putting one back are the same authority in two directions (ADR-0034 §5): a
+    # separate permission would imply a tenant could have one without the other.
+    assert Permission.GRIR_WRITE_OFF in HUMAN_ONLY
+    assert "procurement.gr_ir.restore" not in {str(p) for p in Permission}
+
+
+def test_an_ai_may_not_restore_an_accrual(api: TestClient, monkeypatch, as_principal) -> None:  # type: ignore[no-untyped-def]
+    ai = principal(actor_type="AI", tenant_id=TENANT)
+    called: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+        called["yes"] = True
+        return _write_off_read(kind="RESTORE", restores_id=WRITE_OFF_ID)
+
+    monkeypatch.setattr(grir, "restore", fake)
+    response = as_principal(ai).post(
+        f"/api/v1/procurement/gr-ir/write-offs/{WRITE_OFF_ID}/restores",
+        json={"quantity": "60", "reason": "the supplier invoiced after all"},
+    )
+    assert response.status_code == 403
+    assert "yes" not in called
+
+
+def test_a_restore_is_created_with_201_and_names_the_write_off(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    seen: dict[str, Any] = {}
+
+    def fake(tenant_id, *, write_off_id, quantity, restored_on, reason, actor, correlation_id=None):  # type: ignore[no-untyped-def]
+        seen.update(write_off_id=write_off_id, quantity=quantity, on=restored_on, reason=reason)
+        return _write_off_read(
+            kind="RESTORE",
+            restores_id=write_off_id,
+            quantity=quantity,
+            written_off_on=restored_on,
+            amount=D("7200"),
+        )
+
+    monkeypatch.setattr(grir, "restore", fake)
+    response = api.post(
+        f"/api/v1/procurement/gr-ir/write-offs/{WRITE_OFF_ID}/restores",
+        json={
+            "quantity": "60",
+            "restored_on": "2026-11-20",
+            "reason": "the supplier invoiced after all",
+        },
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["kind"] == "RESTORE"
+    assert body["restores_id"] == str(WRITE_OFF_ID)
+    assert body["amount"] == "7200"
+    assert seen["write_off_id"] == WRITE_OFF_ID
+    assert seen["quantity"] == D("60")
+
+
+def test_a_restore_without_a_date_uses_the_tenant_business_day(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(grir, "cutoff_for", lambda tenant_id, as_of=None: datetime.date(2026, 12, 2))
+    seen: dict[str, Any] = {}
+
+    def fake(tenant_id, *, write_off_id, quantity, restored_on, reason, actor, correlation_id=None):  # type: ignore[no-untyped-def]
+        seen["on"] = restored_on
+        return _write_off_read(kind="RESTORE", restores_id=write_off_id, written_off_on=restored_on)
+
+    monkeypatch.setattr(grir, "restore", fake)
+    response = api.post(
+        f"/api/v1/procurement/gr-ir/write-offs/{WRITE_OFF_ID}/restores",
+        json={"quantity": "60", "reason": "the supplier invoiced after all"},
+    )
+    assert response.status_code == 201
+    assert seen["on"] == datetime.date(2026, 12, 2)
+
+
+def test_a_restore_without_a_reason_is_refused_before_the_service_runs(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    called: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+        called["yes"] = True
+        return _write_off_read(kind="RESTORE")
+
+    monkeypatch.setattr(grir, "restore", fake)
+    response = api.post(
+        f"/api/v1/procurement/gr-ir/write-offs/{WRITE_OFF_ID}/restores",
+        json={"quantity": "60", "reason": "oops"},
+    )
+    assert response.status_code == 422
+    assert "yes" not in called
+
+
+def test_restoring_more_than_is_released_is_a_409_with_the_code(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+        raise AppError(
+            ErrorCode.PROC_GRIR_RESTORE_OVER,
+            "50.0000 units exceed the 40.0000 still released by write-off 0192f0aa",
+        )
+
+    monkeypatch.setattr(grir, "restore", fake)
+    response = api.post(
+        f"/api/v1/procurement/gr-ir/write-offs/{WRITE_OFF_ID}/restores",
+        json={"quantity": "50", "restored_on": "2026-11-20", "reason": "the supplier invoiced after all"},
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "PROC-GRIR-RESTORE-OVER"

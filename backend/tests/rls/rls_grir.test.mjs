@@ -337,6 +337,39 @@ check(
   JSON.stringify(deferred.rows[0]),
 );
 
+// ------------------------------------------------------------ 1c. the second direction (epic E25)
+const directionColumns = await db.query(
+  `select string_agg(column_name, ',' order by column_name) as names
+     from information_schema.columns
+    where table_schema='prc' and table_name='gr_ir_write_off'
+      and column_name in ('kind','restores_id')`,
+);
+check(
+  'the release carries a direction and the act it undoes',
+  directionColumns.rows[0]?.names === 'kind,restores_id',
+  directionColumns.rows[0]?.names ?? '',
+);
+
+const restoresCheck = await db.query(
+  `select pg_get_constraintdef(oid) as def
+     from pg_constraint
+    where conrelid='prc.gr_ir_write_off'::regclass and conname='gr_ir_write_off_restores_chk'`,
+);
+check(
+  'a restore must name a write-off, and a write-off must not name anything',
+  (restoresCheck.rows[0]?.def ?? '').includes("kind = 'RESTORE'"),
+  restoresCheck.rows[0]?.def ?? '',
+);
+
+const signedQuantities = await db.query(
+  `select prosrc from pg_proc where proname='gr_ir_written_off'`,
+);
+check(
+  'what stands released is signed: a restore subtracts from it',
+  (signedQuantities.rows[0]?.prosrc ?? '').includes("'RESTORE'"),
+  (signedQuantities.rows[0]?.prosrc ?? '').slice(0, 120),
+);
+
 // ------------------------------------------------------------ 2. the declaration is guarded
 await asActor(A, BUYER, async () => {
   await expectRejected(

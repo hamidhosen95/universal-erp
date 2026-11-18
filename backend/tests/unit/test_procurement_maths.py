@@ -219,7 +219,7 @@ def test_the_seed_file_declares_the_same_five_codes() -> None:
 # ------------------------------------------------------------------ the codes a client sees
 def test_every_procurement_code_has_an_http_status() -> None:
     codes = [code for code in ErrorCode if str(code).startswith("PROC-")]
-    assert len(codes) == 19  # 16 through E09, plus E24's three write-off refusals
+    assert len(codes) == 21  # 16 through E09, plus E24's three write-off and E25's two restore refusals
     for code in codes:
         assert code in _STATUS_BY_CODE, f"{code} has no status, so it would answer 500"
     assert _STATUS_BY_CODE[ErrorCode.PROC_ORDER_UNKNOWN] == 404
@@ -233,6 +233,9 @@ def test_every_procurement_code_has_an_http_status() -> None:
     assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_WRITE_OFF_OVER] == 409
     assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_WRITE_OFF_INVALID] == 422
     assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_WRITE_OFF_IMMUTABLE] == 409
+    # Epic E25: restoring more than a write-off released is a conflict; a malformed restore is unprocessable.
+    assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_RESTORE_OVER] == 409
+    assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_RESTORE_INVALID] == 422
 
 
 def test_a_refusal_carries_the_code_and_a_sentence() -> None:
@@ -274,8 +277,16 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         "PROC-GRIR-WRITE-OFF-INVALID",
         "PROC-GRIR-WRITE-OFF-OVER",
         "PROC-GRIR-WRITE-OFF-IMMUTABLE",
+        # Epic E25 — the restore's two refusals, raised by `104_gr_ir_write_off_restore.sql`
+        "PROC-GRIR-RESTORE-INVALID",
+        "PROC-GRIR-RESTORE-OVER",
     }
-    sql_all = _sql("96_procurement.sql") + _sql("97_gr_ir.sql") + _sql("103_gr_ir_write_off.sql")
+    sql_all = (
+        _sql("96_procurement.sql")
+        + _sql("97_gr_ir.sql")
+        + _sql("103_gr_ir_write_off.sql")
+        + _sql("104_gr_ir_write_off_restore.sql")
+    )
     for marker, code in grir._DB_ERROR_CODES:  # noqa: SLF001
         assert marker == str(code), f"{marker} does not match its code {code}"
         assert f"{marker}:" in sql_all, f"{marker} is not raised anywhere in the DDL"

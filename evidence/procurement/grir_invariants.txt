@@ -11,10 +11,15 @@ PASS  without tenant context no write-off is visible  [{"n":0}]
 PASS  the runtime role may read and insert a write-off and nothing else  [INSERT,SELECT]
 PASS  three triggers: the guard, the deferred proof and the immutability one  [trg_gr_ir_write_off_guard,trg_gr_ir_write_off_immutable,trg_gr_ir_write_off_proof,trg_gr_ir_write_off_truncate]
 PASS  the proof of the journal runs at commit, when the entry it names has been posted  [{"tgdeferrable":true,"tginitdeferred":true}]
+PASS  the release carries a direction and the act it undoes  [kind,restores_id]
+PASS  a restore must name a write-off, and a write-off must not name anything  [CHECK (((kind = 'RESTORE'::text) = (restores_id IS NOT NULL)))]
+PASS  what stands released is signed: a restore subtracts from it  [
+    SELECT coalesce(round(sum(CASE WHEN w.kind = 'RESTORE' THEN -w.quantity ELSE w.quantity END), 4), 0)
+      FROM prc]
 PASS  declaring an expense account is refused  [PROC-GRIR-ACCOUNT-INVALID: a GR/IR account must be a LIABILITY account, not EXPENSE]
 PASS  declaring the supplier control account is refused  [PROC-GRIR-ACCOUNT-INVALID: the supplier control account is where bills are posted, not where the dock is accrued]
-PASS  a declaration names the account and the person  [{"account_id":"f868c91d-df5a-4e80-a790-d060b598106b","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
-PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-824531258 carries an accrual, but no GR/IR account is declared]
+PASS  a declaration names the account and the person  [{"account_id":"8ad70866-443f-4fdb-8312-6752a8cafda5","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
+PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-221496534 carries an accrual, but no GR/IR account is declared]
 PASS  an undeclared tenant still records deliveries, unaccrued
 PASS  a declared tenant cannot record a receipt that carries no accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-A-0 is not accrued; a tenant that declares a GR/IR account accrues every receipt]
 PASS  a declared tenant accrues a receipt that carries its entry  [0->1]

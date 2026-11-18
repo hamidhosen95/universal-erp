@@ -43,8 +43,10 @@ from app.finance.schemas import MappingSet
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.procurement import grir
+from app.procurement import service as proc
 
 from tests.integration.procurement_helpers import (
+    bill,
     books as make_books,
     declare_gr_ir,
     order,
@@ -59,6 +61,7 @@ NOV_10 = datetime.date(2026, 11, 10)
 NOV_20 = datetime.date(2026, 11, 20)
 NOV_25 = datetime.date(2026, 11, 25)
 NOV_30 = datetime.date(2026, 11, 30)
+NOV_END = NOV_30
 
 
 @pytest.fixture
@@ -490,3 +493,268 @@ def test_the_delivery_is_not_denied_to_release_the_accrual(delivered) -> None:
         ).scalar_one()
     assert D(str(received)) == D("100")  # the delivery stands
     assert _ledger(books, "2100") == D("0")  # the liability does not
+
+
+# ------------------------------------------------------------------ putting an accrual back (epic E25, D-92)
+def _restore(books, write_off_id, *, quantity="100", on=NOV_20, reason="the supplier invoiced after all"):  # type: ignore[no-untyped-def]
+    return grir.restore(
+        books["tenant"],
+        write_off_id=write_off_id,
+        quantity=D(quantity),
+        restored_on=on,
+        reason=reason,
+        actor=books["actor"],
+    )
+
+
+def test_a_restore_puts_the_accrual_back(delivered) -> None:
+    """The mirror of the write-off: DR the line's account, CR GR/IR — 60 of 100 units, so 7,200 comes back."""
+    books = delivered
+    released = _write_off(books, quantity="100")
+    assert _ledger(books, "2100") == D("0")
+
+    restored = _restore(books, released.id, quantity="60")
+
+    assert restored.kind == "RESTORE"
+    assert restored.restores_id == released.id
+    assert restored.amount == D("7200")
+    assert _ledger(books, "2100") == D("-7200")  # the 60 units are accrued again
+    assert _ledger(books, "5000") == D("7200")  # and expensed again, where the accrual put them
+
+    with tenant_session(books["tenant"]) as session:
+        legs = session.execute(
+            text(
+                """
+                SELECT a.code, l.base_debit, l.base_credit
+                  FROM fin.journal_line l
+                  JOIN fin.account a ON a.id = l.account_id
+                 WHERE l.entry_id = :e ORDER BY l.line_no
+                """
+            ),
+            {"e": str(restored.entry_id)},
+        ).all()
+    assert [(row.code, D(str(row.base_debit)), D(str(row.base_credit))) for row in legs] == [
+        ("5000", D("7200"), D("0")),
+        ("2100", D("0"), D("7200")),
+    ]
+
+    recon = grir.reconcile(books["tenant"], as_of=NOV_20)
+    assert recon.schedule_value == D("7200")
+    assert recon.ledger_balance == D("-7200")
+    assert recon.agrees is True
+
+    lines, total = grir.open_schedule(books["tenant"], as_of=NOV_20)
+    assert total == D("7200")
+    assert lines[0].written_off == D("40")  # the net: 100 released, 60 put back
+    assert lines[0].outstanding == D("60")
+
+
+def test_a_restore_is_bounded_by_the_write_off_it_undoes(delivered) -> None:
+    """60 + 50 against a write-off of 100 is a refusal with the number that is left, not a rounding."""
+    books = delivered
+    released = _write_off(books, quantity="100")
+    _restore(books, released.id, quantity="60")
+
+    with pytest.raises(AppError) as refused:
+        _restore(books, released.id, quantity="50")
+    assert refused.value.code is ErrorCode.PROC_GRIR_RESTORE_OVER
+    assert "40" in refused.value.detail  # "50.0000 units exceed the 40.0000 still released"
+    assert _ledger(books, "2100") == D("-7200")
+
+
+def test_a_write_off_can_be_restored_in_parts(delivered) -> None:
+    """Two restores of 60 and 40 exactly exhaust a write-off of 100; the write-off is untouched by both."""
+    books = delivered
+    released = _write_off(books, quantity="100")
+    _restore(books, released.id, quantity="60")
+    _restore(books, released.id, quantity="40")
+
+    assert _ledger(books, "2100") == D("-12000")  # fully accrued again
+    lines, total = grir.open_schedule(books["tenant"], as_of=NOV_20)
+    assert total == D("12000")
+    assert lines[0].written_off == D("0")
+
+    with tenant_session(books["tenant"]) as session:
+        assert session.execute(
+            text("SELECT quantity FROM prc.gr_ir_write_off WHERE id = :id"), {"id": str(released.id)}
+        ).scalar_one() == D("100")  # the mistake is still on the record, exactly as it was
+
+
+def test_a_restore_of_a_restore_is_refused(delivered) -> None:
+    """Undoing a restore is writing off again — a different verb, with the bound that goes with it."""
+    books = delivered
+    released = _write_off(books, quantity="100")
+    restored = _restore(books, released.id, quantity="100")
+
+    with pytest.raises(AppError) as refused:
+        _restore(books, restored.id, quantity="100")
+    assert refused.value.code is ErrorCode.PROC_GRIR_RESTORE_INVALID
+    assert "itself a restore" in refused.value.detail
+
+
+def test_a_restore_needs_a_reason(delivered) -> None:
+    books = delivered
+    released = _write_off(books)
+    with pytest.raises(AppError) as refused:
+        _restore(books, released.id, reason="oops")
+    assert refused.value.code is ErrorCode.PROC_GRIR_RESTORE_INVALID
+    assert "reason" in refused.value.detail
+
+
+def test_another_tenant_cannot_restore_this_one_s_write_off(delivered, app_settings) -> None:  # type: ignore[no-untyped-def]
+    """RLS does it: another tenant's write-off id is simply not a write-off."""
+    from app.platform.identity.permissions import Permission
+    from app.platform.identity.principal import HUMAN, Principal
+    from app.platform.tenancy.schemas import TenantCreate
+    from app.platform.tenancy.service import provision_tenant
+
+    books = delivered
+    released = _write_off(books)
+    other = provision_tenant(
+        TenantCreate(
+            slug=f"other-{uuid.uuid4().hex[:8]}",
+            name="Other Trading",
+            region="bd-dhaka-1",
+            created_by=uuid.uuid4(),
+        )
+    ).id
+    outsider = Principal(
+        tenant_id=other,
+        user_id=books["actor"].user_id,
+        email="buyer@acme.test",
+        roles=("OWNER",),
+        permissions=frozenset(Permission),
+        actor_type=HUMAN,
+    )
+    with pytest.raises(AppError) as refused:
+        grir.restore(
+            other,
+            write_off_id=released.id,
+            quantity=D("100"),
+            restored_on=NOV_20,
+            reason="the supplier invoiced after all",
+            actor=outsider,
+        )
+    assert refused.value.code is ErrorCode.PROC_GRIR_RESTORE_INVALID
+    assert "does not exist in this tenant" in refused.value.detail
+    assert _ledger(books, "2100") == D("0")
+
+
+def test_a_restore_must_name_a_write_off_on_the_same_line(delivered) -> None:  # type: ignore[no-untyped-def]
+    """The guard refuses a hand-written restore pointed at another line's write-off, service bypassed."""
+    books = delivered
+    released = _write_off(books, quantity="100")
+    order(books, order_no="PO-2", approve=True)
+    receipt(books, receipt_no="GRN-2", order_no="PO-2", quantity="10", actor=books["keeper"])
+
+    with tenant_session(books["tenant"]) as session:
+        other_line = session.execute(
+            text(
+                """
+                SELECT l.id, l.account_id, l.tenant_id
+                  FROM prc.purchase_order_line l
+                  JOIN prc.purchase_order o ON o.id = l.order_id
+                 WHERE o.order_no = 'PO-2' AND l.line_no = 1
+                """
+            )
+        ).one()
+        with pytest.raises(DBAPIError) as refused:
+            session.execute(
+                text(
+                    """
+                    INSERT INTO prc.gr_ir_write_off (
+                        id, tenant_id, order_line_id, kind, restores_id, quantity, unit_price, amount,
+                        written_off_on, reason, entry_id, created_by
+                    ) VALUES (
+                        gen_random_uuid(), :t, :line, 'RESTORE', :restores, 5, 120, 600,
+                        :on, 'the supplier invoiced', :entry, :by
+                    )
+                    """
+                ),
+                {
+                    "t": str(books["tenant"]),
+                    "line": str(other_line.id),
+                    "restores": str(released.id),
+                    "on": NOV_20,
+                    "entry": str(released.entry_id),
+                    "by": str(books["actor"].user_id),
+                },
+            )
+    assert "PROC-GRIR-RESTORE-INVALID" in str(refused.value)
+    assert "another order line" in str(refused.value)
+
+
+def test_a_restored_line_can_be_billed_again(delivered) -> None:  # type: ignore[no-untyped-def]
+    """The point of the epic: 60 units that were written off by mistake can be matched to the bill that arrived.
+
+    Before E25 this bill was refused — `PROC-MATCH-OVER`, because the delivery had been released and the line holds
+    nothing billable — which is what "the product is stuck" means in practice.
+    """
+    from app.finance import ap
+    from app.procurement.schemas import MatchCreate
+
+    books = delivered
+    released = _write_off(books, quantity="100")
+    _restore(books, released.id, quantity="60")
+
+    document = bill(books, document_no="BILL-LATE", amount="7200")
+    proc.match_line(
+        books["tenant"],
+        MatchCreate(
+            order_no="PO-1", order_line_no=1, document_no="BILL-LATE", document_line_no=1, quantity=D("60")
+        ),
+        actor=books["actor"],
+    )
+    ap.post_document(books["tenant"], document.id, actor=books["actor"])
+
+    recon = grir.reconcile(books["tenant"], as_of=NOV_END)
+    assert recon.ledger_balance == D("0")  # the bill cleared the 4,800 the restore put back...
+    assert recon.schedule_value == D("0")  # ...and the 40 units still written off are not on the schedule
+    assert recon.agrees is True
+
+
+def test_a_restore_is_dated_like_any_posting(delivered) -> None:  # type: ignore[no-untyped-def]
+    """A schedule as at the 10th is not moved by a restore dated the 20th (ADR-0031), and a closed month refuses it."""
+    books = delivered
+    released = _write_off(books, quantity="100", on=NOV_5)
+    _restore(books, released.id, quantity="100", on=NOV_20)
+
+    assert grir.open_schedule(books["tenant"], as_of=NOV_10)[1] == D("0")
+    assert grir.open_schedule(books["tenant"], as_of=NOV_20)[1] == D("12000")
+
+    period = next(p for p in fin.list_periods(books["tenant"]) if p.code == "2026-11")
+    reporting.bootstrap_sections(books["tenant"], actor=books["actor"])
+    for account_code, section_code in (
+        ("2000", "BS-LIABILITY-CURRENT"),
+        ("2100", "BS-LIABILITY-CURRENT"),
+        ("5000", "PL-EXPENSE"),
+        ("1010", "BS-ASSET-CURRENT"),
+        ("1200", "BS-ASSET-CURRENT"),
+        ("1500", "BS-ASSET-CURRENT"),
+        ("4000", "PL-INCOME"),
+    ):
+        reporting.set_mapping(
+            books["tenant"],
+            MappingSet(account_code=account_code, section_code=section_code),
+            actor=books["actor"],
+        )
+    reporting.run_close(books["tenant"], period.id, actor=books["actor"])
+
+    with pytest.raises(AppError) as refused:
+        _restore(books, released.id, quantity="1", on=NOV_25)
+    assert refused.value.code is ErrorCode.FIN_PERIOD_CLOSED
+
+
+def test_the_release_list_carries_both_directions(delivered) -> None:
+    books = delivered
+    released = _write_off(books, quantity="100")
+    _restore(books, released.id, quantity="40")
+
+    rows = grir.write_off_list(books["tenant"])
+    assert [row.kind for row in rows] == ["RESTORE", "WRITE_OFF"] or [row.kind for row in rows] == [
+        "WRITE_OFF",
+        "RESTORE",
+    ]
+    restored = next(row for row in rows if row.kind == "RESTORE")
+    assert restored.restores_id == released.id
+    assert restored.amount == D("4800")

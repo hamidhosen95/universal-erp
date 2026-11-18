@@ -1,0 +1,9 @@
+# the restore's sixteen tests, run on the branch (E25 applied)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## code under test
+3467b77 Merge pull request #30 from hamidhosen95/arena/f030b528-universal-erp
+
+.........................................................                [100%]
+57 passed in 16.94s
