@@ -452,22 +452,20 @@ SELECT a.code, a.name, a.account_type, s.code AS section_code,
        -- that read 5,000, the tie-out fired, and the whole package was withheld exactly when a year-end
        -- set is asked for. A profit-and-loss account's range therefore excludes closing entries; its
        -- cumulative figure does not, because retained earnings on the balance sheet is made of them.
-       COALESCE(SUM(l.base_debit)  FILTER (
-           WHERE e.entry_date BETWEEN :start_date AND :end_date
-             AND (a.account_type NOT IN ('INCOME', 'EXPENSE') OR e.source_type <> 'CLOSING')), 0) AS range_debit,
-       COALESCE(SUM(l.base_credit) FILTER (
-           WHERE e.entry_date BETWEEN :start_date AND :end_date
-             AND (a.account_type NOT IN ('INCOME', 'EXPENSE') OR e.source_type <> 'CLOSING')), 0) AS range_credit,
-       COALESCE(SUM(l.base_debit), 0)  AS cumulative_debit,
-       COALESCE(SUM(l.base_credit), 0) AS cumulative_credit
-  FROM fin.journal_line l
-  JOIN fin.journal_entry e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
-  JOIN fin.account a ON a.id = l.account_id
+       COALESCE(SUM(r.debit)  FILTER (
+           WHERE r.entry_date BETWEEN :start_date AND :end_date
+             AND (a.account_type NOT IN ('INCOME', 'EXPENSE') OR NOT r.closing)), 0) AS range_debit,
+       COALESCE(SUM(r.credit) FILTER (
+           WHERE r.entry_date BETWEEN :start_date AND :end_date
+             AND (a.account_type NOT IN ('INCOME', 'EXPENSE') OR NOT r.closing)), 0) AS range_credit,
+       COALESCE(SUM(r.debit), 0)  AS cumulative_debit,
+       COALESCE(SUM(r.credit), 0) AS cumulative_credit
+  FROM fin.account_rollup r
+  JOIN fin.account a ON a.id = r.account_id AND a.tenant_id = r.tenant_id
   JOIN fin.account_mapping m ON m.account_id = a.id AND m.tenant_id = a.tenant_id
   JOIN fin.statement_section s ON s.id = m.section_id AND s.tenant_id = a.tenant_id
- WHERE l.tenant_id = :tenant
-   AND e.status IN ('POSTED', 'REVERSED')
-   AND e.entry_date <= :as_of
+ WHERE r.tenant_id = :tenant
+   AND r.entry_date <= :as_of
  GROUP BY a.code, a.name, a.account_type, s.code
 """
 

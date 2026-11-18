@@ -139,9 +139,27 @@ guard, the trial balance, an account's ledger, journal pagination, the cost of R
 policy, and `EXPLAIN (ANALYZE, BUFFERS)` for the two plans whose shape is the argument. It is **not** in
 `run_platform_checks.sh` — two minutes of ledger filling does not belong on every commit — so it belongs in the
 release-candidate checklist instead: run it on staging, compare the numbers with the last release, and treat a
-doubling as a regression before a customer does. The curve to watch is the trial balance: **~0.6 s per million lines**
-(E28, ADR-0037). Straight-line growth is expected; what is not acceptable is crossing five seconds, which is where
-D-102's projection becomes due.
+doubling as a regression before a customer does. Since E29 it measures both shapes of the trial balance in one run —
+the projection (**3 ms** at a million lines) and the same report computed from the lines (**1,726 ms**, the pre-E29
+shape) — so the number an operator is paying for has a witness beside it.
+
+**The projection, and the one way to break it.** Since E29 the statements read `fin.account_rollup`, which the
+database maintains through triggers as entries post (ADR-0038). Everything that writes the ledger normally is
+covered; **anything that writes with `session_replication_role = replica` is not**, because that is what the setting
+means. After any such operation — a `pg_restore` of a finance schema, a bulk load, a data migration performed as a
+superuser — the tenant's projection must be rebuilt before anybody reads a report from it:
+
+```sql
+SELECT fin.rebuild_account_rollup('<tenant-uuid>');   -- deletes and recomputes; owner/superuser only
+SELECT count(*) FROM fin.verify_account_rollup('<tenant-uuid>', CURRENT_DATE);  -- must be 0
+```
+
+`fin.rebuild_account_rollup` is deliberately not granted to the runtime role, so this is an operator's step, not an
+application's. `GET /finance/controls/account-rollup` (permission `finance.ledger.verify`) runs the verifier from
+outside and returns `consistent` with the drifting accounts named when it is not; schedule it nightly on production
+and treat any drift as an incident, because a projection that disagrees with the lines is a statement that is wrong
+*quickly*. The verifier costs one aggregate over the tenant's book — 880 ms at a million lines — so a night can
+afford it and a request cannot.
 
 **Runbooks required before v1.0** (each with steps, verification and rollback): install, upgrade, rollback, backup/restore, tenant provisioning, tenant suspension, licence renewal, incident response, data-export request, certificate rotation, migration wave halt, reconciliation breach, sequence gap investigation.
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The ledger under load (epic E28, ADR-0037) — fills one tenant's ledger and times the paths a month-end uses.
+# The ledger under load (epics E28 and E29; ADR-0037, ADR-0038) — fills one tenant's ledger and times the paths a
+# month-end uses, including the same report computed with and without the projection the statements read.
 # Produces evidence/platform/load_ledger.txt.
 #
 #   .venv/bin/pip install -r backend/requirements-dev.txt -r backend/requirements-local-pg.txt
@@ -41,8 +42,12 @@ if ! "$PGDIR/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
 fi
 
 {
-  echo "# The ledger under load — raw output (epic E28)"
-  echo "# captured $(date -u '+%Y-%m-%dT%H:%M:%SZ') · requested=$ENTRIES entries · engine: $("$PGDIR/psql" -h /tmp -p "$PGPORT" -U postgres -qtAc 'select version()' | cut -d, -f1)"
+  echo "# The ledger under load — raw output (epics E28 and E29)"
+  if [ "$ENTRIES" = "0" ]; then
+    echo "# captured $(date -u '+%Y-%m-%dT%H:%M:%SZ') · measuring the book already in the database · engine: $("$PGDIR/psql" -h /tmp -p "$PGPORT" -U postgres -qtAc 'select version()' | cut -d, -f1)"
+  else
+    echo "# captured $(date -u '+%Y-%m-%dT%H:%M:%SZ') · requested=$ENTRIES entries · engine: $("$PGDIR/psql" -h /tmp -p "$PGPORT" -U postgres -qtAc 'select version()' | cut -d, -f1)"
+  fi
   echo "# the numbers below are measured on this machine, not a target: a shared CI box and a laptop disagree by 2-3x"
   echo
   cd "$ROOT/backend" || exit 1

@@ -58,6 +58,6 @@ PASS  the first of them bills the delivery  [{"billed_quantity":"10.0000"}]
 PASS  the second cannot post against a delivery already billed  [PROC-MATCH-OVER: the bill claims 20.0000 against 10.0000 received on that line]
 PASS  a tenant that requires matching cannot post a bill that names no order  [PROC-UNMATCHED-BILL: this tenant requires matching and 1 line(s) name no order line]
 PASS  a tenant sees only its own orders  [{"n":0}]
-PASS  a receipt cannot point at another tenant's order  [PROC-ORDER-UNKNOWN: order 5eba5c16-2a22-41ec-8646-d2702179787a does not exist in this tenant]
+PASS  a receipt cannot point at another tenant's order  [PROC-ORDER-UNKNOWN: order d87790a6-a626-4913-a0b1-124c4622b2ac does not exist in this tenant]
 
 RESULT: PASS (the procurement guards hold)

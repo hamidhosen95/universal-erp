@@ -24,6 +24,7 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('finance.entry.draft',       'finance', 'Create and edit draft journal entries',             false),
     ('finance.entry.post',        'finance', 'Post a draft entry to the ledger',                  true),
     ('finance.entry.reverse',     'finance', 'Reverse a posted entry',                            true),
+    ('finance.ledger.verify',     'finance', 'Recompute the projection behind the statements and compare it with the lines', false),
     ('finance.period.manage',     'finance', 'Create fiscal periods',                               true),
     ('finance.period.close',      'finance', 'Close a fiscal period',                               true),
     ('finance.rd_project.manage', 'finance', 'Create and close R&D projects',                     true)

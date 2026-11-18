@@ -48,6 +48,7 @@ from app.finance.models import (
 )
 from app.finance.schemas import (
     AccountLedgerOut,
+    AccountRollupCheckOut,
     CashFlowLineOut,
     CashFlowOut,
     CloseRunRead,
@@ -60,6 +61,7 @@ from app.finance.schemas import (
     LedgerRowOut,
     MappingRead,
     MappingSet,
+    RollupDriftRow,
     SectionCreate,
     SectionTotalOut,
     StatementLineOut,
@@ -654,22 +656,24 @@ def set_cash_flag(
 
 
 # ------------------------------------------------------------------------ statements
+#: Epic E29: the movements a statement needs, read from the projection (`fin.account_rollup`) rather than from the
+#: lines. Same arithmetic — the projection is maintained by triggers on both tables the ledger is made of (SQL 107,
+#: ADR-0038) — for a hundredth of the rows, and with no plan to choose between: E28 measured the line-level join at
+#: 0.6-1.8 s per million lines depending on the shape PostgreSQL picked that afternoon.
 _MOVEMENT_SQL = """
 WITH movement AS (
-    SELECT l.account_id,
-           SUM(l.base_debit)  AS debit,
-           SUM(l.base_credit) AS credit
-      FROM fin.journal_line l
-      JOIN fin.journal_entry e ON e.id = l.entry_id
-     WHERE l.tenant_id = :tenant
-       AND e.status IN ('POSTED', 'REVERSED')
-       AND e.entry_date <= :end_date
-       AND (CAST(:start_date AS date) IS NULL OR e.entry_date >= CAST(:start_date AS date))
+    SELECT r.account_id,
+           SUM(r.debit)  AS debit,
+           SUM(r.credit) AS credit
+      FROM fin.account_rollup r
+     WHERE r.tenant_id = :tenant
+       AND r.entry_date <= :end_date
+       AND (CAST(:start_date AS date) IS NULL OR r.entry_date >= CAST(:start_date AS date))
        -- Epic E16: a closing entry moves the year's result into retained earnings. It belongs in the
        -- balance sheet (that is where retained earnings comes from) and NOT in the income statement,
        -- where its reversal of every profit-and-loss account would print a trading month as nil.
-       AND (CAST(:include_closing AS boolean) OR e.source_type <> 'CLOSING')
-     GROUP BY l.account_id
+       AND (CAST(:include_closing AS boolean) OR NOT r.closing)
+     GROUP BY r.account_id
 )
 SELECT a.code, a.name, a.account_type,
        COALESCE(mv.debit, 0)  AS debit,
@@ -1121,6 +1125,65 @@ def build_cash_flow_statement(
     )
 
 
+# ------------------------------------------------------------------- the projection's witness (E29)
+ROLLUP_DRIFT_LIMIT = 100
+
+
+def verify_projection(tenant_id: uuid.UUID, *, as_of: datetime.date | None = None) -> AccountRollupCheckOut:
+    """Does the projection still say what the lines say? (epic E29, ADR-0038)
+
+    The projections in this module are now what the statements read, so a projection that is wrong is a statement
+    that is wrong *quickly*. `fin.verify_account_rollup` recomputes the same figures from `fin.journal_line` and hands
+    back only the accounts where the two disagree — so a clean answer costs one aggregate and says nothing, and a
+    dirty one costs nothing extra and names the accounts.
+
+    This is a control, not a report: it is O(book) on purpose, it is permission-separated from the reports
+    (`finance.ledger.verify`) so that reading a trial balance does not entitle anybody to run a full-scan check, and
+    it never repairs anything. Repair is `fin.rebuild_account_rollup(tenant)`, which an operator holds and the
+    runtime role does not — an application that can fix its own projection can hide its own drift.
+    """
+    with tenant_session(tenant_id) as session:
+        as_of = as_of or tenant_business_date(session, tenant_id)
+        rows = session.execute(
+            text(
+                """
+                SELECT account_id, code, projected_debit, ledger_debit,
+                       projected_credit, ledger_credit, projected_lines, ledger_lines
+                  FROM fin.verify_account_rollup(:tenant, :as_of)
+                """
+            ),
+            {"tenant": str(tenant_id), "as_of": as_of},
+        ).all()
+        projection_rows = session.scalar(
+            text(
+                "SELECT count(*) FROM fin.account_rollup "
+                "WHERE tenant_id = :tenant AND entry_date <= :as_of"
+            ),
+            {"tenant": str(tenant_id), "as_of": as_of},
+        )
+    drift = [
+        RollupDriftRow(
+            account_code=code,
+            projected_debit=Decimal(projected_debit),
+            ledger_debit=Decimal(ledger_debit),
+            projected_credit=Decimal(projected_credit),
+            ledger_credit=Decimal(ledger_credit),
+            projected_lines=int(projected_lines),
+            ledger_lines=int(ledger_lines),
+        )
+        for _account, code, projected_debit, ledger_debit, projected_credit, ledger_credit, projected_lines, ledger_lines in rows
+    ]
+    return AccountRollupCheckOut(
+        as_of=as_of,
+        consistent=not drift,
+        accounts_with_drift=len(drift),
+        # The size of the thing that made the reports fast: one row per account per day, not one per line.
+        projection_rows=int(projection_rows or 0),
+        drift=drift[:ROLLUP_DRIFT_LIMIT],
+        drift_truncated=len(drift) > ROLLUP_DRIFT_LIMIT,
+    )
+
+
 # --------------------------------------------------------------------- drill-down (E04c)
 LEDGER_ROW_LIMIT = 2000
 
@@ -1165,14 +1228,14 @@ def account_ledger(
             },
         ).all()
         prior = session.execute(
+            # Epic E29: the opening balance is a projection read, not a scan of everything before the window —
+            # a drill-down that opened the year 2000 was reading the whole book to say where 2026 starts.
             text(
                 """
-                SELECT COALESCE(SUM(l.base_debit), 0), COALESCE(SUM(l.base_credit), 0)
-                  FROM fin.journal_line l
-                  JOIN fin.journal_entry e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
-                 WHERE l.tenant_id = :tenant AND l.account_id = :account_id
-                   AND e.status IN ('POSTED', 'REVERSED')
-                   AND e.entry_date < :start_date
+                SELECT COALESCE(SUM(r.debit), 0), COALESCE(SUM(r.credit), 0)
+                  FROM fin.account_rollup r
+                 WHERE r.tenant_id = :tenant AND r.account_id = :account_id
+                   AND r.entry_date < :start_date
                 """
             ),
             {"tenant": str(tenant_id), "account_id": str(account.id), "start_date": start},
@@ -1443,12 +1506,14 @@ def run_close(
             )
         )
 
+        # The step that decides whether a period may close reads the same projection the statements read (E29):
+        # a checklist that balanced on the lines while the balance sheet in front of the reader balanced on
+        # something else would be two opinions about one ledger.
         totals = session.execute(
             text(
-                "SELECT COALESCE(SUM(l.base_debit), 0), COALESCE(SUM(l.base_credit), 0) "
-                "FROM fin.journal_line l JOIN fin.journal_entry e ON e.id = l.entry_id "
-                "WHERE l.tenant_id = :t AND e.status IN ('POSTED', 'REVERSED') "
-                "AND e.entry_date BETWEEN :s AND :e"
+                "SELECT COALESCE(SUM(r.debit), 0), COALESCE(SUM(r.credit), 0) "
+                "FROM fin.account_rollup r "
+                "WHERE r.tenant_id = :t AND r.entry_date BETWEEN :s AND :e"
             ),
             {"t": str(tenant_id), "s": period.starts_on, "e": period.ends_on},
         ).one()

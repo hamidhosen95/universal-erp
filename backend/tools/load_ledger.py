@@ -1,4 +1,4 @@
-"""The ledger under load (epic E28, ADR-0037).
+"""The ledger under load (epics E28 and E29; ADR-0037, ADR-0038).
 
 The architecture has claimed three things since E01 and measured none of them:
 
@@ -296,9 +296,19 @@ def generate(bulk_dsn: str, app: Engine, *, entries: int) -> tuple[uuid.UUID, in
             {"tenant": str(tenant_id)},
         )
         elapsed = time.perf_counter() - started
+        # Epic E29: with the triggers off, the projection the reports read (`fin.account_rollup`) was not maintained —
+        # this is the case the runbook names (a restore or a bulk load under `session_replication_role = replica`), and
+        # the rebuild is what puts the tenant back in a state a report may be read from. Timing the reports before
+        # this point would measure an empty projection, not a fast one.
+        rebuilt = conn.execute(
+            text("SELECT fin.rebuild_account_rollup(:t)"), {"t": str(tenant_id)}
+        ).scalar_one()
         conn.execute(text("ANALYZE fin.journal_entry"))
         conn.execute(text("ANALYZE fin.journal_line"))
-    _print(f"generated {entries} entries / {entries * 2} lines in {elapsed:.1f}s")
+        conn.execute(text("ANALYZE fin.account_rollup"))
+    if entries:
+        _print(f"generated {entries} entries / {entries * 2} lines in {elapsed:.1f}s")
+    _print(f"projected them into {rebuilt:,} rollup rows (triggers were off; the rebuild is the runbook)")
     return tenant_id, entries
 
 
@@ -403,17 +413,63 @@ def measure_finance(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> 
     def statement() -> None:
         reporting.balance_sheet(tenant_id, as_of=today)
 
+    def legacy_trial(as_of: dt.date) -> None:
+        """The trial balance as it was written before E29: the same figures, read from the lines.
+
+        Kept in the instrument on purpose. A before/after on one machine, one database and one book is the only
+        honest way to say what the projection bought, and the only way the next person can check it rather than take
+        it on trust.
+        """
+        from app.platform.db.tenancy import tenant_session
+
+        with tenant_session(tenant_id) as session:
+            session.execute(
+                text(
+                    """
+                    SELECT a.code, a.name, a.account_type, a.normal_side,
+                           COALESCE(SUM(l.base_debit), 0), COALESCE(SUM(l.base_credit), 0)
+                      FROM fin.account a
+                      JOIN fin.journal_line l ON l.account_id = a.id
+                      JOIN fin.journal_entry e ON e.id = l.entry_id
+                     WHERE a.tenant_id = :tenant
+                       AND e.status IN ('POSTED', 'REVERSED')
+                       AND e.entry_date <= :as_of
+                     GROUP BY a.code, a.name, a.account_type, a.normal_side
+                     ORDER BY a.code
+                    """
+                ),
+                {"tenant": str(tenant_id), "as_of": as_of},
+            ).all()
+
+    def verify() -> None:
+        reporting.verify_projection(tenant_id, as_of=today)
+
     # Named, measured, and — where a path cannot be measured on an unmapped chart — reported as such rather than
     # silently dropped. A load test that skipped the statements and said nothing would be a load test of a ledger
     # nobody closes.
     todo = [
         ("a posting, with the guard, at volume", "post_entry, 2 lines", post_one, 5),
-        ("the trial balance as of today", "every posted line ever", lambda: trial(today), 5),
-        ("the trial balance at mid-year", "every posted line to 30 June", lambda: trial(mid_year), 5),
-        ("one account's ledger for the year", "the drill-down behind a balance", ledger, 5),
+        (
+            "the trial balance as of today",
+            "the projection, one row per account per day",
+            lambda: trial(today),
+            5,
+        ),
+        ("the trial balance at mid-year", "the projection, bounded at 30 June", lambda: trial(mid_year), 5),
+        ("one account's ledger for the year", "its lines; the opening balance is projected", ledger, 5),
         ("the entry list, first page", "limit 50, offset 0", first_page, 5),
         ("the entry list, page 101", "limit 50, offset 5000", deep_page, 5),
         ("the balance sheet", "as of today, with its comparatives", statement, 3),
+        # The same report, computed the way it was computed before E29 — for the before/after, on this data.
+        (
+            "the trial balance from the lines (pre-E29)",
+            "the same rows, without the projection",
+            lambda: legacy_trial(today),
+            3,
+        ),
+        # And the witness: the check that the projection still agrees with those lines. It is O(book) by design, and
+        # its cost is the price of being able to prove the fast number rather than assert it.
+        ("the projection's verifier", "recompute from the lines and compare", verify, 3),
     ]
     rows: list[str] = []
     for name, what, fn, repeats in todo:
@@ -429,17 +485,31 @@ def measure_finance(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> 
     return rows
 
 
+#: The trial balance's SQL as it is written today (epic E29): the projection, not the lines.
+_ROLLUP_SQL = """
+    SELECT a.code, COALESCE(SUM(r.debit), 0), COALESCE(SUM(r.credit), 0)
+      FROM fin.account a
+      JOIN fin.account_rollup r ON r.account_id = a.id AND r.tenant_id = a.tenant_id
+     WHERE a.tenant_id = :tenant AND r.entry_date <= :as_of
+     GROUP BY a.code
+"""
+
+#: The same report before E29 — kept so the cost of isolation can be measured on a query that is large enough for the
+#: difference to mean something, and so the before/after has one witness that is not a paragraph of prose.
+_LEGACY_SQL = """
+    SELECT a.code, COALESCE(SUM(l.base_debit), 0), COALESCE(SUM(l.base_credit), 0)
+      FROM fin.account a
+      JOIN fin.journal_line l ON l.account_id = a.id
+      JOIN fin.journal_entry e ON e.id = l.entry_id
+     WHERE a.tenant_id = :tenant AND e.status IN ('POSTED', 'REVERSED')
+       AND e.entry_date <= :as_of
+     GROUP BY a.code
+"""
+
+
 def measure_rls(app: Engine, bulk_dsn: str, tenant_id: uuid.UUID) -> list[str]:
-    """The cost of isolation: the trial balance's own SQL, with the policy and without it."""
-    sql = """
-        SELECT a.code, COALESCE(SUM(l.base_debit), 0), COALESCE(SUM(l.base_credit), 0)
-          FROM fin.account a
-          JOIN fin.journal_line l ON l.account_id = a.id
-          JOIN fin.journal_entry e ON e.id = l.entry_id
-         WHERE a.tenant_id = :tenant AND e.status IN ('POSTED', 'REVERSED')
-           AND e.entry_date <= :as_of
-         GROUP BY a.code
-    """
+    """The cost of isolation, measured on both shapes of the trial balance."""
+    sql = _LEGACY_SQL
     params = {"tenant": str(tenant_id), "as_of": datetime.date.today()}
     with_policy = _timed(lambda: _as_tenant(app, tenant_id)(sql, params), repeats=5)
 
@@ -451,13 +521,26 @@ def measure_rls(app: Engine, bulk_dsn: str, tenant_id: uuid.UUID) -> list[str]:
 
     open_book = _timed(without, repeats=5)
     overhead = with_policy["median"] - open_book["median"]
+    # And the same question on the SQL the product now runs.
+    rollup_params = {"tenant": str(tenant_id), "as_of": datetime.date.today()}
+    rollup_policy = _timed(lambda: _as_tenant(app, tenant_id)(_ROLLUP_SQL, rollup_params), repeats=5)
+
+    def rollup_open() -> None:
+        with bypass.begin() as conn:
+            conn.execute(text(_ROLLUP_SQL), rollup_params).all()
+
+    rollup_plain = _timed(rollup_open, repeats=5)
+    rollup_overhead = rollup_policy["median"] - rollup_plain["median"]
     return [
-        f"| the trial balance's SQL, as `app_rw` (policy applied) | {with_policy['median']:.0f} ms median, "
-        f"{with_policy['p95']:.0f} ms p95 |",
-        f"| the same SQL as a superuser (policy bypassed) | {open_book['median']:.0f} ms median, "
-        f"{open_book['p95']:.0f} ms p95 |",
-        f"| **the cost of isolation here** | {overhead:+.0f} ms "
-        f"({overhead / max(open_book['median'], 0.001) * 100:+.0f}% of the unscoped query) |",
+        f"| the trial balance's SQL as it is written today (E29), `app_rw` | {rollup_policy['median']:.1f} ms |",
+        f"| the same, policy bypassed | {rollup_plain['median']:.1f} ms |",
+        f"| **the cost of isolation, today's query** | {rollup_overhead:+.1f} ms "
+        f"({rollup_overhead / max(rollup_plain['median'], 0.001) * 100:+.0f}%) |",
+        f"| the trial balance's SQL as it was written before E29 (the lines), `app_rw` | "
+        f"{with_policy['median']:.0f} ms median, {with_policy['p95']:.0f} ms p95 |",
+        f"| the same, policy bypassed | {open_book['median']:.0f} ms median, {open_book['p95']:.0f} ms p95 |",
+        f"| **the cost of isolation, the pre-E29 query** | {overhead:+.0f} ms "
+        f"({overhead / max(open_book['median'], 0.001) * 100:+.0f}%) |",
     ]
 
 
@@ -532,7 +615,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     app = _engine(str(settings.database_url))
     bulk = args.load_dsn or str(settings.database_url).replace("app_rw:app_rw@", "postgres@")
 
-    _print("# The ledger under load (epic E28, ADR-0037)\n")
+    _print("# The ledger under load (epics E28 and E29; ADR-0037, ADR-0038)\n")
     if args.command in {"run", "generate"}:
         tenant_id, entries = generate(bulk, app, entries=args.entries)
     else:

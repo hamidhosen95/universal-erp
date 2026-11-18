@@ -718,6 +718,12 @@ def trial_balance(
 
     `as_of` defaults to the **tenant's** business day (epic E20, ADR-0029): a report asked for without a
     date is a report about today where the tenant is, not where the server is.
+
+    Epic E29: the figures come from `fin.account_rollup`, the projection the database keeps as entries post
+    (ADR-0038). E28 measured the line-level version of this query at 1.8 s per million lines and found its plan
+    flipping between 0.6 s and 1.8 s on identical data; the projection is one row per account per day, which is
+    what a balance at a date actually needs. `fin.verify_account_rollup` is the witness that it still agrees
+    with the lines, and `GET /finance/controls/account-rollup` is how an operator asks.
     """
     with tenant_session(tenant_id) as session:
         as_of = as_of or tenant_business_date(session, tenant_id)
@@ -725,14 +731,12 @@ def trial_balance(
             text(
                 """
                 SELECT a.code, a.name, a.account_type, a.normal_side,
-                       COALESCE(SUM(l.base_debit), 0)  AS total_debit,
-                       COALESCE(SUM(l.base_credit), 0) AS total_credit
+                       COALESCE(SUM(r.debit), 0)  AS total_debit,
+                       COALESCE(SUM(r.credit), 0) AS total_credit
                   FROM fin.account a
-                  JOIN fin.journal_line l ON l.account_id = a.id
-                  JOIN fin.journal_entry e ON e.id = l.entry_id
+                  JOIN fin.account_rollup r ON r.account_id = a.id AND r.tenant_id = a.tenant_id
                  WHERE a.tenant_id = :tenant
-                   AND e.status IN ('POSTED', 'REVERSED')
-                   AND e.entry_date <= :as_of
+                   AND r.entry_date <= :as_of
                  GROUP BY a.code, a.name, a.account_type, a.normal_side
                  ORDER BY a.code
                 """
