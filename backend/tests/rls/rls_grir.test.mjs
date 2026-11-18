@@ -255,7 +255,7 @@ const tables = await db.query(
      from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname='prc' and c.relkind='r' order by c.relname`,
 );
-check('the declaration is the sixth procurement table', tables.rows.length === 6, tables.rows.map((r) => r.relname).join(','));
+check('the write-off is the seventh procurement table', tables.rows.length === 7, tables.rows.map((r) => r.relname).join(','));
 const control = tables.rows.find((r) => r.relname === 'control_account');
 check(
   'RLS is enabled and forced on the declaration, with exactly one policy',
@@ -288,6 +288,53 @@ check(
   'the runtime role may insert, update and delete a declaration so a guard can refuse it',
   ['SELECT', 'INSERT', 'UPDATE', 'DELETE'].every((p) => (grants.rows[0]?.privileges ?? '').includes(p)),
   grants.rows[0]?.privileges ?? '',
+);
+
+// ------------------------------------------------------------ 1b. the write-off table is history
+const writeOff = tables.rows.find((r) => r.relname === 'gr_ir_write_off');
+check(
+  'RLS is enabled and forced on the write-off, with exactly one policy',
+  writeOff?.relrowsecurity === true && writeOff?.relforcerowsecurity === true && Number(writeOff.policies) === 1,
+  JSON.stringify(writeOff),
+);
+
+await db.query("select set_config('app.tenant_id','',true)");
+await expectValue(
+  'without tenant context no write-off is visible',
+  'select count(*)::int as n from prc.gr_ir_write_off',
+  [],
+  (v) => v.n === 0,
+);
+
+const writeOffGrants = await db.query(
+  `select string_agg(privilege_type, ',' order by privilege_type) as privileges
+     from information_schema.role_table_grants
+    where grantee='app_rw' and table_schema='prc' and table_name='gr_ir_write_off'`,
+);
+check(
+  'the runtime role may read and insert a write-off and nothing else',
+  writeOffGrants.rows[0]?.privileges === 'INSERT,SELECT',
+  writeOffGrants.rows[0]?.privileges ?? '',
+);
+
+const writeOffTriggers = await db.query(
+  `select string_agg(tgname, ',' order by tgname) as names
+     from pg_trigger where tgrelid='prc.gr_ir_write_off'::regclass and not tgisinternal`,
+);
+check(
+  'three triggers: the guard, the deferred proof and the immutability one',
+  writeOffTriggers.rows[0]?.names ===
+    'trg_gr_ir_write_off_guard,trg_gr_ir_write_off_immutable,trg_gr_ir_write_off_proof,trg_gr_ir_write_off_truncate',
+  writeOffTriggers.rows[0]?.names ?? '',
+);
+
+const deferred = await db.query(
+  `select tgdeferrable, tginitdeferred from pg_trigger where tgname='trg_gr_ir_write_off_proof'`,
+);
+check(
+  'the proof of the journal runs at commit, when the entry it names has been posted',
+  deferred.rows[0]?.tgdeferrable === true && deferred.rows[0]?.tginitdeferred === true,
+  JSON.stringify(deferred.rows[0]),
 );
 
 // ------------------------------------------------------------ 2. the declaration is guarded

@@ -56,6 +56,7 @@ def _line(**overrides: Any) -> OpenLine:
         "description": "Steel rod",
         "received": D("100"),
         "billed": D("0"),
+        "written_off": D("0"),
         "outstanding": D("100"),
         "unit_price": D("120"),
         "value": D("12000"),
@@ -98,6 +99,8 @@ def test_the_four_routes_are_the_ones_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir", "PUT"),
         ("/api/v1/procurement/gr-ir/open", "GET"),
         ("/api/v1/procurement/gr-ir/reconciliation", "GET"),
+        ("/api/v1/procurement/gr-ir/write-offs", "GET"),
+        ("/api/v1/procurement/gr-ir/write-offs", "POST"),
     }
 
 
@@ -282,3 +285,150 @@ def test_strict_mode_refuses_a_disagreement_with_its_own_code(api: TestClient, m
     assert response.json()["code"] == "PROC-GRIR-MISMATCH"
     # And without the flag the same numbers are a report, not a refusal.
     assert api.get("/api/v1/procurement/gr-ir/reconciliation").status_code == 200
+
+
+# ------------------------------------------------------------------ releasing an accrual (epic E24)
+def test_writing_off_is_the_fifth_route_and_is_human_only() -> None:
+    paths = create_app().openapi()["paths"]
+    operations = {
+        (path, method.upper())
+        for path, item in paths.items()
+        if path.startswith("/api/v1/procurement/gr-ir")
+        for method in item
+    }
+    assert ("/api/v1/procurement/gr-ir/write-offs", "POST") in operations
+    assert ("/api/v1/procurement/gr-ir/write-offs", "GET") in operations
+    # Releasing a liability the business owes is a decision about the balance sheet (ADR-0008, ADR-0033).
+    assert Permission.GRIR_WRITE_OFF in HUMAN_ONLY
+    assert Permission.SETTINGS_READ not in HUMAN_ONLY
+
+
+def _write_off_read(**overrides: Any) -> grir.WriteOff:
+    data: dict[str, Any] = {
+        "id": uuid.uuid4(),
+        "order_no": "PO-1",
+        "line_no": 1,
+        "quantity": D("20"),
+        "unit_price": D("120"),
+        "amount": D("2400"),
+        "written_off_on": datetime.date(2026, 11, 20),
+        "reason": "the supplier waived the balance",
+        "entry_id": uuid.uuid4(),
+    }
+    data.update(overrides)
+    return grir.WriteOff(**data)
+
+
+def test_an_ai_may_not_release_an_accrual(api: TestClient, monkeypatch, as_principal) -> None:  # type: ignore[no-untyped-def]
+    ai = principal(actor_type="AI", tenant_id=TENANT)
+    assert Permission.GRIR_WRITE_OFF not in ai.permissions
+    called: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+        called["yes"] = True
+        return _write_off_read()
+
+    monkeypatch.setattr(grir, "write_off", fake)
+    response = as_principal(ai).post(
+        "/api/v1/procurement/gr-ir/write-offs",
+        json={"order_no": "PO-1", "line_no": 1, "quantity": "20", "reason": "never invoiced"},
+    )
+    assert response.status_code == 403
+    assert "yes" not in called
+
+
+def test_a_write_off_is_created_with_201_and_its_journal(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    seen: dict[str, Any] = {}
+
+    def fake(tenant_id, *, order_no, line_no, quantity, written_off_on, reason, actor, correlation_id=None):  # type: ignore[no-untyped-def]
+        seen.update(
+            order_no=order_no,
+            line_no=line_no,
+            quantity=quantity,
+            on=written_off_on,
+            reason=reason,
+        )
+        return _write_off_read(quantity=quantity, written_off_on=written_off_on)
+
+    monkeypatch.setattr(grir, "write_off", fake)
+    response = api.post(
+        "/api/v1/procurement/gr-ir/write-offs",
+        json={
+            "order_no": "PO-1",
+            "line_no": 1,
+            "quantity": "20",
+            "written_off_on": "2026-11-20",
+            "reason": "the supplier waived the balance",
+        },
+    )
+    assert response.status_code == 201
+    body = response.json()
+    assert body["amount"] == "2400"
+    assert body["written_off_on"] == "2026-11-20"
+    assert body["entry_id"]
+    assert seen["quantity"] == D("20")
+    assert seen["reason"] == "the supplier waived the balance"
+
+
+def test_a_write_off_without_a_date_uses_the_tenant_business_day(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Epic E20 / ADR-0029: a date the product invents is the tenant's, not the server's."""
+    monkeypatch.setattr(grir, "cutoff_for", lambda tenant_id, as_of=None: datetime.date(2026, 12, 1))
+    seen: dict[str, Any] = {}
+
+    def fake(tenant_id, *, order_no, line_no, quantity, written_off_on, reason, actor, correlation_id=None):  # type: ignore[no-untyped-def]
+        seen["on"] = written_off_on
+        return _write_off_read(written_off_on=written_off_on)
+
+    monkeypatch.setattr(grir, "write_off", fake)
+    response = api.post(
+        "/api/v1/procurement/gr-ir/write-offs",
+        json={"order_no": "PO-1", "line_no": 1, "quantity": "20", "reason": "never invoiced"},
+    )
+    assert response.status_code == 201
+    assert seen["on"] == datetime.date(2026, 12, 1)
+
+
+def test_too_short_a_reason_is_refused_before_the_service_runs(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    called: dict[str, Any] = {}
+
+    def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+        called["yes"] = True
+        return _write_off_read()
+
+    monkeypatch.setattr(grir, "write_off", fake)
+    response = api.post(
+        "/api/v1/procurement/gr-ir/write-offs",
+        json={"order_no": "PO-1", "line_no": 1, "quantity": "20", "reason": "oops"},
+    )
+    assert response.status_code == 422
+    assert "yes" not in called
+
+
+def test_releasing_more_than_is_accrued_is_a_409_with_the_code(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    def fake(*args: Any, **kwargs: Any) -> grir.WriteOff:
+        raise AppError(
+            ErrorCode.PROC_GRIR_WRITE_OFF_OVER,
+            "120.0000 units exceed the 100.0000 still accrued on order line 1",
+        )
+
+    monkeypatch.setattr(grir, "write_off", fake)
+    response = api.post(
+        "/api/v1/procurement/gr-ir/write-offs",
+        json={
+            "order_no": "PO-1",
+            "line_no": 1,
+            "quantity": "120",
+            "written_off_on": "2026-11-20",
+            "reason": "never invoiced",
+        },
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "PROC-GRIR-WRITE-OFF-OVER"
+
+
+def test_the_write_offs_can_be_read_back(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr(grir, "write_off_list", lambda tenant_id: [_write_off_read()])
+    body = api.get("/api/v1/procurement/gr-ir/write-offs").json()
+    assert len(body) == 1
+    assert body[0]["order_no"] == "PO-1"
+    assert body[0]["reason"] == "the supplier waived the balance"

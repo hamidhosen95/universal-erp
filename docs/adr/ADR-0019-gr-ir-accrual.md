@@ -89,7 +89,9 @@ accrual entry itself is refused by the leg proof, deliberately.
 general. Stock, valuation, landed cost, FX revaluation, tolerances and an amendment path all remain
 out of scope, and an accrual that will never reverse (a supplier who never invoices) is **reported**
 in the open schedule for as long as it stands rather than written off: that is **D-60**, and writing
-it off is a decision nobody has made.
+it off is a decision nobody has made. *[E24, 18 November 2026: the decision has now been made — see
+**ADR-0033**. The default described here is still the default; the write-off is a deliberate, dated, named
+act, and this paragraph stands as the record of what E09 chose not to build.]*
 
 **What changes for the ledger.** `fin.journal_entry` gains an `AFTER UPDATE` trigger from the `prc`
 schema — the first time procurement guards a finance table other than `fin.ap_document` (E08). It

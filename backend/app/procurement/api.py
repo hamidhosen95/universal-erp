@@ -20,6 +20,8 @@ from app.platform.identity.principal import Principal
 from app.procurement import grir, service
 from app.procurement.schemas import (
     GrirDeclareIn,
+    GrirWriteOffCreate,
+    GrirWriteOffRead,
     GrirOpenRead,
     GrirReconciliationRead,
     GrirSettingsRead,
@@ -305,6 +307,7 @@ def gr_ir_open(
                 description=line.description,
                 received=line.received,
                 billed=line.billed,
+                written_off=line.written_off,
                 outstanding=line.outstanding,
                 unit_price=line.unit_price,
                 value=line.value,
@@ -312,6 +315,63 @@ def gr_ir_open(
             )
             for line in lines
         ],
+    )
+
+
+@router.post(
+    "/procurement/gr-ir/write-offs",
+    response_model=GrirWriteOffRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Release an accrual that will never be invoiced (a human's decision, on the record)",
+)
+def write_off_gr_ir(
+    cmd: GrirWriteOffCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.GRIR_WRITE_OFF))],
+) -> GrirWriteOffRead:
+    """Defect D-60. The accrual is reversed where it was made — DR GR/IR, CR the order line's account.
+
+    The date defaults to the tenant's business day (epic E20, ADR-0029): a date the product invents is the
+    tenant's, and a date the caller supplies is used exactly as supplied.
+    """
+    assert principal.tenant_id is not None
+    on = cmd.written_off_on or grir.cutoff_for(principal.tenant_id)
+    released = grir.write_off(
+        principal.tenant_id,
+        order_no=cmd.order_no,
+        line_no=cmd.line_no,
+        quantity=cmd.quantity,
+        written_off_on=on,
+        reason=cmd.reason,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    return _write_off_read(released)
+
+
+@router.get(
+    "/procurement/gr-ir/write-offs",
+    response_model=list[GrirWriteOffRead],
+    summary="Every accrual this tenant has released, newest first",
+)
+def list_gr_ir_write_offs(
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_READ))],
+) -> list[GrirWriteOffRead]:
+    assert principal.tenant_id is not None
+    return [_write_off_read(row) for row in grir.write_off_list(principal.tenant_id)]
+
+
+def _write_off_read(row: grir.WriteOff) -> GrirWriteOffRead:
+    return GrirWriteOffRead(
+        id=row.id,
+        order_no=row.order_no,
+        line_no=row.line_no,
+        quantity=row.quantity,
+        unit_price=row.unit_price,
+        amount=row.amount,
+        written_off_on=row.written_off_on,
+        reason=row.reason,
+        entry_id=row.entry_id,
     )
 
 

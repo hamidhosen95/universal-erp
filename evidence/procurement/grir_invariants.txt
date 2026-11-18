@@ -1,15 +1,20 @@
 # applied canonical DDL from backend/sql
 # engine: PostgreSQL 18.6 (PGlite 0.5.16)
 
-PASS  the declaration is the sixth procurement table  [control_account,goods_receipt,goods_receipt_line,invoice_match,purchase_order,purchase_order_line]
+PASS  the write-off is the seventh procurement table  [control_account,goods_receipt,goods_receipt_line,gr_ir_write_off,invoice_match,purchase_order,purchase_order_line]
 PASS  RLS is enabled and forced on the declaration, with exactly one policy  [{"relname":"control_account","relrowsecurity":true,"relforcerowsecurity":true,"policies":1}]
 PASS  without tenant context no declaration is visible  [{"n":0}]
 PASS  a receipt carries the entry that accrued it  [{"n":1}]
 PASS  the runtime role may insert, update and delete a declaration so a guard can refuse it  [DELETE,INSERT,SELECT,UPDATE]
+PASS  RLS is enabled and forced on the write-off, with exactly one policy  [{"relname":"gr_ir_write_off","relrowsecurity":true,"relforcerowsecurity":true,"policies":1}]
+PASS  without tenant context no write-off is visible  [{"n":0}]
+PASS  the runtime role may read and insert a write-off and nothing else  [INSERT,SELECT]
+PASS  three triggers: the guard, the deferred proof and the immutability one  [trg_gr_ir_write_off_guard,trg_gr_ir_write_off_immutable,trg_gr_ir_write_off_proof,trg_gr_ir_write_off_truncate]
+PASS  the proof of the journal runs at commit, when the entry it names has been posted  [{"tgdeferrable":true,"tginitdeferred":true}]
 PASS  declaring an expense account is refused  [PROC-GRIR-ACCOUNT-INVALID: a GR/IR account must be a LIABILITY account, not EXPENSE]
 PASS  declaring the supplier control account is refused  [PROC-GRIR-ACCOUNT-INVALID: the supplier control account is where bills are posted, not where the dock is accrued]
-PASS  a declaration names the account and the person  [{"account_id":"0f56f176-faef-4723-808d-34e39cb79633","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
-PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-166110761 carries an accrual, but no GR/IR account is declared]
+PASS  a declaration names the account and the person  [{"account_id":"f868c91d-df5a-4e80-a790-d060b598106b","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
+PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-824531258 carries an accrual, but no GR/IR account is declared]
 PASS  an undeclared tenant still records deliveries, unaccrued
 PASS  a declared tenant cannot record a receipt that carries no accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-A-0 is not accrued; a tenant that declares a GR/IR account accrues every receipt]
 PASS  a declared tenant accrues a receipt that carries its entry  [0->1]

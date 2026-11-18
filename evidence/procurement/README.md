@@ -20,7 +20,7 @@ Raw output of the procurement checks, captured by
 
 | File | Produced by | What it proves |
 |---|---|---|
-| `grir_invariants.txt` | `backend/tests/rls/rls_grir.test.mjs` | 19 checks: the declaration is the sixth `prc` table, RLS-forced with one policy and no rows without tenant context; its five refusals (not a liability, the supplier control account, a re-point that still holds value, a withdrawal that still holds value, a declaration made after un-accrued deliveries); the pairing invariant in **both** directions; the leg recomputed from a receipt, from a bill's match rows, and refused for a hand-written journal; the four guards present by name |
+| `grir_invariants.txt` | `backend/tests/rls/rls_grir.test.mjs` | 24 checks: the declaration is the sixth `prc` table and the write-off the seventh, both RLS-forced with one policy and no rows without tenant context; the write-off is `SELECT, INSERT` for the runtime role and carries four triggers, the journal proof among them deferred to commit; its five refusals (not a liability, the supplier control account, a re-point that still holds value, a withdrawal that still holds value, a declaration made after un-accrued deliveries); the pairing invariant in **both** directions; the leg recomputed from a receipt, from a bill's match rows, and refused for a hand-written journal; the four guards present by name |
 | `grir_control.txt` | `backend/tests/rls/rls_grir_control.test.mjs` | 13 checks: two tenants, the same delivery, **an undeclared tenant posts no accrual and a declared one posts exactly one** — then each of the four guards dropped inside a transaction, the same statement accepted, rolled back, so the refusal is attributed to that object and to nothing else |
 
 The negative controls are the point: a guard that is never shown failing is a guard nobody has
@@ -37,3 +37,11 @@ it, which is stated where it happens).
 The figures in that file are arithmetic done by hand from the documents and written into the test as
 literals; nothing is read back from the service under test. `docs/reviews/EPIC_E10.md` §2 is the same
 month on one page, so a reader can check the test against the plan.
+
+## E24 — releasing an accrual that will never reverse (D-60)
+
+| File | Produced by | What it proves |
+|---|---|---|
+| `grir_write_off.txt` | `tests/integration/test_grir_write_off.py` on real PostgreSQL 16.2 | 18 tests on a book that delivered 100 × 120.00 and accrued 12,000: the release reads in the ledger as `2100` DR 12,000 / `5000` CR 12,000 and leaves both at 0 with the bank untouched; the schedule drops to 0 and still **agrees** with the ledger (`difference 0`, `0 open line(s)`); `GRIR_RECONCILED` PASSES and the month closes; a partial release of 20 leaves 9,600 accrued and prints `written_off 20 / outstanding 80`; a schedule as at the 10th is unmoved by a release dated the 20th; over-release (including a *backdated* one after a full release), a short reason, an undeclared tenant, a closed month, a borrowed journal, another tenant's order, and `UPDATE`/`DELETE`/`TRUNCATE` — each refused with its code, the accrual untouched — and, last, that `received_quantity` is still 100 when it is over: the delivery is not denied |
+| `grir_write_off_before_e24.txt` | the same file against `54f0401` | **18 of 18 fail**: there is no `prc.gr_ir_write_off`, no `grir.write_off`, and no route. The defect is an absent verb, so the before-state has nothing to call |
+| `grir_invariants.txt` | `backend/tests/rls/rls_grir.test.mjs` | five new checks: the write-off is the seventh `prc` table, RLS enabled **and forced** with exactly one policy, no rows without tenant context, the runtime role holds `INSERT,SELECT` and nothing else, four triggers by name, and the journal proof is `DEFERRABLE INITIALLY DEFERRED` |

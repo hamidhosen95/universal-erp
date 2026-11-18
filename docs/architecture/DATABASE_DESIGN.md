@@ -560,9 +560,20 @@ without touching the original entry. The comparison tolerance is `0.00005` on ea
 of magnitude below the smallest postable unit and far above `numeric` round-off, so a legitimate flow
 never trips it and a one-cent error always does.
 
+**Writing an accrual off (epic E24, ADR-0033).** `prc.gr_ir_write_off` is the verb E09 deliberately left
+out (**D-60**): one row per release — order line, quantity, the order's `unit_price`, amount, the day, an
+8–500 character reason, the journal that carries it, who decided — and a posted entry that **reverses the
+accrual where it was made** (`DR` the declared account, `CR` the line's own account). `assert_gr_ir_write_off_valid()`
+runs twice, immediately for the row's own arithmetic and at commit (deferrable) for the journal, and
+`prc.gr_ir_expected()` counts a write-off as a third kind of document so `assert_grir_leg()` still refuses
+any other posting into the account. The row is append-only (`SELECT, INSERT` for `app_rw`, refusals on
+`UPDATE`/`DELETE`/`TRUNCATE`), and `prc.gr_ir_written_off(line, as_of)` subtracts it from the schedule at
+the date the schedule names.
+
 **What is deliberately absent.** No stock, no valuation, no landed cost, no FX revaluation of the
-accrual, no tolerance, no amendment path, no write-off (**D-60**: an accrual that will never reverse
-is reported, in the open schedule, indefinitely), and no retroactive backfill (**D-61**).
+accrual, no tolerance, no amendment path, no *undo* of a write-off (**D-92**: the row is immutable and the
+entry may not be reversed — a restore is the named follow-up), no approval threshold on a release
+(**D-93**), and no retroactive backfill (**D-61**).
 
 
 ## 5. Platform tables (abridged)

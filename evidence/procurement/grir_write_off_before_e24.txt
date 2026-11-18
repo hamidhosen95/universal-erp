@@ -1,0 +1,608 @@
+# the same eighteen tests, run against the commit before E24 (54f0401)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## code under test
+54f0401
+Merge pull request #29 from hamidhosen95/arena/9eb87c56-universal-erp
+
+FFFFFFFFFFFFFFFFFF                                                       [100%]
+=================================== FAILURES ===================================
+__________ test_a_write_off_reverses_the_accrual_on_the_same_accounts __________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-a969-7d4d-b497-18ad9fccdec0'), user_id=UUID('01a1ed2a-a9ed-7be7-aec8-a41a...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-a969-7d4d-b497-18ad9fccdec0')}
+
+    def test_a_write_off_reverses_the_accrual_on_the_same_accounts(delivered) -> None:
+        """DR 2100 / CR 5000 for 12,000 — the accrual undone, not income earned."""
+        books = delivered
+        assert _ledger(books) == D("-12000")  # the accrual is a credit
+    
+>       released = _write_off(books)
+
+tests/integration/test_grir_write_off.py:114: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-a969-7d4d-b497-18ad9fccdec0'), user_id=UUID('01a1ed2a-a9ed-7be7-aec8-a41a...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-a969-7d4d-b497-18ad9fccdec0')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+___________ test_the_schedule_and_the_ledger_still_agree_afterwards ____________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-ab3a-7fd7-b87d-60845c636313'), user_id=UUID('01a1ed2a-ab8d-7af8-9f49-a06d...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ab3a-7fd7-b87d-60845c636313')}
+
+    def test_the_schedule_and_the_ledger_still_agree_afterwards(delivered) -> None:
+        """Both halves moved: 12,000 released is 12,000 less accrued and 12,000 less owed."""
+        books = delivered
+        before = grir.reconcile(books["tenant"], as_of=NOV_20)
+        assert before.schedule_value == D("12000")
+        assert before.ledger_balance == D("-12000")
+        assert before.agrees is True
+    
+>       _write_off(books)
+
+tests/integration/test_grir_write_off.py:149: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-ab3a-7fd7-b87d-60845c636313'), user_id=UUID('01a1ed2a-ab8d-7af8-9f49-a06d...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ab3a-7fd7-b87d-60845c636313')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+_______________ test_a_partial_write_off_leaves_the_rest_accrued _______________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-ac40-7bd2-b43f-f08064d5c37b'), user_id=UUID('01a1ed2a-ac97-7ae6-8e4c-e78d...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ac40-7bd2-b43f-f08064d5c37b')}
+
+    def test_a_partial_write_off_leaves_the_rest_accrued(delivered) -> None:
+        """20 of 100 units released: 2,400 off the schedule and off the liability, 9,600 still owed."""
+        books = delivered
+>       released = _write_off(books, quantity="20")
+
+tests/integration/test_grir_write_off.py:162: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-ac40-7bd2-b43f-f08064d5c37b'), user_id=UUID('01a1ed2a-ac97-7ae6-8e4c-e78d...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ac40-7bd2-b43f-f08064d5c37b')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+________ test_the_write_off_is_dated_so_a_later_schedule_still_sees_it _________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-ad4b-7349-bfea-e98c9a7775b0'), user_id=UUID('01a1ed2a-ad98-76cf-a7fd-5cb8...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ad4b-7349-bfea-e98c9a7775b0')}
+
+    def test_the_write_off_is_dated_so_a_later_schedule_still_sees_it(delivered) -> None:
+        """A schedule as at the 10th does not know about a release on the 20th — the E22 rule, on the schedule."""
+        books = delivered
+>       _write_off(books, quantity="100", on=NOV_20)
+
+tests/integration/test_grir_write_off.py:182: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-ad4b-7349-bfea-e98c9a7775b0'), user_id=UUID('01a1ed2a-ad98-76cf-a7fd-5cb8...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ad4b-7349-bfea-e98c9a7775b0')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+______________ test_the_close_still_reconciles_after_a_write_off _______________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-ae4f-7066-a066-2be3030e2645'), user_id=UUID('01a1ed2a-aeb8-7a98-9303-c63b...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ae4f-7066-a066-2be3030e2645')}
+
+    def test_the_close_still_reconciles_after_a_write_off(delivered) -> None:  # type: ignore[no-untyped-def]
+        """The point of the whole epic: release the balance and keep the control."""
+        books = delivered
+>       _write_off(books)
+
+tests/integration/test_grir_write_off.py:191: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-ae4f-7066-a066-2be3030e2645'), user_id=UUID('01a1ed2a-aeb8-7a98-9303-c63b...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ae4f-7066-a066-2be3030e2645')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+___________________ test_more_than_is_outstanding_is_refused ___________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-af70-7c5e-b365-0d7a4fedb8cc'), user_id=UUID('01a1ed2a-afca-7dd8-9e17-0f86...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-af70-7c5e-b365-0d7a4fedb8cc')}
+
+    def test_more_than_is_outstanding_is_refused(delivered) -> None:
+        """120 units were never received as 120 — the write-off cannot release a liability that is not there."""
+        books = delivered
+        with pytest.raises(AppError) as refused:
+>           _write_off(books, quantity="120")
+
+tests/integration/test_grir_write_off.py:226: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-af70-7c5e-b365-0d7a4fedb8cc'), user_id=UUID('01a1ed2a-afca-7dd8-9e17-0f86...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-af70-7c5e-b365-0d7a4fedb8cc')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+_________________ test_the_same_units_cannot_be_released_twice _________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-b074-773f-bb0f-783cc111a5e5'), user_id=UUID('01a1ed2a-b0ca-79a7-9ad4-1be3...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b074-773f-bb0f-783cc111a5e5')}
+
+    def test_the_same_units_cannot_be_released_twice(delivered) -> None:
+        """Two write-offs of 60 are fine; the third is not, and the second of a pair of 100 is refused."""
+        books = delivered
+>       _write_off(books, quantity="60")
+
+tests/integration/test_grir_write_off.py:235: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b074-773f-bb0f-783cc111a5e5'), user_id=UUID('01a1ed2a-b0ca-79a7-9ad4-1be3...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b074-773f-bb0f-783cc111a5e5')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+_ test_a_backdated_write_off_cannot_release_units_a_later_one_already_released _
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-b173-727e-aae2-4889d8092a71'), user_id=UUID('01a1ed2a-b1c0-725b-9e97-86cc...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b173-727e-aae2-4889d8092a71')}
+
+    def test_a_backdated_write_off_cannot_release_units_a_later_one_already_released(delivered) -> None:
+        """The guard counts everything ever released, not only what is dated before the row being inserted."""
+        books = delivered
+>       _write_off(books, quantity="100", on=NOV_20)
+
+tests/integration/test_grir_write_off.py:245: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b173-727e-aae2-4889d8092a71'), user_id=UUID('01a1ed2a-b1c0-725b-9e97-86cc...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b173-727e-aae2-4889d8092a71')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+_______________________ test_a_write_off_needs_a_reason ________________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-b2c4-7252-a514-1e9910f2864d'), user_id=UUID('01a1ed2a-b312-7003-ac0b-c6ce...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b2c4-7252-a514-1e9910f2864d')}
+
+    def test_a_write_off_needs_a_reason(delivered) -> None:
+        """Eight characters is the cheap half of 'a decision, not a disappearance'."""
+        books = delivered
+        with pytest.raises(AppError) as refused:
+>           _write_off(books, reason="oops")
+
+tests/integration/test_grir_write_off.py:255: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b2c4-7252-a514-1e9910f2864d'), user_id=UUID('01a1ed2a-b312-7003-ac0b-c6ce...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b2c4-7252-a514-1e9910f2864d')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+_____________ test_nothing_can_be_released_when_nothing_is_accrued _____________
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b3be-791c-81cf-2147302fff13'), user_id=UUID('01a1ed2a-b415-7a27-b2d0-1ebd...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b3be-791c-81cf-2147302fff13')}
+
+    def test_nothing_can_be_released_when_nothing_is_accrued(books) -> None:  # type: ignore[no-untyped-def]
+        """An undeclared account accrues nothing, so there is no liability to cancel."""
+        order(books, approve=True)
+        receipt(books, actor=books["keeper"])
+        with pytest.raises(AppError) as refused:
+>           _write_off(books)
+
+tests/integration/test_grir_write_off.py:265: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b3be-791c-81cf-2147302fff13'), user_id=UUID('01a1ed2a-b415-7a27-b2d0-1ebd...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b3be-791c-81cf-2147302fff13')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+_______________ test_a_write_off_into_a_closed_month_is_refused ________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-b4c3-7116-a2f3-bbf4502f2a7f'), user_id=UUID('01a1ed2a-b521-7717-ba14-0f22...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b4c3-7116-a2f3-bbf4502f2a7f')}
+
+    def test_a_write_off_into_a_closed_month_is_refused(delivered) -> None:  # type: ignore[no-untyped-def]
+        """It is a posting, so the period lock applies to it exactly as it applies to any other entry."""
+        books = delivered
+        period = next(p for p in fin.list_periods(books["tenant"]) if p.code == "2026-11")
+        reporting.bootstrap_sections(books["tenant"], actor=books["actor"])
+        for account_code, section_code in (
+            ("2000", "BS-LIABILITY-CURRENT"),
+            ("2100", "BS-LIABILITY-CURRENT"),
+            ("5000", "PL-EXPENSE"),
+            ("1010", "BS-ASSET-CURRENT"),
+            ("1200", "BS-ASSET-CURRENT"),
+            ("1500", "BS-ASSET-CURRENT"),
+            ("4000", "PL-INCOME"),
+        ):
+            reporting.set_mapping(
+                books["tenant"],
+                MappingSet(account_code=account_code, section_code=section_code),
+                actor=books["actor"],
+            )
+        reporting.run_close(books["tenant"], period.id, actor=books["actor"])
+    
+        with pytest.raises(AppError) as refused:
+>           _write_off(books, on=NOV_25)
+
+tests/integration/test_grir_write_off.py:291: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b4c3-7116-a2f3-bbf4502f2a7f'), user_id=UUID('01a1ed2a-b521-7717-ba14-0f22...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b4c3-7116-a2f3-bbf4502f2a7f')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+_____ test_the_database_refuses_a_journal_whose_legs_do_not_prove_the_row ______
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-b625-7634-9962-e59544fdfd8d'), user_id=UUID('01a1ed2a-b66c-77f8-bf4d-253b...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b625-7634-9962-e59544fdfd8d')}
+
+    def test_the_database_refuses_a_journal_whose_legs_do_not_prove_the_row(delivered) -> None:
+        """The service is bypassed and the row claims a reversal the journal does not carry.
+    
+        This is the guard doing the work `prc.assert_grir_leg` does for the accrual: the movement is recomputed
+        from the journal, so a wrong entry is a refusal rather than a wrong balance.
+        """
+        books = delivered
+        with tenant_session(books["tenant"]) as session:
+            line_id, account_id = session.execute(
+                text(
+                    """
+                    SELECT l.id, l.account_id
+                      FROM prc.purchase_order_line l
+                      JOIN prc.purchase_order o ON o.id = l.order_id
+                     WHERE l.tenant_id = :t AND o.order_no = 'PO-1' AND l.line_no = 1
+                    """
+                ),
+                {"t": str(books["tenant"])},
+            ).one()
+            # A real, posted entry — but one that moves nothing through 2100 (the accrual's own entry, reversed
+            # in direction is not what this row claims).
+            posted_entry = session.execute(
+                text(
+                    """
+                    SELECT e.id FROM fin.journal_entry e
+                     WHERE e.tenant_id = :t AND e.source_type = 'PRC_RECEIPT'
+                     LIMIT 1
+                    """
+                ),
+                {"t": str(books["tenant"])},
+            ).scalar_one()
+    
+            with pytest.raises(DBAPIError) as refused:
+                session.execute(
+                    text(
+                        """
+                        INSERT INTO prc.gr_ir_write_off (
+                            id, tenant_id, order_line_id, quantity, unit_price, amount,
+                            written_off_on, reason, entry_id, created_by
+                        ) VALUES (
+                            gen_random_uuid(), :t, :line, 100, 120, 12000,
+                            :on, 'never invoiced', :entry, :by
+                        )
+                        """
+                    ),
+                    {
+                        "t": str(books["tenant"]),
+                        "line": str(line_id),
+                        "on": NOV_20,
+                        "entry": str(posted_entry),
+                        "by": str(books["actor"].user_id),
+                    },
+                )
+>       assert "PROC-GRIR-WRITE-OFF-INVALID" in str(refused.value)
+E       assert 'PROC-GRIR-WRITE-OFF-INVALID' in '(psycopg.errors.UndefinedTable) relation "prc.gr_ir_write_off" does not exist\nLINE 2:                     INSERT INT...63\', \'by\': \'01a1ed2a-b66c-77f8-bf4d-253bb625047f\'}]\n(Background on this error at: https://sqlalche.me/e/20/f405)'
+E        +  where '(psycopg.errors.UndefinedTable) relation "prc.gr_ir_write_off" does not exist\nLINE 2:                     INSERT INT...63\', \'by\': \'01a1ed2a-b66c-77f8-bf4d-253bb625047f\'}]\n(Background on this error at: https://sqlalche.me/e/20/f405)' = str(ProgrammingError('(psycopg.errors.UndefinedTable) relation "prc.gr_ir_write_off" does not exist\nLINE 2:                     INSERT INTO prc.gr_ir_write_off (\n                                        ^'))
+E        +    where ProgrammingError('(psycopg.errors.UndefinedTable) relation "prc.gr_ir_write_off" does not exist\nLINE 2:                     INSERT INTO prc.gr_ir_write_off (\n                                        ^') = <ExceptionInfo ProgrammingError('(psycopg.errors.UndefinedTable) relation "prc.gr_ir_write_off" does not exist\nLINE 2:                     INSERT INTO prc.gr_ir_write_off (\n                                        ^') tblen=12>.value
+
+tests/integration/test_grir_write_off.py:350: AssertionError
+_____________ test_app_rw_cannot_even_reach_an_update_or_a_delete ______________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-b716-755e-a13e-167d7a3d62d1'), user_id=UUID('01a1ed2a-b75e-7db1-895f-e456...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b716-755e-a13e-167d7a3d62d1')}
+
+    def test_app_rw_cannot_even_reach_an_update_or_a_delete(delivered) -> None:
+        """The first line of defence is the grant: `SELECT, INSERT` and nothing else — a history table with no
+        write path has nothing to guard against a careless `UPDATE`."""
+        books = delivered
+>       released = _write_off(books)
+
+tests/integration/test_grir_write_off.py:358: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b716-755e-a13e-167d7a3d62d1'), user_id=UUID('01a1ed2a-b75e-7db1-895f-e456...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b716-755e-a13e-167d7a3d62d1')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+______ test_the_trigger_refuses_an_update_and_a_delete_even_with_a_grant _______
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-b800-723a-921e-9789bb4ddac0'), user_id=UUID('01a1ed2a-b848-7814-8be9-620b...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b800-723a-921e-9789bb4ddac0')}
+live_admin_url = 'postgresql+psycopg://postgres@127.0.0.1:55432/erp_before'
+
+    def test_the_trigger_refuses_an_update_and_a_delete_even_with_a_grant(delivered, live_admin_url) -> None:
+        """And the second line is the trigger, proved by a session that *has* the grant.
+    
+        Read as a database owner, `app_rw`'s privileges are irrelevant: the sentence has to come from the table
+        itself, or a future grant would silently make a write-off editable.
+        """
+        from sqlalchemy import create_engine
+    
+        books = delivered
+>       released = _write_off(books)
+
+tests/integration/test_grir_write_off.py:384: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b800-723a-921e-9789bb4ddac0'), user_id=UUID('01a1ed2a-b848-7814-8be9-620b...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b800-723a-921e-9789bb4ddac0')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+___________ test_the_write_off_is_listed_with_its_reason_and_journal ___________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-b8ea-7a52-8d36-89d068847ac4'), user_id=UUID('01a1ed2a-b93b-79b8-9628-309c...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b8ea-7a52-8d36-89d068847ac4')}
+
+    def test_the_write_off_is_listed_with_its_reason_and_journal(delivered) -> None:
+        books = delivered
+>       released = _write_off(books, quantity="25", reason="the supplier waived the balance")
+
+tests/integration/test_grir_write_off.py:405: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-b8ea-7a52-8d36-89d068847ac4'), user_id=UUID('01a1ed2a-b93b-79b8-9628-309c...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-b8ea-7a52-8d36-89d068847ac4')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+________________________ test_the_write_off_is_audited _________________________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-ba47-74ba-b155-7a99f9f258c2'), user_id=UUID('01a1ed2a-ba8f-7ebc-9eed-18cc...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ba47-74ba-b155-7a99f9f258c2')}
+
+    def test_the_write_off_is_audited(delivered) -> None:
+        books = delivered
+>       released = _write_off(books)
+
+tests/integration/test_grir_write_off.py:417: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-ba47-74ba-b155-7a99f9f258c2'), user_id=UUID('01a1ed2a-ba8f-7ebc-9eed-18cc...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-ba47-74ba-b155-7a99f9f258c2')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+____________ test_another_tenant_cannot_release_this_one_s_accrual _____________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-bb34-7a4f-aae4-b97d3aef2743'), user_id=UUID('01a1ed2a-bb7f-7ec6-9031-a734...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-bb34-7a4f-aae4-b97d3aef2743')}
+app_settings = Settings(env='test', api_prefix='/api/v1', database_url=PostgresDsn('postgresql+psycopg://app_rw:app_rw@127.0.0.1:5543...mtp_password=None, smtp_starttls=True, smtp_timeout_seconds=10.0, runner_stale_seconds=300, schedule_grace_seconds=900)
+
+    def test_another_tenant_cannot_release_this_one_s_accrual(delivered, app_settings) -> None:  # type: ignore[no-untyped-def]
+        """RLS does it: another tenant's order number is simply not an order, and the refusal says so."""
+        from app.platform.identity.permissions import Permission
+        from app.platform.identity.principal import HUMAN, Principal
+        from app.platform.tenancy.schemas import TenantCreate
+        from app.platform.tenancy.service import provision_tenant
+    
+        books = delivered
+        other = provision_tenant(
+            TenantCreate(
+                slug=f"other-{uuid.uuid4().hex[:8]}",
+                name="Other Trading",
+                region="bd-dhaka-1",
+                created_by=uuid.uuid4(),
+            )
+        ).id
+        assert other != books["tenant"]
+        outsider = Principal(
+            tenant_id=other,
+            user_id=books["actor"].user_id,
+            email="buyer@acme.test",
+            roles=("OWNER",),
+            permissions=frozenset(Permission),
+            actor_type=HUMAN,
+        )
+        with pytest.raises(AppError) as refused:
+>           grir.write_off(
+                other,
+                order_no="PO-1",
+                line_no=1,
+                quantity=D("100"),
+                written_off_on=NOV_20,
+                reason="never invoiced",
+                actor=outsider,
+            )
+E           AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:456: AttributeError
+____________ test_the_delivery_is_not_denied_to_release_the_accrual ____________
+
+delivered = {'actor': Principal(tenant_id=UUID('01a1ed2a-bc35-7e20-9b99-c0cc0d92def8'), user_id=UUID('01a1ed2a-bc7f-7086-ad79-a7a1...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-bc35-7e20-9b99-c0cc0d92def8')}
+
+    def test_the_delivery_is_not_denied_to_release_the_accrual(delivered) -> None:
+        """The point of E24, stated as a comparison.
+    
+        Before it, the only way to clear a stranded accrual was a correction receipt of −100: the goods were
+        un-received and the ledger cleared, which is a lie about the dock. A write-off leaves the receipt exactly
+        as it happened and releases only the liability.
+        """
+        books = delivered
+>       _write_off(books, quantity="100")
+
+tests/integration/test_grir_write_off.py:477: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+books = {'actor': Principal(tenant_id=UUID('01a1ed2a-bc35-7e20-9b99-c0cc0d92def8'), user_id=UUID('01a1ed2a-bc7f-7086-ad79-a7a1...rder.read'>}), actor_type='HUMAN', must_change_password=False), 'tenant': UUID('01a1ed2a-bc35-7e20-9b99-c0cc0d92def8')}
+
+    def _write_off(books, *, quantity: str = "100", on: datetime.date = NOV_20, reason: str = "never invoiced"):  # type: ignore[no-untyped-def]
+>       return grir.write_off(
+            books["tenant"],
+            order_no="PO-1",
+            line_no=1,
+            quantity=D(quantity),
+            written_off_on=on,
+            reason=reason,
+            actor=books["actor"],
+        )
+E       AttributeError: module 'app.procurement.grir' has no attribute 'write_off'
+
+tests/integration/test_grir_write_off.py:97: AttributeError
+=========================== short test summary info ============================
+FAILED tests/integration/test_grir_write_off.py::test_a_write_off_reverses_the_accrual_on_the_same_accounts
+FAILED tests/integration/test_grir_write_off.py::test_the_schedule_and_the_ledger_still_agree_afterwards
+FAILED tests/integration/test_grir_write_off.py::test_a_partial_write_off_leaves_the_rest_accrued
+FAILED tests/integration/test_grir_write_off.py::test_the_write_off_is_dated_so_a_later_schedule_still_sees_it
+FAILED tests/integration/test_grir_write_off.py::test_the_close_still_reconciles_after_a_write_off
+FAILED tests/integration/test_grir_write_off.py::test_more_than_is_outstanding_is_refused
+FAILED tests/integration/test_grir_write_off.py::test_the_same_units_cannot_be_released_twice
+FAILED tests/integration/test_grir_write_off.py::test_a_backdated_write_off_cannot_release_units_a_later_one_already_released
+FAILED tests/integration/test_grir_write_off.py::test_a_write_off_needs_a_reason
+FAILED tests/integration/test_grir_write_off.py::test_nothing_can_be_released_when_nothing_is_accrued
+FAILED tests/integration/test_grir_write_off.py::test_a_write_off_into_a_closed_month_is_refused
+FAILED tests/integration/test_grir_write_off.py::test_the_database_refuses_a_journal_whose_legs_do_not_prove_the_row
+FAILED tests/integration/test_grir_write_off.py::test_app_rw_cannot_even_reach_an_update_or_a_delete
+FAILED tests/integration/test_grir_write_off.py::test_the_trigger_refuses_an_update_and_a_delete_even_with_a_grant
+FAILED tests/integration/test_grir_write_off.py::test_the_write_off_is_listed_with_its_reason_and_journal
+FAILED tests/integration/test_grir_write_off.py::test_the_write_off_is_audited
+FAILED tests/integration/test_grir_write_off.py::test_another_tenant_cannot_release_this_one_s_accrual
+FAILED tests/integration/test_grir_write_off.py::test_the_delivery_is_not_denied_to_release_the_accrual
