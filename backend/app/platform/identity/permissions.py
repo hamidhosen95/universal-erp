@@ -62,6 +62,8 @@ class Permission(StrEnum):
     SETTINGS_MANAGE = "procurement.settings.manage"
     # --- releasing an accrual (epic E24) ---------------------------------
     GRIR_WRITE_OFF = "procurement.gr_ir.write_off"
+    # --- accruing what was received before the declaration (epic E26) -----
+    GRIR_CATCH_UP = "procurement.gr_ir.catch_up"
     # --- the scheduler (epic E11) ----------------------------------------
     JOB_READ = "platform.job.read"
     JOB_MANAGE = "platform.job.manage"
@@ -114,6 +116,10 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         # ADR-0008 for a written-off accrual: cancelling a liability the business owes is a decision about
         # the balance sheet, so a machine may read the schedule and never release a balance from it.
         Permission.GRIR_WRITE_OFF,
+        # ADR-0008 for a catch-up: it writes a missing accrual into a period and declares the account it accrues
+        # to, which is the balance-sheet decision of E09 taken for history. A machine may read what is stranded
+        # and may never accrue it.
+        Permission.GRIR_CATCH_UP,
         # ADR-0008 for the scheduler: a machine may read the schedule and the run history, and may
         # never declare that a job exists, run one now, or decide that a failure should be retried.
         Permission.JOB_MANAGE,

@@ -1,6 +1,6 @@
 """The procurement surface, without a database (epic E08).
 
-Twelve routes, and each one is asserted here for the three things a route can get wrong on its own:
+Twenty-two routes, and each one is asserted here for the three things a route can get wrong on its own:
 the **permission** it demands, the **status code** it answers with, and the **code** it reports
 when the service refuses. The service is substituted at the seam, so nothing below touches
 PostgreSQL — the behaviour of the guards themselves is in `tests/rls` and `tests/integration`.
@@ -108,7 +108,7 @@ def api(client: TestClient, as_principal):  # type: ignore[no-untyped-def]
 
 
 # ---------------------------------------------------------------------------- the surface
-def test_the_surface_is_the_nineteen_routes_the_plan_named() -> None:
+def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
     app = create_app()
     paths = app.openapi()["paths"]
     operations = {
@@ -140,8 +140,12 @@ def test_the_surface_is_the_nineteen_routes_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir/write-offs", "POST"),
         # E25 — putting a written-off accrual back (D-92)
         ("/api/v1/procurement/gr-ir/write-offs/{write_off_id}/restores", "POST"),
+        # E26 — accruing what was received before the declaration (D-61)
+        ("/api/v1/procurement/gr-ir/stranded", "GET"),
+        ("/api/v1/procurement/gr-ir/catch-ups", "GET"),
+        ("/api/v1/procurement/gr-ir/catch-ups", "POST"),
     }
-    assert len(operations) == 19
+    assert len(operations) == 22
 
 
 def test_every_route_declares_a_permission_and_a_tag() -> None:

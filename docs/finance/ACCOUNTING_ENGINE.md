@@ -1342,3 +1342,125 @@ nineteen routes, fails with them). Raw output: `evidence/procurement/grir_write_
 epic. **No restore of a restore** — undoing a restore is a write-off, by design. **No reversal of either journal**:
 `fin.reverse` still refuses both, because the correction path is the restore and the ledger keeps one rule about what
 may move `2100`. And **the write-off itself is still immutable**: this epic adds a direction, not an edit path.
+
+## 32. The deliveries that came before the declaration (epic E26, 19 November 2026)
+
+E09 opened the accrual with a rule and a refusal in the same function: *a GR/IR account is declared before the first
+delivery, not after it*. The rule is right — a receipt taken while nothing is declared carries no entry, and a bill
+against it would debit an accrual that was never made. What E09 did not build was the second half of its own sentence.
+A tenant that received one pallet before it decided to accrue had three moves, and all three were bad:
+
+```text
+what was recorded     100 × 120.00 received on 5 November, nothing declared  →  no entry, no accrual
+what the declaration says  PROC-GRIR-ACCOUNT-INVALID: 1 order line(s) hold received quantity that was never accrued
+what the tenant could do   un-receive the goods (a correction receipt of −100, which says the pallet never came),
+                           edit declared_at (no product path, and the row is the audit record),
+                           or never turn the accrual on — and the bill then debits 2100 into a debit balance
+```
+
+**The product was stuck, which is the same shape as D-92 and has the same cure: a verb.** E09 filed the gap as
+**D-61**, and even wrote the shape of the answer: *a migration-time backfill that posts the accrual into an open
+period*. This epic builds it.
+
+### 32.1 The catch-up
+
+`prc.gr_ir_catch_up` holds one row per order line — the quantity, the price, the amount, the date, the reason, the
+journal and the person — grouped by a `batch_id` that names the act. Each row posts **the accrual that receipt would
+have made**:
+
+```text
+at catch-up   DR  the order line's own account   (the accrual, late)
+              CR  the tenant's GR/IR account     (the liability the dock created)
+```
+
+That is the same two legs as a receipt's accrual (`build_receipt_accrual`), for `quantity × the order price`, rounded
+per line — which is why a catch-up needs no accounting of its own and the reconciliation agrees immediately: it is
+the entry that was missing, not a different one. `prc.gr_ir_expected` gained the fifth arm (`PRC_GRIR_CATCH_UP`,
+returning `−amount`, signed like a restore), so `prc.assert_grir_leg` accepts the entry through the comparison it
+already applies to a receipt, a bill, a write-off and a restore. A hand-written journal against `2100` is still
+refused, because the account's rule is unchanged: **a journal that moves it must be a document's journal.**
+
+### 32.2 The bound is the documents'
+
+`prc.gr_ir_stranded(line)` recomputes what the documents say was never accrued: the receipt lines whose receipt carries
+no entry. `prc.gr_ir_caught_up(line)` is what earlier catch-ups already claimed. The room is the difference, and:
+
+* a quantity larger than the room is `PROC-GRIR-CATCH-UP-OVER` — the guard recomputes it, so a service bug, a script
+  or a direct connection hits the same wall;
+* a line with nothing left is a refusal with a sentence (`nothing is stranded`), not a silent no-op. **A catch-up is
+  idempotent by refusing to repeat itself** — re-running it cannot double the liability, which is the property that
+  makes it safe to put in a runbook;
+* the unit price is the order's, checked against the line: a catch-up does not negotiate any more than a receiver does;
+* the bound is arithmetic and does not travel in time. The date decides which period the accrual lands in and nothing
+  else.
+
+### 32.3 The declaration, one statement later
+
+The stale-delivery refusal used to run `BEFORE INSERT` on `prc.control_account`, which made the escape impossible: the
+catch-up needs a declared account, and the declaration needs the catch-up. It is now a `DEFERRABLE INITIALLY DEFERRED`
+constraint trigger (`trg_control_account_stale`) that asks at **commit** whether any line still holds received quantity
+that was never accrued, net of catch-ups. Three properties follow, and all three are proved:
+
+1. a declaration **on its own** is still refused, with E09's code and sentence. The service asks the question at the
+   door (`SET CONSTRAINTS prc.trg_control_account_stale IMMEDIATE`), so the caller gets a 422 and not a 500 escaping a
+   transaction; a direct SQL client is refused at commit, where the constraint lives;
+2. a declaration **and** its catch-up commit together, or neither does. That is why the API has one route and not two:
+   `POST /procurement/gr-ir/catch-ups` takes `declare_account_code`. Two requests could not satisfy a commit-time
+   constraint whose escape is the second request;
+3. a **partial** catch-up that would leave a line stranded cannot declare the account. The check asks about the tenant,
+   not about the lines the caller remembered.
+
+### 32.4 An open period, and nothing else
+
+The accrual is dated — the caller's date, or the tenant's business day when none is given (ADR-0029) — and it goes
+through `fin.service._find_period`, so a closed month answers `FIN-PERIOD-CLOSED` and the whole act rolls back: nothing
+declared, nothing accrued, nothing written. That is D-61's remedy honoured literally. A migration explains the past; it
+does not rewrite a month that has been reported.
+
+### 32.5 The proof
+
+`backend/tests/integration/test_grir_catch_up.py` — **19 tests** on PostgreSQL 16.2, on a book that delivered
+100 × 120.00 with nothing declared (ledger `2100` = 0, schedule 0, and that is the defect):
+
+* the catch-up posts DR `5000` 12,000 / CR `2100` 12,000, read from `fin.journal_line` — not through the service that
+  wrote it — and the tenant ends up declared;
+* two lines in one act: one batch, two journals, 22,000, and the ledger agrees;
+* the reconciliation **ties** afterwards (−12,000 against 12,000, difference 0) and the close's `GRIR_RECONCILED` step
+  **PASSES** — the accrual that was missing is the balance sheet's own;
+* `prc.gr_ir_expected(…,'PRC_GRIR_CATCH_UP',…)` returns −12,000 read from the database, and the function carries the
+  arm: E09's leg proof extended, not bypassed;
+* the declaration **alone** is still refused with E09's sentence, and a partial catch-up cannot declare what it leaves
+  stranded — one transaction, rolled back whole;
+* a second, identically shaped catch-up is refused (`nothing is stranded`), with the same row count, journal count and
+  ledger afterwards: idempotent by refusal;
+* 120 units against 100 stranded is `PROC-GRIR-CATCH-UP-OVER`, through the service and — with the service bypassed and
+  a journal naming the row — through the guard;
+* a catch-up dated into a **closed month** is `FIN-PERIOD-CLOSED`, and the attempt leaves no declaration, no row and no
+  entry behind;
+* the row's proof is deferred and demands a posted journal (a DRAFT one is `PROC-GRIR-CATCH-UP-INVALID`), and a row
+  pointed at another document's posted journal is refused by name ("not the journal of catch-up …");
+* a catch-up is history: `UPDATE`, `DELETE` and `TRUNCATE` refused by trigger as the owner, and `permission denied` for
+  the runtime role;
+* the read side: the stranded preview prints the line, the 100 units, the 12,000 and `period_open`, and goes clean
+  after the catch-up; the catch-up list is the record of the migration.
+
+`backend/tests/unit/test_grir_api.py` — **9 more**: the three routes exist; a short reason is 422 before the service
+runs; an AI may read what is stranded and may not accrue it (403, service never called); `201` carries the batch, its
+entries and the total; the default date is the tenant's business day; over-accruing is `409` with its code; a closed
+period carries the finance code; the list is readable.
+
+Measured against `7fa8296`, all **28** new tests fail (19 integration + 9 unit API contracts, including the route
+inventory updated to twenty-two routes). Raw output: `evidence/procurement/grir_catch_up_before_e26.txt` and
+`evidence/procurement/grir_catch_up.txt`. The invariant harnesses gained five checks (34 in `grir_invariants.txt`) and
+the control harness a fifth load-bearing guard (15 in `grir_control.txt`). See ADR-0035 and `docs/reviews/EPIC_E26.md`.
+
+### 32.6 What it does not do
+
+**No automatic catch-up at declaration.** The migration makes the cure possible; a person says whether to take it, with
+a reason on the record (ADR-0012). A tenant with nothing stranded sees no change but a new table and a deferred check
+that passes. **No catch-up of anything the documents do not say was stranded** — not a quantity the caller believes was
+received, not a line the guard let through on a technicality. **No catch-up into a closed period, with or without an
+approval** (that is the owner policy behind D-93, and reopening a reported month is a larger decision than this epic).
+**No correction verb of its own:** a catch-up that turns out to be wrong is released by a write-off (ADR-0033), which
+already carries a reason, a bound and a journal. And **no reversal** of a catch-up's journal: `fin.reverse` refuses it
+by the rule E09 established about `2100`, and the release verb is the answer.

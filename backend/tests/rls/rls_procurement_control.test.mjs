@@ -282,8 +282,8 @@ check(
 const newPermissions = await db.query(
   `select count(*)::int as n from platform.permission where code like 'procurement.%'`,
 );
-// Eight after E24: `procurement.gr_ir.write_off` joins E08's five and E09's two.
-check('eight procurement permissions exist and no more', newPermissions.rows[0].n === 8, `n=${newPermissions.rows[0].n}`);
+// Nine after E26: `procurement.gr_ir.catch_up` joins E08's five, E09's two and E24's write-off.
+check('nine procurement permissions exist and no more', newPermissions.rows[0].n === 9, `n=${newPermissions.rows[0].n}`);
 
 // ------------------------------------------------------------------ each guard is load-bearing
 // A refusal must come from the object named, not from something else that happened to be in the way.

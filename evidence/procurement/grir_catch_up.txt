@@ -1,0 +1,9 @@
+# the catch-up's nineteen integration tests and the GR/IR API contracts, run on the branch (E26 applied)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11)
+
+## code under test
+branch arena/968639d1-universal-erp on 7fa8296 (E26 working tree)
+
+.........................................................                [100%]
+57 passed in 17.20s

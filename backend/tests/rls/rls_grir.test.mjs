@@ -255,7 +255,11 @@ const tables = await db.query(
      from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname='prc' and c.relkind='r' order by c.relname`,
 );
-check('the write-off is the seventh procurement table', tables.rows.length === 7, tables.rows.map((r) => r.relname).join(','));
+check(
+  'the catch-up is the eighth procurement table',
+  tables.rows.length === 8,
+  tables.rows.map((r) => r.relname).join(','),
+);
 const control = tables.rows.find((r) => r.relname === 'control_account');
 check(
   'RLS is enabled and forced on the declaration, with exactly one policy',
@@ -368,6 +372,69 @@ check(
   'what stands released is signed: a restore subtracts from it',
   (signedQuantities.rows[0]?.prosrc ?? '').includes("'RESTORE'"),
   (signedQuantities.rows[0]?.prosrc ?? '').slice(0, 120),
+);
+
+// ------------------------------------------------------------ 1d. the late accrual (epic E26, D-61)
+const catchUp = tables.rows.find((r) => r.relname === 'gr_ir_catch_up');
+check(
+  'RLS is enabled and forced on the catch-up, with exactly one policy',
+  catchUp?.relrowsecurity === true && catchUp?.relforcerowsecurity === true && Number(catchUp.policies) === 1,
+  JSON.stringify(catchUp),
+);
+
+await db.query("select set_config('app.tenant_id','',true)");
+await expectValue(
+  'without tenant context no catch-up is visible',
+  'select count(*)::int as n from prc.gr_ir_catch_up',
+  [],
+  (v) => v.n === 0,
+);
+
+const catchUpGrants = await db.query(
+  `select string_agg(privilege_type, ',' order by privilege_type) as privileges
+     from information_schema.role_table_grants
+    where grantee='app_rw' and table_schema='prc' and table_name='gr_ir_catch_up'`,
+);
+check(
+  'the runtime role may read and insert a catch-up and nothing else',
+  catchUpGrants.rows[0]?.privileges === 'INSERT,SELECT',
+  catchUpGrants.rows[0]?.privileges ?? '',
+);
+
+const catchUpTriggers = await db.query(
+  `select string_agg(tgname, ',' order by tgname) as names
+     from pg_trigger where tgrelid='prc.gr_ir_catch_up'::regclass and not tgisinternal`,
+);
+check(
+  'four triggers: the guard, the deferred proof, the immutability one and the truncate one',
+  catchUpTriggers.rows[0]?.names ===
+    'trg_gr_ir_catch_up_guard,trg_gr_ir_catch_up_immutable,trg_gr_ir_catch_up_proof,trg_gr_ir_catch_up_truncate',
+  catchUpTriggers.rows[0]?.names ?? '',
+);
+
+const staleTrigger = await db.query(
+  `select tgdeferrable, tginitdeferred from pg_trigger where tgname='trg_control_account_stale'`,
+);
+check(
+  'the first-declaration refusal now runs at commit, so a declaration and its catch-up are one act',
+  staleTrigger.rows[0]?.tgdeferrable === true && staleTrigger.rows[0]?.tginitdeferred === true,
+  JSON.stringify(staleTrigger.rows[0]),
+);
+
+const staleHelper = await db.query(
+  `select prosrc from pg_proc where proname='gr_ir_stale_lines'`,
+);
+check(
+  'what counts as stale is net of the catch-ups already taken',
+  (staleHelper.rows[0]?.prosrc ?? '').includes('gr_ir_caught_up'),
+  (staleHelper.rows[0]?.prosrc ?? '').slice(0, 120),
+);
+
+const catchUpArm = await db.query(`select prosrc from pg_proc where proname='gr_ir_expected'`);
+check(
+  'the expectation knows the fifth kind of document',
+  (catchUpArm.rows[0]?.prosrc ?? '').includes('PRC_GRIR_CATCH_UP'),
+  (catchUpArm.rows[0]?.prosrc ?? '').slice(0, 160),
 );
 
 // ------------------------------------------------------------ 2. the declaration is guarded
@@ -518,11 +585,13 @@ const guards = await db.query(
   `select tgname from pg_trigger t join pg_class c on c.oid=t.tgrelid
      join pg_namespace n on n.oid=c.relnamespace
     where not t.tgisinternal and tgname in ('trg_control_account_valid','trg_control_account_removable',
-          'trg_goods_receipt_accrued','trg_journal_entry_grir_leg') order by tgname`,
+          'trg_control_account_stale','trg_goods_receipt_accrued','trg_journal_entry_grir_leg',
+          'trg_gr_ir_catch_up_guard','trg_gr_ir_catch_up_proof','trg_gr_ir_catch_up_immutable',
+          'trg_gr_ir_catch_up_truncate') order by tgname`,
 );
 check(
-  'four guards and no others',
-  guards.rows.length === 4,
+  'nine guards and no others',
+  guards.rows.length === 9,
   guards.rows.map((r) => r.tgname).join(','),
 );
 

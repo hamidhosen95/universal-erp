@@ -6,7 +6,7 @@
  *   1. **the differential** — two tenants receive the same delivery. The one that declared an account
  *      posts exactly one accrual; the one that did not posts none. Nothing about the request differs,
  *      so the difference is the declaration;
- *   2. **every guard is load-bearing** — for each of the four, the violation is refused at baseline,
+ *   2. **every guard is load-bearing** — for each of the five, the violation is refused at baseline,
  *      the trigger is dropped inside the transaction, the *same statement* is then accepted, and the
  *      transaction is rolled back. A guard that is never shown failing is a guard nobody has tested.
  *
@@ -315,6 +315,40 @@ await loadBearing(
     params: [A],
   },
   'PROC-GRIR-ACCOUNT-INVALID',
+);
+
+// 5. the first declaration made after deliveries that were never accrued (epic E26, D-61).
+//    Since E26 this refusal is a *deferred* check, so it answers at commit; the probe asks for it where
+//    commit would (`set constraints all immediate`). Tenant B has a delivery and no accrual — that is what
+//    the differential above established.
+const staleCase = async (drop) => {
+  await db.exec('begin');
+  await db.query("select set_config('app.tenant_id',$1,true)", [B]);
+  await db.query("select set_config('app.actor_id',$1,true)", [BUYER_B]);
+  try {
+    await db.query(
+      `insert into prc.control_account (tenant_id,kind,account_id,declared_by)
+       values ($1,'GR_IR',(select id from fin.account where tenant_id=$1 and code='2100'),$2)`,
+      [B, BUYER_B],
+    );
+    if (drop) await db.exec('drop trigger trg_control_account_stale on prc.control_account');
+    return await tryIt(async () => db.query('set constraints all immediate'));
+  } finally {
+    await db.exec('rollback');
+  }
+};
+
+const staleBaseline = await staleCase(false);
+check(
+  'declaring after a delivery that was never accrued — refused at commit',
+  (staleBaseline ?? '').includes('PROC-GRIR-ACCOUNT-INVALID'),
+  staleBaseline ?? 'no error raised',
+);
+const staleDropped = await staleCase(true);
+check(
+  'declaring after a delivery that was never accrued — with trg_control_account_stale gone, it goes through',
+  staleDropped === null,
+  staleDropped ? `still refused: ${staleDropped}` : 'accepted — it is load-bearing',
 );
 
 // ------------------------------------------------------------ what must not have moved

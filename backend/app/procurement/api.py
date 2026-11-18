@@ -20,7 +20,12 @@ from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
 from app.procurement import grir, service
 from app.procurement.schemas import (
+    GrirCatchUpCreate,
+    GrirCatchUpEntryRead,
+    GrirCatchUpRead,
     GrirDeclareIn,
+    GrirStrandedLineRead,
+    GrirStrandedRead,
     GrirRestoreCreate,
     GrirWriteOffCreate,
     GrirWriteOffRead,
@@ -408,6 +413,112 @@ def _write_off_read(row: grir.WriteOff) -> GrirWriteOffRead:
         entry_id=row.entry_id,
         kind=row.kind,
         restores_id=row.restores_id,
+    )
+
+
+# ---------------------------------------------------------- what came before the declaration (epic E26)
+@router.get(
+    "/procurement/gr-ir/stranded",
+    response_model=GrirStrandedRead,
+    summary="What was received before anything was declared, and never accrued since",
+)
+def gr_ir_stranded(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+) -> GrirStrandedRead:
+    """Defect D-61, read side. A tenant deciding whether to declare an account can see what it would strand.
+
+    Readable by anyone who may read orders — the AI agent included: knowing what is un-accrued is information.
+    Accruing it is not (`procurement.gr_ir.catch_up` is human-only).
+    """
+    assert principal.tenant_id is not None
+    cutoff = grir.cutoff_for(principal.tenant_id, as_of)  # epic E20: the tenant's day (ADR-0029)
+    preview = grir.stranded_lines(principal.tenant_id, as_of=cutoff)
+    return GrirStrandedRead(
+        declared=preview.declared,
+        as_of=preview.as_of,
+        period_open=preview.period_open,
+        clean=preview.clean,
+        total_value=preview.total_value,
+        lines=[
+            GrirStrandedLineRead(
+                order_no=line.order_no,
+                line_no=line.line_no,
+                account_code=line.account_code,
+                stranded=line.stranded,
+                caught_up=line.caught_up,
+                room=line.room,
+                unit_price=line.unit_price,
+                value=line.value,
+            )
+            for line in preview.lines
+        ],
+    )
+
+
+@router.post(
+    "/procurement/gr-ir/catch-ups",
+    response_model=GrirCatchUpRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Accrue the deliveries received before the declaration (a migration, on the record)",
+)
+def catch_up_gr_ir(
+    cmd: GrirCatchUpCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.GRIR_CATCH_UP))],
+) -> GrirCatchUpRead:
+    """Defect D-61. The accrual that was never made, posted per line into an open period.
+
+    One act, because the migration is one act: a first declaration and the catch-up that clears its caveat commit
+    together, or neither does (ADR-0035). The date defaults to the tenant's business day.
+    """
+    assert principal.tenant_id is not None
+    on = cmd.accrued_on or grir.cutoff_for(principal.tenant_id)
+    accrued = grir.catch_up(
+        principal.tenant_id,
+        lines=[
+            grir.CatchUpRequest(order_no=line.order_no, line_no=line.line_no, quantity=line.quantity)
+            for line in cmd.lines
+        ],
+        accrued_on=on,
+        reason=cmd.reason,
+        actor=principal,
+        correlation_id=correlation_of(request),
+        declare_account_code=cmd.declare_account_code,
+    )
+    return GrirCatchUpRead(
+        batch_id=accrued.batch_id,
+        accrued_on=accrued.accrued_on,
+        reason=accrued.reason,
+        total_value=accrued.total_value,
+        entries=[_catch_up_entry_read(entry) for entry in accrued.entries],
+    )
+
+
+@router.get(
+    "/procurement/gr-ir/catch-ups",
+    response_model=list[GrirCatchUpEntryRead],
+    summary="Every late accrual this tenant has recorded, newest first",
+)
+def list_gr_ir_catch_ups(
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_READ))],
+) -> list[GrirCatchUpEntryRead]:
+    assert principal.tenant_id is not None
+    return [_catch_up_entry_read(entry) for entry in grir.catch_up_list(principal.tenant_id)]
+
+
+def _catch_up_entry_read(entry: grir.CatchUpEntry) -> GrirCatchUpEntryRead:
+    return GrirCatchUpEntryRead(
+        id=entry.id,
+        batch_id=entry.batch_id,
+        order_no=entry.order_no,
+        line_no=entry.line_no,
+        quantity=entry.quantity,
+        unit_price=entry.unit_price,
+        amount=entry.amount,
+        accrued_on=entry.accrued_on,
+        reason=entry.reason,
+        entry_id=entry.entry_id,
     )
 
 

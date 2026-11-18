@@ -33,7 +33,7 @@ import datetime
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, Sequence
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
@@ -64,6 +64,9 @@ GR_IR_KIND = "GR_IR"
 _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("PROC-GRIR-WRITE-OFF-OVER", ErrorCode.PROC_GRIR_WRITE_OFF_OVER),
     ("PROC-GRIR-WRITE-OFF-IMMUTABLE", ErrorCode.PROC_GRIR_WRITE_OFF_IMMUTABLE),
+    ("PROC-GRIR-CATCH-UP-OVER", ErrorCode.PROC_GRIR_CATCH_UP_OVER),
+    ("PROC-GRIR-CATCH-UP-IMMUTABLE", ErrorCode.PROC_GRIR_CATCH_UP_IMMUTABLE),
+    ("PROC-GRIR-CATCH-UP-INVALID", ErrorCode.PROC_GRIR_CATCH_UP_INVALID),
     ("PROC-GRIR-RESTORE-OVER", ErrorCode.PROC_GRIR_RESTORE_OVER),
     ("PROC-GRIR-RESTORE-INVALID", ErrorCode.PROC_GRIR_RESTORE_INVALID),
     ("PROC-GRIR-WRITE-OFF-INVALID", ErrorCode.PROC_GRIR_WRITE_OFF_INVALID),
@@ -139,73 +142,109 @@ def declare(
     while it holds value, and a *first* declaration made after deliveries that were never accrued.
     """
     with tenant_session(tenant_id, actor) as session:
-        existing = session.get(ControlAccount, (tenant_id, GR_IR_KIND))
-
-        if account_code is None:
-            if existing is None:
-                raise AppError(
-                    ErrorCode.PROC_GRIR_NOT_DECLARED,
-                    "this tenant has declared no GR/IR account to withdraw",
-                )
-            session.delete(existing)
-            try:
-                session.flush()
-            except DBAPIError as exc:
-                raise _translate(exc) from exc
-            audit.record(
-                session,
-                tenant_id=tenant_id,
-                principal=actor,
-                action="procurement.gr_ir.withdraw",
-                entity_type="prc.control_account",
-                entity_id=None,
-                correlation_id=correlation_id,
-                detail={"kind": GR_IR_KIND},
-            )
-            return UNDECLARED
-
-        account = session.scalar(
-            select(Account).where(Account.tenant_id == tenant_id, Account.code == account_code)
+        return _declare_in_session(
+            session, tenant_id, account_code, actor=actor, correlation_id=correlation_id
         )
-        if account is None:
-            raise AppError(
-                ErrorCode.FIN_ACCOUNT_UNKNOWN, f"account {account_code} does not exist in this tenant"
-            )
 
+
+def _declare_in_session(
+    session: Session,
+    tenant_id: uuid.UUID,
+    account_code: str | None,
+    *,
+    actor: Principal,
+    correlation_id: str | None,
+    check_stale: bool = True,
+) -> GrirSettings:
+    """The declaration itself, in a session the caller owns.
+
+    Split out for epic E26: a catch-up on a tenant that has never declared must declare *and* accrue in one
+    transaction, because the first-declaration refusal is a deferred check that the catch-up's own rows answer.
+    Two HTTP requests cannot do that; one service call can (D-61). `check_stale=True` asks the database the
+    stale-delivery question right here, so a declaration on its own is still refused at the door with E09's code
+    and sentence; a catch-up passes `False` because *its own rows* are the answer, and they do not exist yet.
+    """
+    existing = session.get(ControlAccount, (tenant_id, GR_IR_KIND))
+
+    if account_code is None:
         if existing is None:
-            session.add(
-                ControlAccount(
-                    tenant_id=tenant_id,
-                    kind=GR_IR_KIND,
-                    account_id=account.id,
-                    declared_at=datetime.datetime.now(datetime.UTC),
-                    declared_by=actor.user_id,
-                    created_by=actor.user_id,
-                )
+            raise AppError(
+                ErrorCode.PROC_GRIR_NOT_DECLARED,
+                "this tenant has declared no GR/IR account to withdraw",
             )
-            action = "procurement.gr_ir.declare"
-        else:
-            existing.account_id = account.id
-            existing.declared_at = datetime.datetime.now(datetime.UTC)
-            existing.declared_by = actor.user_id
-            existing.updated_by = actor.user_id
-            action = "procurement.gr_ir.repoint"
+        session.delete(existing)
         try:
             session.flush()
         except DBAPIError as exc:
             raise _translate(exc) from exc
-
         audit.record(
             session,
             tenant_id=tenant_id,
             principal=actor,
-            action=action,
+            action="procurement.gr_ir.withdraw",
             entity_type="prc.control_account",
             entity_id=None,
             correlation_id=correlation_id,
-            detail={"kind": GR_IR_KIND, "account_code": account.code},
+            detail={"kind": GR_IR_KIND},
         )
-        return _settings_in_session(session, tenant_id)
+        return UNDECLARED
+
+    account = session.scalar(
+        select(Account).where(Account.tenant_id == tenant_id, Account.code == account_code)
+    )
+    if account is None:
+        raise AppError(ErrorCode.FIN_ACCOUNT_UNKNOWN, f"account {account_code} does not exist in this tenant")
+
+    if existing is None:
+        session.add(
+            ControlAccount(
+                tenant_id=tenant_id,
+                kind=GR_IR_KIND,
+                account_id=account.id,
+                declared_at=datetime.datetime.now(datetime.UTC),
+                declared_by=actor.user_id,
+                created_by=actor.user_id,
+            )
+        )
+        action = "procurement.gr_ir.declare"
+    else:
+        existing.account_id = account.id
+        existing.declared_at = datetime.datetime.now(datetime.UTC)
+        existing.declared_by = actor.user_id
+        existing.updated_by = actor.user_id
+        action = "procurement.gr_ir.repoint"
+    try:
+        session.flush()
+    except DBAPIError as exc:
+        raise _translate(exc) from exc
+
+    if check_stale:
+        _ask_about_stale_deliveries(session)
+
+    audit.record(
+        session,
+        tenant_id=tenant_id,
+        principal=actor,
+        action=action,
+        entity_type="prc.control_account",
+        entity_id=None,
+        correlation_id=correlation_id,
+        detail={"kind": GR_IR_KIND, "account_code": account.code},
+    )
+    return _settings_in_session(session, tenant_id)
+
+
+def _ask_about_stale_deliveries(session: Session) -> None:
+    """Fire `trg_control_account_stale` now instead of at commit, so a refusal keeps E09's code and sentence.
+
+    The trigger stays deferred for the honest reason it was made deferred: a declaration and a catch-up are one
+    act, and the catch-up's rows must exist before the question is asked. Asking early here costs nothing and
+    means the thousandth caller of `declare()` gets `PROC-GRIR-ACCOUNT-INVALID` rather than a 500 from commit.
+    """
+    try:
+        session.execute(text("SET CONSTRAINTS prc.trg_control_account_stale IMMEDIATE"))
+    except DBAPIError as exc:
+        raise _translate(exc) from exc
 
 
 def gr_ir_account_id(session: Session, tenant_id: uuid.UUID) -> uuid.UUID | None:
@@ -855,3 +894,453 @@ def write_off_list(tenant_id: uuid.UUID) -> list[WriteOff]:
         )
         for row in rows
     ]
+
+
+# ============================================================ accruing what came before (epic E26)
+@dataclass(frozen=True)
+class StrandedLine:
+    """An order line that received goods while nothing was declared, so no journal accrued them."""
+
+    #: The two ids the accrual needs and the report does not print.
+    line_id: uuid.UUID
+    account_id: uuid.UUID
+    order_no: str
+    line_no: int
+    account_code: str
+    #: Received and never accrued, from the receipt lines that carry no entry.
+    stranded: Decimal
+    #: Claimed by an earlier catch-up.
+    caught_up: Decimal
+    unit_price: Decimal
+
+    @property
+    def room(self) -> Decimal:
+        """What is left to accrue: the stranded quantity less what a catch-up already claimed."""
+        return round(self.stranded - self.caught_up, 4)
+
+    @property
+    def value(self) -> Decimal:
+        return round(self.room * self.unit_price, 4)
+
+
+@dataclass(frozen=True)
+class CatchUpPreview:
+    """What a declaration would leave un-accrued, and whether the accrual could be posted today."""
+
+    declared: bool
+    as_of: datetime.date
+    #: Whether a period covering `as_of` is open — the accrual can only land in one that is.
+    period_open: bool
+    lines: tuple[StrandedLine, ...]
+
+    @property
+    def total_value(self) -> Decimal:
+        return round(sum((line.value for line in self.lines), ZERO), 4)
+
+    @property
+    def clean(self) -> bool:
+        """Nothing stranded: the declaration is safe, and a catch-up has nothing to do."""
+        return not self.lines
+
+
+@dataclass(frozen=True)
+class CatchUpEntry:
+    """One order line's late accrual, with the journal that carries it."""
+
+    id: uuid.UUID
+    batch_id: uuid.UUID
+    order_no: str
+    line_no: int
+    quantity: Decimal
+    unit_price: Decimal
+    amount: Decimal
+    accrued_on: datetime.date
+    reason: str
+    entry_id: uuid.UUID
+
+
+@dataclass(frozen=True)
+class CatchUp:
+    """One act of migration: the batch and the lines it accrued."""
+
+    batch_id: uuid.UUID
+    accrued_on: datetime.date
+    reason: str
+    entries: tuple[CatchUpEntry, ...]
+
+    @property
+    def total_value(self) -> Decimal:
+        return round(sum((entry.amount for entry in self.entries), ZERO), 4)
+
+
+@dataclass(frozen=True)
+class CatchUpRequest:
+    """One line the caller wants accrued. A null quantity means *all of it*."""
+
+    order_no: str
+    line_no: int
+    quantity: Decimal | None = None
+
+
+def stranded_lines(tenant_id: uuid.UUID, *, as_of: datetime.date | None = None) -> CatchUpPreview:
+    """What is received and never accrued, and whether a catch-up could be posted on `as_of`.
+
+    Read-only, and available to anyone who may read orders: a tenant deciding whether to declare an account
+    needs to know what the declaration would strand (defect D-61).
+    """
+    on = as_of or cutoff_for(tenant_id)
+    with tenant_session(tenant_id) as session:
+        rows = _stranded_rows(session, tenant_id)
+        return CatchUpPreview(
+            declared=gr_ir_account_id(session, tenant_id) is not None,
+            as_of=on,
+            period_open=_period_is_open(session, tenant_id, on),
+            lines=tuple(rows.values()),
+        )
+
+
+def catch_up(  # noqa: PLR0913 — one act: what, when, why, who, and the declaration it needs
+    tenant_id: uuid.UUID,
+    *,
+    lines: Sequence[CatchUpRequest],
+    accrued_on: datetime.date,
+    reason: str,
+    actor: Principal,
+    correlation_id: str | None = None,
+    declare_account_code: str | None = None,
+) -> CatchUp:
+    """Accrue the deliveries a tenant received before it declared an account (defect D-61, ADR-0035).
+
+    Each line becomes **the accrual that receipt would have made**: DR the order line's own account, CR the
+    declared GR/IR account, for `quantity × the order price`, dated `accrued_on`. One batch names the act; one
+    journal per line is the proof the database checks (`prc.assert_gr_ir_catch_up_valid`).
+
+    `declare_account_code` makes the migration a single transaction. E09 refused a first declaration made after
+    un-accrued deliveries, and that refusal is now the deferred check `trg_control_account_stale`: it asks at
+    *commit* whether any received quantity is still never accrued, so the declaration and the catch-up that clears
+    its caveat commit together. Two requests could not do that — hence one act (D-61).
+
+    A catch-up is not reversible: it is the truth about a delivery. If it was wrong — the goods were not
+    really received — the cure is a write-off, which is its inverse (ADR-0033), not an edit of this row.
+    """
+    reason = _catch_up_reason(reason)
+    with tenant_session(tenant_id, actor) as session:
+        if declare_account_code is not None:
+            _declare_in_session(
+                session,
+                tenant_id,
+                declare_account_code,
+                actor=actor,
+                correlation_id=correlation_id,
+                check_stale=False,
+            )
+        declared = gr_ir_account_id(session, tenant_id)
+        if declared is None:
+            raise AppError(
+                ErrorCode.PROC_GRIR_NOT_DECLARED,
+                "a catch-up accrues to a declared account and none is declared: name the account in the same "
+                "call (`declare_account_code`) — the declaration and the accrual are one migration, not two",
+            )
+
+        # The period decides, not this module: D-61's remedy was an accrual into an *open* period, and posting
+        # into a reported one is exactly what the lock exists to prevent. `_find_period` refuses a closed one
+        # with FIN-PERIOD-CLOSED, the same answer E24 and E25 give a release dated into a closed month.
+        ledger._find_period(session, tenant_id, accrued_on)  # noqa: SLF001
+
+        stranded = _stranded_rows(session, tenant_id)
+        chosen = _choose_lines(lines, stranded)
+
+        batch_id = uuid7()
+        entries = tuple(
+            _record_catch_up_in_session(
+                session,
+                tenant_id=tenant_id,
+                line=line,
+                declared=declared,
+                quantity=quantity,
+                accrued_on=accrued_on,
+                reason=reason,
+                batch_id=batch_id,
+                actor=actor,
+                correlation_id=correlation_id,
+            )
+            for line, quantity in chosen
+        )
+
+        # The row's journal proof is deferred to commit by design; the service asks for it now so a refusal is a
+        # code and a sentence rather than a 500 escaping the transaction (the E24 lesson).
+        try:
+            session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        return CatchUp(batch_id=batch_id, accrued_on=accrued_on, reason=reason, entries=entries)
+
+
+def catch_up_list(tenant_id: uuid.UUID) -> list[CatchUpEntry]:
+    """Every catch-up this tenant has recorded, newest first. Read-only: the rows are history."""
+    with tenant_session(tenant_id) as session:
+        rows = session.execute(
+            text(
+                """
+                SELECT c.id, c.batch_id, o.order_no, l.line_no, c.quantity, c.unit_price, c.amount,
+                       c.accrued_on, c.reason, c.entry_id
+                  FROM prc.gr_ir_catch_up c
+                  JOIN prc.purchase_order_line l ON l.id = c.order_line_id
+                  JOIN prc.purchase_order o      ON o.id = l.order_id
+                 WHERE c.tenant_id = :t
+                 ORDER BY c.accrued_on DESC, o.order_no, l.line_no
+                """
+            ),
+            {"t": str(tenant_id)},
+        ).all()
+    return [
+        CatchUpEntry(
+            id=row.id,
+            batch_id=row.batch_id,
+            order_no=str(row.order_no),
+            line_no=int(row.line_no),
+            quantity=Decimal(str(row.quantity)),
+            unit_price=Decimal(str(row.unit_price)),
+            amount=Decimal(str(row.amount)),
+            accrued_on=row.accrued_on,
+            reason=str(row.reason),
+            entry_id=row.entry_id,
+        )
+        for row in rows
+    ]
+
+
+def _catch_up_reason(reason: str) -> str:
+    """A catch-up writes a liability into a period; the sentence saying why is part of the record."""
+    reason = reason.strip()
+    if not 8 <= len(reason) <= 500:
+        raise AppError(
+            ErrorCode.PROC_GRIR_CATCH_UP_INVALID,
+            "a catch-up needs a reason of at least 8 characters — it states why quantity that was never "
+            "accrued is being accrued now, and that sentence is the difference between a migration and a "
+            "vanished month",
+        )
+    return reason
+
+
+def _stranded_rows(session: Session, tenant_id: uuid.UUID) -> dict[tuple[str, int], StrandedLine]:
+    """The lines with quantity received and never accrued, keyed by `(order_no, line_no)`."""
+    rows = session.execute(
+        text(
+            """
+            SELECT l.id AS line_id, l.account_id, o.order_no, l.line_no, a.code AS account_code,
+                   round(l.unit_price, 4) AS unit_price,
+                   prc.gr_ir_stranded(l.id) AS stranded,
+                   prc.gr_ir_caught_up(l.id) AS caught_up
+              FROM prc.purchase_order_line l
+              JOIN prc.purchase_order o ON o.id = l.order_id
+              JOIN fin.account a        ON a.id = l.account_id
+             WHERE l.tenant_id = :t
+               AND prc.gr_ir_stranded(l.id) - prc.gr_ir_caught_up(l.id) > 0
+             ORDER BY o.order_no, l.line_no
+            """
+        ),
+        {"t": str(tenant_id)},
+    ).all()
+    return {
+        (str(row.order_no), int(row.line_no)): StrandedLine(
+            line_id=row.line_id,
+            account_id=row.account_id,
+            order_no=str(row.order_no),
+            line_no=int(row.line_no),
+            account_code=str(row.account_code),
+            stranded=Decimal(str(row.stranded)),
+            caught_up=Decimal(str(row.caught_up)),
+            unit_price=Decimal(str(row.unit_price)),
+        )
+        for row in rows
+    }
+
+
+def _choose_lines(
+    lines: Sequence[CatchUpRequest],
+    stranded: dict[tuple[str, int], StrandedLine],
+) -> list[tuple[StrandedLine, Decimal]]:
+    """Resolve the caller's request against what the documents say, and refuse every gap between them.
+
+    No request means *everything stranded* — the migration case. A named line is accrued in full unless a
+    quantity says otherwise, and a quantity larger than the room is refused here, before a journal exists.
+    """
+    if not lines:
+        chosen = [(line, line.room) for line in stranded.values()]
+        if not chosen:
+            raise AppError(
+                ErrorCode.PROC_GRIR_CATCH_UP_INVALID,
+                "nothing is stranded: every receipt this tenant recorded is accrued, so there is nothing for a "
+                "catch-up to do",
+            )
+        return chosen
+
+    chosen = []
+    seen: set[tuple[str, int]] = set()
+    for request in lines:
+        key = (request.order_no, request.line_no)
+        if key in seen:
+            raise AppError(
+                ErrorCode.PROC_GRIR_CATCH_UP_INVALID,
+                f"order {request.order_no} line {request.line_no} is named twice in one catch-up",
+            )
+        seen.add(key)
+        line = stranded.get(key)
+        if line is None:
+            raise AppError(
+                ErrorCode.PROC_GRIR_CATCH_UP_INVALID,
+                f"order {request.order_no} line {request.line_no} has no received quantity that was never "
+                "accrued; a catch-up accrues only what the documents say was missed",
+            )
+        quantity = round(request.quantity, 4) if request.quantity is not None else line.room
+        if quantity <= 0:
+            raise AppError(
+                ErrorCode.PROC_GRIR_CATCH_UP_INVALID,
+                f"a catch-up moves a positive quantity, and order {request.order_no} line "
+                f"{request.line_no} asked for {quantity}",
+            )
+        if quantity > line.room:
+            raise AppError(
+                ErrorCode.PROC_GRIR_CATCH_UP_OVER,
+                f"order {request.order_no} line {request.line_no} has {line.room} received and never accrued, "
+                f"not {quantity}; re-running a catch-up refuses rather than accruing twice",
+            )
+        chosen.append((line, quantity))
+    return chosen
+
+
+def _record_catch_up_in_session(  # noqa: PLR0913 — one act, five facts, and the batch that names it
+    session: Session,
+    *,
+    tenant_id: uuid.UUID,
+    line: StrandedLine,
+    declared: uuid.UUID,
+    quantity: Decimal,
+    accrued_on: datetime.date,
+    reason: str,
+    batch_id: uuid.UUID,
+    actor: Principal,
+    correlation_id: str | None,
+) -> CatchUpEntry:
+    """Post one line's late accrual and return it: the row, the journal, the two legs, the audit entry."""
+    amount = round(quantity * line.unit_price, 4)
+    row_id = uuid7()
+    period = ledger._find_period(session, tenant_id, accrued_on)  # noqa: SLF001
+    entry = JournalEntry(
+        id=uuid7(),
+        tenant_id=tenant_id,
+        entry_no=ledger._next_entry_no(session, tenant_id),  # noqa: SLF001
+        entry_date=accrued_on,
+        period_id=period.id,
+        currency=_functional_currency(session, tenant_id),
+        fx_rate=Decimal("1"),
+        description=f"GR/IR catch-up — {line.order_no} line {line.line_no}",
+        source_type="PRC_GRIR_CATCH_UP",
+        source_id=str(row_id),
+        status="DRAFT",
+        correlation_id=correlation_id,
+        created_by=actor.user_id,
+    )
+    session.add(entry)
+    session.flush()
+
+    # The accrual itself, late: the line's own account is debited, the declared one credited — the same two legs
+    # a receipt's accrual posts, because it is the same accounting, only dated after the fact.
+    for index, (account_id, debit, credit) in enumerate(
+        ((line.account_id, amount, ZERO), (declared, ZERO, amount)), start=1
+    ):
+        session.add(
+            JournalLine(
+                id=uuid7(),
+                tenant_id=tenant_id,
+                entry_id=entry.id,
+                line_no=index,
+                account_id=account_id,
+                debit=debit,
+                credit=credit,
+                currency=entry.currency,
+                fx_rate=Decimal("1"),
+                memo=f"catch-up of {line.order_no} line {line.line_no}",
+            )
+        )
+    session.flush()
+
+    try:
+        session.execute(
+            text(
+                """
+                INSERT INTO prc.gr_ir_catch_up (
+                    id, tenant_id, batch_id, order_line_id, quantity, unit_price, amount,
+                    accrued_on, reason, entry_id, correlation_id, created_by
+                ) VALUES (
+                    :id, :t, :batch, :line, :qty, :price, :amount,
+                    :on, :reason, :entry, :corr, :by
+                )
+                """
+            ),
+            {
+                "id": str(row_id),
+                "t": str(tenant_id),
+                "batch": str(batch_id),
+                "line": str(line.line_id),
+                "qty": quantity,
+                "price": line.unit_price,
+                "amount": amount,
+                "on": accrued_on,
+                "reason": reason,
+                "entry": str(entry.id),
+                "corr": correlation_id,
+                "by": str(actor.user_id),
+            },
+        )
+    except DBAPIError as exc:
+        raise _translate(exc) from exc
+
+    post_accrual(session, entry, actor)
+
+    audit.record(
+        session,
+        tenant_id=tenant_id,
+        principal=actor,
+        action="procurement.gr_ir.catch_up",
+        entity_type="prc.gr_ir_catch_up",
+        entity_id=row_id,
+        correlation_id=correlation_id,
+        detail={
+            "batch_id": str(batch_id),
+            "order_no": line.order_no,
+            "line_no": line.line_no,
+            "quantity": str(quantity),
+            "amount": str(amount),
+            "accrued_on": accrued_on.isoformat(),
+            "reason": reason,
+        },
+    )
+    return CatchUpEntry(
+        id=row_id,
+        batch_id=batch_id,
+        order_no=line.order_no,
+        line_no=line.line_no,
+        quantity=quantity,
+        unit_price=line.unit_price,
+        amount=amount,
+        accrued_on=accrued_on,
+        reason=reason,
+        entry_id=entry.id,
+    )
+
+
+def _period_is_open(session: Session, tenant_id: uuid.UUID, on_date: datetime.date) -> bool:
+    """Would a posting dated `on_date` be accepted? Asked without locking: this is a preview."""
+    status = session.scalar(
+        text(
+            """
+            SELECT p.status FROM fin.fiscal_period p
+             WHERE p.tenant_id = :t AND p.starts_on <= :on AND p.ends_on >= :on
+            """
+        ),
+        {"t": str(tenant_id), "on": on_date},
+    )
+    return str(status) == "OPEN" if status is not None else False
