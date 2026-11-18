@@ -1,13 +1,15 @@
 # applied canonical DDL from backend/sql
 # engine: PostgreSQL 18.6 (PGlite 0.5.16)
 
-PASS  six procurement tables exist  [6]
+PASS  seven procurement tables exist  [7]
 PASS  RLS is enabled and forced on control_account
 PASS  exactly one policy on control_account  [n=1]
 PASS  RLS is enabled and forced on goods_receipt
 PASS  exactly one policy on goods_receipt  [n=1]
 PASS  RLS is enabled and forced on goods_receipt_line
 PASS  exactly one policy on goods_receipt_line  [n=1]
+PASS  RLS is enabled and forced on gr_ir_write_off
+PASS  exactly one policy on gr_ir_write_off  [n=1]
 PASS  RLS is enabled and forced on invoice_match
 PASS  exactly one policy on invoice_match  [n=1]
 PASS  RLS is enabled and forced on purchase_order
@@ -54,6 +56,6 @@ PASS  the first of them bills the delivery  [{"billed_quantity":"10.0000"}]
 PASS  the second cannot post against a delivery already billed  [PROC-MATCH-OVER: the bill claims 20.0000 against 10.0000 received on that line]
 PASS  a tenant that requires matching cannot post a bill that names no order  [PROC-UNMATCHED-BILL: this tenant requires matching and 1 line(s) name no order line]
 PASS  a tenant sees only its own orders  [{"n":0}]
-PASS  a receipt cannot point at another tenant's order  [PROC-ORDER-UNKNOWN: order 9af1e189-2f64-44e7-a8de-afe39aa4599e does not exist in this tenant]
+PASS  a receipt cannot point at another tenant's order  [PROC-ORDER-UNKNOWN: order e7dcd523-99a4-4c2a-b001-5c1376f5af7d does not exist in this tenant]
 
 RESULT: PASS (the procurement guards hold)

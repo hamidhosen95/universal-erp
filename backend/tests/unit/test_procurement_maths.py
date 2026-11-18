@@ -219,7 +219,7 @@ def test_the_seed_file_declares_the_same_five_codes() -> None:
 # ------------------------------------------------------------------ the codes a client sees
 def test_every_procurement_code_has_an_http_status() -> None:
     codes = [code for code in ErrorCode if str(code).startswith("PROC-")]
-    assert len(codes) == 16
+    assert len(codes) == 19  # 16 through E09, plus E24's three write-off refusals
     for code in codes:
         assert code in _STATUS_BY_CODE, f"{code} has no status, so it would answer 500"
     assert _STATUS_BY_CODE[ErrorCode.PROC_ORDER_UNKNOWN] == 404
@@ -228,6 +228,11 @@ def test_every_procurement_code_has_an_http_status() -> None:
     assert _STATUS_BY_CODE[ErrorCode.PROC_UNMATCHED_BILL] == 409
     assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_ACCOUNT_INVALID] == 422
     assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_LEG_INVALID] == 409
+    # Epic E24: more than is accrued is a conflict, a malformed write-off is unprocessable, and changing
+    # one is a conflict with history rather than a validation slip.
+    assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_WRITE_OFF_OVER] == 409
+    assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_WRITE_OFF_INVALID] == 422
+    assert _STATUS_BY_CODE[ErrorCode.PROC_GRIR_WRITE_OFF_IMMUTABLE] == 409
 
 
 def test_a_refusal_carries_the_code_and_a_sentence() -> None:
@@ -265,8 +270,12 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         "PROC-GRIR-NOT-DECLARED",
         "PROC-GRIR-ACCOUNT-INVALID",
         "PROC-GRIR-LEG-INVALID",
+        # Epic E24 — the write-off's three refusals, raised by `103_gr_ir_write_off.sql`
+        "PROC-GRIR-WRITE-OFF-INVALID",
+        "PROC-GRIR-WRITE-OFF-OVER",
+        "PROC-GRIR-WRITE-OFF-IMMUTABLE",
     }
-    sql_all = _sql("96_procurement.sql") + _sql("97_gr_ir.sql")
+    sql_all = _sql("96_procurement.sql") + _sql("97_gr_ir.sql") + _sql("103_gr_ir_write_off.sql")
     for marker, code in grir._DB_ERROR_CODES:  # noqa: SLF001
         assert marker == str(code), f"{marker} does not match its code {code}"
         assert f"{marker}:" in sql_all, f"{marker} is not raised anywhere in the DDL"

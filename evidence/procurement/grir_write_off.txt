@@ -1,0 +1,9 @@
+# the same eighteen tests, run on the branch (E24 applied)
+## engine
+PostgreSQL 16.2 on x86_64-pc-linux-gnu, compiled by gcc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11), 64-bit
+
+## code under test
+54f0401 Merge pull request #29 from hamidhosen95/arena/9eb87c56-universal-erp
+
+..................                                                       [100%]
+18 passed in 5.60s

@@ -57,8 +57,13 @@ TOLERANCE = Decimal("0.00005")
 GR_IR_KIND = "GR_IR"
 
 #: The refusals this module can receive. Kept here rather than imported from the procurement
-#: service, which imports this module — the three markers are the whole of the accrual's vocabulary.
+#: service, which imports this module — these markers are the whole of the accrual's vocabulary. Order
+#: matters: the three write-off markers share a prefix with each other, so they are matched before the
+#: declaration's.
 _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
+    ("PROC-GRIR-WRITE-OFF-OVER", ErrorCode.PROC_GRIR_WRITE_OFF_OVER),
+    ("PROC-GRIR-WRITE-OFF-IMMUTABLE", ErrorCode.PROC_GRIR_WRITE_OFF_IMMUTABLE),
+    ("PROC-GRIR-WRITE-OFF-INVALID", ErrorCode.PROC_GRIR_WRITE_OFF_INVALID),
     ("PROC-GRIR-NOT-DECLARED", ErrorCode.PROC_GRIR_NOT_DECLARED),
     ("PROC-GRIR-ACCOUNT-INVALID", ErrorCode.PROC_GRIR_ACCOUNT_INVALID),
     ("PROC-GRIR-LEG-INVALID", ErrorCode.PROC_GRIR_LEG_INVALID),
@@ -333,6 +338,7 @@ class OpenLine:
     description: str
     received: Decimal
     billed: Decimal
+    written_off: Decimal
     outstanding: Decimal
     unit_price: Decimal
     value: Decimal
@@ -367,9 +373,14 @@ def _open_in_session(
                    l.description                         AS description,
                    round(sum(g.quantity)::numeric, 4)    AS received,
                    round(l.billed_quantity, 4)           AS billed,
-                   round((sum(g.quantity) - l.billed_quantity)::numeric, 4) AS outstanding,
+                   -- Epic E24 / D-60: what was written off is no longer accrued, and the date matters —
+                   -- a schedule as at 30 November is not moved by a decision taken in December.
+                   round(prc.gr_ir_written_off(l.id, :as_of), 4) AS written_off,
+                   round((sum(g.quantity) - l.billed_quantity
+                          - prc.gr_ir_written_off(l.id, :as_of))::numeric, 4) AS outstanding,
                    round(l.unit_price, 4)                AS unit_price,
-                   round((sum(g.quantity) - l.billed_quantity) * l.unit_price, 4) AS value,
+                   round((sum(g.quantity) - l.billed_quantity
+                          - prc.gr_ir_written_off(l.id, :as_of)) * l.unit_price, 4) AS value,
                    a.code                                AS account_code
               FROM prc.goods_receipt_line g
               JOIN prc.goods_receipt r      ON r.id = g.receipt_id
@@ -378,8 +389,9 @@ def _open_in_session(
               JOIN fin.account a             ON a.id = l.account_id
              WHERE g.tenant_id = :t
                AND r.received_on <= :as_of
-             GROUP BY o.order_no, l.line_no, l.description, l.billed_quantity, l.unit_price, a.code
-            HAVING sum(g.quantity) - l.billed_quantity > 0
+             GROUP BY l.id, o.order_no, l.line_no, l.description, l.billed_quantity, l.unit_price, a.code
+            HAVING sum(g.quantity) - l.billed_quantity
+                   - prc.gr_ir_written_off(l.id, :as_of) > 0
              ORDER BY o.order_no, l.line_no
             """
         ),
@@ -392,6 +404,7 @@ def _open_in_session(
             description=str(row.description),
             received=Decimal(row.received),
             billed=Decimal(row.billed),
+            written_off=Decimal(row.written_off),
             outstanding=Decimal(row.outstanding),
             unit_price=Decimal(row.unit_price),
             value=Decimal(row.value),
@@ -481,3 +494,232 @@ def _ledger_balance(session: Session, tenant_id: uuid.UUID, *, as_of: datetime.d
         {"t": str(tenant_id), "a": str(account_id), "as_of": as_of},
     ).scalar()
     return Decimal(value or 0)
+
+
+# ================================================================== writing off an accrual (epic E24)
+@dataclass(frozen=True)
+class WriteOff:
+    """One released accrual, as the product reports it."""
+
+    id: uuid.UUID
+    order_no: str
+    line_no: int
+    quantity: Decimal
+    unit_price: Decimal
+    amount: Decimal
+    written_off_on: datetime.date
+    reason: str
+    entry_id: uuid.UUID
+
+
+def write_off(
+    tenant_id: uuid.UUID,
+    *,
+    order_no: str,
+    line_no: int,
+    quantity: Decimal,
+    written_off_on: datetime.date,
+    reason: str,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> WriteOff:
+    """Release the accrual on one order line, on the record and in the ledger (defect D-60).
+
+    The liability is reversed where it was made: **DR the GR/IR account, CR the order line's own account**, for
+    `quantity × unit_price`. That is the accrual undone, not income — nothing is earned by cancelling a debt
+    that was never real (ADR-0033).
+
+    The database has the last word. `prc.assert_gr_ir_write_off_valid` recomputes the value from the order,
+    refuses more than is outstanding, and refuses a journal whose legs are not exactly this reversal.
+    """
+    reason = reason.strip()
+    quantity = round(quantity, 4)
+    if quantity <= 0:
+        raise AppError(ErrorCode.PROC_GRIR_WRITE_OFF_INVALID, "a write-off releases a positive quantity")
+    if not 8 <= len(reason) <= 500:
+        # A write-off with no reason is an adjustment nobody decided; the length is the cheap half of that
+        # rule and the database enforces the same bound.
+        raise AppError(
+            ErrorCode.PROC_GRIR_WRITE_OFF_INVALID,
+            "a write-off needs a reason of at least 8 characters — it releases a liability, and the "
+            "reason is the difference between a decision and a disappearance",
+        )
+
+    with tenant_session(tenant_id) as session:
+        row = session.execute(
+            text(
+                """
+                SELECT l.id           AS line_id,
+                       l.tenant_id    AS tenant_id,
+                       l.account_id   AS account_id,
+                       round(l.unit_price, 4) AS unit_price,
+                       round((coalesce(r.received, 0) - l.billed_quantity)::numeric, 4) AS unbilled
+                  FROM prc.purchase_order_line l
+                  JOIN prc.purchase_order o ON o.id = l.order_id
+                  LEFT JOIN (
+                        SELECT g.order_line_id, sum(g.quantity) AS received
+                          FROM prc.goods_receipt_line g
+                         WHERE g.order_line_id IS NOT NULL
+                         GROUP BY g.order_line_id
+                  ) r ON r.order_line_id = l.id
+                 WHERE l.tenant_id = :t AND o.order_no = :no AND l.line_no = :line
+                """
+            ),
+            {"t": str(tenant_id), "no": order_no, "line": line_no},
+        ).first()
+        if row is None:
+            raise AppError(ErrorCode.PROC_ORDER_UNKNOWN, f"order {order_no} has no line {line_no}")
+
+        declared = gr_ir_account_id(session, tenant_id)
+        if declared is None:
+            raise AppError(
+                ErrorCode.PROC_GRIR_NOT_DECLARED,
+                "nothing is accrued for this tenant, so there is nothing to write off",
+            )
+
+        unit_price = Decimal(str(row.unit_price))
+        amount = round(quantity * unit_price, 4)
+        write_off_id = uuid7()
+        period = ledger._find_period(session, tenant_id, written_off_on)  # noqa: SLF001
+        entry = JournalEntry(
+            id=uuid7(),
+            tenant_id=tenant_id,
+            entry_no=ledger._next_entry_no(session, tenant_id),  # noqa: SLF001
+            entry_date=written_off_on,
+            period_id=period.id,
+            currency=_functional_currency(session, tenant_id),
+            fx_rate=Decimal("1"),
+            description=f"GR/IR write-off — {order_no} line {line_no}",
+            source_type="PRC_GRIR_WRITE_OFF",
+            # The row is the document, so the entry names the row: that binding is what lets the journal
+            # prove the row and the row prove the journal, without either trusting the caller.
+            source_id=str(write_off_id),
+            status="DRAFT",
+            correlation_id=correlation_id,
+            created_by=actor.user_id,
+        )
+        session.add(entry)
+        session.flush()
+        legs = (
+            (declared, amount, ZERO),
+            (row.account_id, ZERO, amount),
+        )
+        for index, (account_id, debit, credit) in enumerate(legs, start=1):
+            session.add(
+                JournalLine(
+                    id=uuid7(),
+                    tenant_id=tenant_id,
+                    entry_id=entry.id,
+                    line_no=index,
+                    account_id=account_id,
+                    debit=debit,
+                    credit=credit,
+                    currency=entry.currency,
+                    fx_rate=Decimal("1"),
+                    memo=f"write-off of {order_no} line {line_no}",
+                )
+            )
+        session.flush()
+
+        try:
+            session.execute(
+                text(
+                    """
+                    INSERT INTO prc.gr_ir_write_off (
+                        id, tenant_id, order_line_id, quantity, unit_price, amount,
+                        written_off_on, reason, entry_id, correlation_id, created_by
+                    ) VALUES (
+                        :id, :t, :line, :qty, :price, :amount,
+                        :on, :reason, :entry, :corr, :by
+                    )
+                    """
+                ),
+                {
+                    "id": str(write_off_id),
+                    "t": str(tenant_id),
+                    "line": str(row.line_id),
+                    "qty": quantity,
+                    "price": unit_price,
+                    "amount": amount,
+                    "on": written_off_on,
+                    "reason": reason,
+                    "entry": str(entry.id),
+                    "corr": correlation_id,
+                    "by": str(actor.user_id),
+                },
+            )
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        # Posted inside the same transaction the row was written in. The row's journal proof is deferred to
+        # commit *by design* — the entry cannot exist, let alone be posted, before the row it belongs to —
+        # so the service asks for it here rather than at the door: a refusal is then this module's refusal
+        # (a code and a sentence) instead of a 500 escaping the transaction.
+        post_accrual(session, entry, actor)
+
+        try:
+            session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.gr_ir.write_off",
+            entity_type="prc.gr_ir_write_off",
+            entity_id=write_off_id,
+            correlation_id=correlation_id,
+            detail={
+                "order_no": order_no,
+                "line_no": line_no,
+                "quantity": str(quantity),
+                "amount": str(amount),
+                "written_off_on": written_off_on.isoformat(),
+                "reason": reason,
+            },
+        )
+        return WriteOff(
+            id=write_off_id,
+            order_no=order_no,
+            line_no=line_no,
+            quantity=quantity,
+            unit_price=unit_price,
+            amount=amount,
+            written_off_on=written_off_on,
+            reason=reason,
+            entry_id=entry.id,
+        )
+
+
+def write_off_list(tenant_id: uuid.UUID) -> list[WriteOff]:
+    """Every write-off this tenant has made, newest first. Read-only: the rows are history."""
+    with tenant_session(tenant_id) as session:
+        rows = session.execute(
+            text(
+                """
+                SELECT w.id, o.order_no, l.line_no, w.quantity, w.unit_price, w.amount,
+                       w.written_off_on, w.reason, w.entry_id
+                  FROM prc.gr_ir_write_off w
+                  JOIN prc.purchase_order_line l ON l.id = w.order_line_id
+                  JOIN prc.purchase_order o      ON o.id = l.order_id
+                 WHERE w.tenant_id = :t
+                 ORDER BY w.written_off_on DESC, o.order_no, l.line_no
+                """
+            ),
+            {"t": str(tenant_id)},
+        ).all()
+    return [
+        WriteOff(
+            id=row.id,
+            order_no=str(row.order_no),
+            line_no=int(row.line_no),
+            quantity=Decimal(str(row.quantity)),
+            unit_price=Decimal(str(row.unit_price)),
+            amount=Decimal(str(row.amount)),
+            written_off_on=row.written_off_on,
+            reason=str(row.reason),
+            entry_id=row.entry_id,
+        )
+        for row in rows
+    ]

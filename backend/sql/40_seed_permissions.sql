@@ -71,7 +71,10 @@ ON CONFLICT (code) DO NOTHING;
 -- the account a liability is parked in is a balance-sheet decision, so it is human-only.
 INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('procurement.settings.read',   'procurement', 'Read the GR/IR declaration and the open schedule', false),
-    ('procurement.settings.manage', 'procurement', 'Declare, re-point or withdraw the GR/IR account',   true)
+    ('procurement.settings.manage', 'procurement', 'Declare, re-point or withdraw the GR/IR account',   true),
+    -- Epic E24 / D-60: releasing an accrual that will never be invoiced. Ranked with the declaration,
+    -- because both decide what the balance sheet says about goods on the dock.
+    ('procurement.gr_ir.write_off',  'procurement', 'Write off an accrual that will never be invoiced',  true)
 ON CONFLICT (code) DO NOTHING;
 
 -- The scheduler (epic E11). Reading the schedule and the run history is a monitoring question; deciding

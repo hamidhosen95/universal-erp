@@ -6,7 +6,7 @@
 | **Plan** | `docs/reviews/EPIC_E09_GRIR_PLAN.md` (merged `8004c22`, PR #14) |
 | **Decision record** | `docs/adr/ADR-0019-gr-ir-accrual.md` |
 | **Defect closed** | **D-55** — for a tenant that declares the account, and stated as such everywhere |
-| **Defects created** | **D-60** (an accrual that will never reverse is reported, never written off), **D-61** (no back-fill), **D-62** (the account is tenant-wide) |
+| **Defects created** | **D-60** (an accrual that will never reverse is reported, never written off — *closed by E24, ADR-0033*), **D-61** (no back-fill), **D-62** (the account is tenant-wide) |
 | **Cost** | 4 pw planned; the build fits inside it |
 | **Tests** | **732** pass with PostgreSQL, **479 passed / 253 skipped** without — 677 → 732, **+55** |
 

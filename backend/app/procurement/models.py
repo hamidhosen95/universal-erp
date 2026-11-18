@@ -18,6 +18,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     TIMESTAMP,
+    Date,
     FetchedValue,
     ForeignKey,
     Integer,
@@ -182,3 +183,35 @@ class ControlAccount(Base):
     updated_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
     updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+
+
+class GrIrWriteOff(Base):
+    """A released accrual (epic E24, defect D-60): the receipt that will never be invoiced.
+
+    A row rather than a quantity on the line, because the decision needs a who, a when, a why and the journal
+    that carries it — and because a write-off is history: the guards in `103_gr_ir_write_off.sql` refuse an
+    update and a delete, and `app_rw` holds no grant for either.
+    """
+
+    __tablename__ = "gr_ir_write_off"
+    __table_args__ = (
+        UniqueConstraint("entry_id", name="gr_ir_write_off_entry_uniq"),
+        {"schema": "prc"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.tenant.id"))
+    order_line_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("prc.purchase_order_line.id")
+    )
+    quantity: Mapped[Decimal] = mapped_column(MONEY)
+    unit_price: Mapped[Decimal] = mapped_column(MONEY)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    written_off_on: Mapped[datetime.date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String)
+    entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"))
+    correlation_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=FetchedValue()
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))

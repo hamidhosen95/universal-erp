@@ -1130,3 +1130,121 @@ order, the two sides described once, the skip wording, and the draft summary's w
 Measured against `7b0a909`, **9 of the 11 fail** — the two that pass are the December draft and the closed-month
 refusal, both true before this epic. Raw output: `evidence/finance/close_before_e23.txt` and
 `evidence/finance/integration_close_both_sides.txt`. See ADR-0032 and `docs/reviews/EPIC_E23.md`.
+
+## 30. An accrual that will never reverse, released on the record (epic E24, 18 November 2026)
+
+E09 built the GR/IR accrual and wrote its edge into the schema's own header, in the same paragraph as the rules it
+enforced: *nothing is written off — an accrual that will never reverse stays in the open schedule for as long as it
+stands (D-60) rather than disappearing into an adjustment nobody decided.* The default was right, and it was not a
+complete product. A delivery that is never invoiced — the supplier waives it, the goods are scrapped after
+acceptance, an over-delivery is billed short — leaves a credit standing on the declared GR/IR account for ever. The
+schedule keeps valuing it and the reconciliation keeps **passing**, because the accrual and the control account
+agree with each other; the balance sheet carries a liability the business does not owe, and no step can notice.
+
+That is the shape of the defect: not a wrong number, an **absent verb**. The remedies that existed were denials of
+the receipt — a correction receipt of −100 says the goods never arrived, a zero-quantity match bills nothing, and a
+manual journal against the account is refused by `prc.assert_grir_leg`. E24 adds the verb back.
+
+### 30.1 What a write-off is
+
+**A row (`prc.gr_ir_write_off`) and a posted journal that reverses the accrual where it was made: DR the declared
+GR/IR account, CR the order line's own account, for `quantity × the order's unit price`.**
+
+```text
+100 units ordered at 120.00, all delivered 5 November and accrued
+  schedule 12,000   ledger 2100 −12,000   difference 0   GRIR_RECONCILED PASSED
+the bill never comes; on 20 November somebody decides it never will
+  write-off 100 × 120.00 → DR 2100 12,000 / CR 5000 12,000 (entry PRC_GRIR_WRITE_OFF)
+  schedule 0        ledger 2100 0         difference 0   GRIR_RECONCILED PASSED
+  received_quantity still 100 — the delivery is not denied
+```
+
+Three properties make it a reversal rather than an adjustment:
+
+| Property | Why |
+|---|---|
+| the **direction** | the accrual credited the GR/IR account; the release debits it. Nothing is earned by cancelling a debt that was never real, so nothing credits income |
+| the **price** | the order line's `unit_price`, exactly. A different price restates the accrual instead of reversing it |
+| the **bound** | `received − billed − released`, and `released` counts every row ever written, not only those dated before this one — a backdated release must not free the same units twice |
+
+A write-off is dated, and the date is the tenant's business day unless the caller names one (ADR-0029). It is a
+posting, so a closed month refuses it like any other entry.
+
+### 30.2 The row is history
+
+`app_rw` holds `SELECT, INSERT` and nothing else; the table is `FORCE ROW LEVEL SECURITY` with one policy; an
+`UPDATE`, a `DELETE` and a `TRUNCATE` are refused by trigger even for a session that holds the grant. A write-off
+names its journal, and its journal names the write-off — `fin.journal_entry.source_type = 'PRC_GRIR_WRITE_OFF'`
+with `source_id` the row's id — so neither can be borrowed to prove the other.
+
+### 30.3 Two guards, one rule
+
+`prc.assert_gr_ir_write_off_valid()` runs twice:
+
+* **immediately**, `BEFORE INSERT`, proving everything the row alone can prove — the line exists, belongs to this
+  tenant, carries this tenant's price, the amount is `quantity × price`, the quantity fits inside what is
+  outstanding, and the journal is this row's journal;
+* **at commit**, through a deferrable constraint trigger, proving the journal's status and its two legs.
+
+The second pass exists because the service legitimately writes the row while the entry is still a `DRAFT` and posts
+it in the same transaction: a check that ran only at insert could not see the posting, and a check that ran only at
+commit would turn every ordinary mistake into a 500. Both run; the service asks for the deferred pass itself with
+`SET CONSTRAINTS ALL IMMEDIATE` before it returns, so a refusal reaches the caller as a code and a sentence.
+
+The row guard's bound deliberately excludes `NEW.id`: the same function runs again when the row is already in the
+table, and a first release of 100 units would otherwise be measured against itself ("100 units exceed the 0.0000
+still accrued").
+
+### 30.4 The accent E09 wrote, kept
+
+`prc.assert_grir_leg()` refuses any posting that moves the declared GR/IR account without a document behind it, and
+it refused every write-off — correctly. The fix was not an exemption: `prc.gr_ir_expected` gained the write-off as a
+**third kind of document**, beside a receipt and a bill. The account keeps one rule, and the new verb lives inside
+it. This is why the close's `GRIR_RECONCILED` step needed no change at all: the release is part of the accrual's own
+vocabulary, so the step that reconciles the accrual still reconciles it.
+
+### 30.5 The schedule at a date
+
+`prc.gr_ir_written_off(line, as_of)` counts rows dated on or before the day the schedule is drawn at, so a November
+schedule is not moved by a December decision (ADR-0031). The open line prints `written_off` next to `received` and
+`billed`, and a line whose outstanding quantity reaches zero leaves the schedule:
+
+```text
+order    line  received  billed  written off  outstanding  value
+PO-1     1     20.0000   0.0000  100.0000     0.0000       0.0000     ← gone from the schedule
+PO-2     1     100.0000  0.0000  20.0000      80.0000       9,600.00   ← still accrued, and says why
+```
+
+Printing the column is not decoration: a schedule that silently lost 20 units would look exactly like one where 20
+units were never received, and the two mean opposite things about the dock.
+
+### 30.6 The proof
+
+`backend/tests/integration/test_grir_write_off.py` — **18 tests** on PostgreSQL 16.2. Happy path: the ledger is read
+from `fin.journal_line` directly (not through the service that wrote it) and shows `2100` DR 12,000 / `5000` CR
+12,000, after which `2100` is 0, `5000` is 0 and the bank is untouched; the schedule drops to 0 and the two halves
+still agree (`difference 0`, `0 open line(s)`); the close's `GRIR_RECONCILED` step passes with "ledger 0 against a
+schedule of 0" and the month closes. Partial: 20 of 100 releases 2,400 and leaves 9,600 accrued. Dated: a schedule
+as at the 10th is 12,000 although the release is dated the 20th. Refusals: over-release (`PROC-GRIR-WRITE-OFF-OVER`,
+including a backdated attempt after a full release), a short reason (`-INVALID`), an undeclared tenant
+(`PROC-GRIR-NOT-DECLARED`), a closed month (`FIN-PERIOD-CLOSED`), a borrowed journal (`-INVALID`, service bypassed),
+`UPDATE`/`DELETE`/`TRUNCATE` refused both by grant and by trigger, another tenant's order (`PROC-ORDER-UNKNOWN`), and
+the one that states the epic: after the release `received_quantity` is still 100 while the liability is 0, which is
+exactly what the correction-receipt workaround could not do.
+
+`backend/tests/unit/test_grir_api.py` — **7 more** on the surface: two routes, human-only, an AI refused with the
+service never called, `201` with its journal, the tenant's business day as the default date, a short reason rejected
+before the service runs, and `409` with `PROC-GRIR-WRITE-OFF-OVER`.
+
+Measured against `54f0401`, **18 of 18 fail** — the table, the function and the verb do not exist there. Raw output:
+`evidence/procurement/grir_write_off_before_e24.txt` and `evidence/procurement/grir_write_off.txt`. See ADR-0033 and
+`docs/reviews/EPIC_E24.md`.
+
+### 30.7 What it does not do
+
+**A wrong write-off cannot be undone** (D-92). The row is immutable, and its entry may not be reversed: the E09 leg
+guard refuses a `REVERSAL` that moves the GR/IR account, by the same rule that refuses the reversal of any accrual
+entry. The follow-up is a *restore* — a signed row that puts the accrual back, bounded by what was released — and it
+is named rather than half-built. **Who may release above an amount** (D-93) is a maker-checker threshold and needs an
+owner policy: the amount, and who counts as a checker in a three-user tenant. There is **no automatic aging
+write-off**, because a job that frees money without a person is what ADR-0008 exists to prevent.

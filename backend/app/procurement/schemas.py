@@ -233,6 +233,9 @@ class OpenLineRead(BaseModel):
     description: str
     received: Decimal
     billed: Decimal
+    #: Released on purpose (epic E24) — printed, because a schedule that silently lost 20 units would look
+    #: exactly like one where the 20 units were never received.
+    written_off: Decimal = Decimal("0")
     outstanding: Decimal
     unit_price: Decimal
     value: Decimal
@@ -259,3 +262,35 @@ class GrirReconciliationRead(BaseModel):
     difference: Decimal
     lines: int
     agrees: bool
+
+
+class GrirWriteOffCreate(BaseModel):
+    """Release the accrual on one order line (epic E24, defect D-60)."""
+
+    order_no: str = Field(min_length=1, max_length=40)
+    line_no: int = Field(ge=1)
+    quantity: Decimal = Field(gt=0, decimal_places=4)
+    written_off_on: datetime.date | None = Field(
+        default=None,
+        description="The accounting date of the release; defaults to the tenant's business day",
+    )
+    reason: str = Field(
+        min_length=8,
+        max_length=500,
+        description="Why this receipt will never be invoiced — the difference between a decision and a "
+        "disappearance",
+    )
+
+
+class GrirWriteOffRead(BaseModel):
+    """One released accrual, with the journal that carries it."""
+
+    id: uuid.UUID
+    order_no: str
+    line_no: int
+    quantity: Decimal
+    unit_price: Decimal
+    amount: Decimal
+    written_off_on: datetime.date
+    reason: str
+    entry_id: uuid.UUID
