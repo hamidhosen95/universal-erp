@@ -231,7 +231,7 @@ Full table catalogue and column-level dictionary: `DATABASE_DESIGN.md`.
 - OpenTelemetry traces spanning web → api → db → worker; exemplars link traces to metrics.
 - Golden-signal dashboards per deployment unit; SLOs: availability, p95 latency, posting error rate, outbox lag, reconciliation difference count.
 - Alerts route to an on-call runbook; every alert has a runbook entry (no alert without a remediation path).
-- **Business-level monitors** (the ones that actually matter): unbalanced-voucher attempts, reconciliation differences, sequence gaps, failed postings by error code, blocked statutory outputs, job DLQ depth, and — since E27 — **the notification dead-letter count** (`GET /platform/notification-deliveries?status=DEAD`), because a message nobody received is silence rather than a difference.
+- **Business-level monitors** (the ones that actually matter): unbalanced-voucher attempts, reconciliation differences, sequence gaps, failed postings by error code, blocked statutory outputs, job DLQ depth, **the trial balance's own latency** (E28 measured 0.6 s at a million lines; when it crosses five seconds the projection in D-102 is due), and — since E27 — **the notification dead-letter count** (`GET /platform/notification-deliveries?status=DEAD`), because a message nobody received is silence rather than a difference.
 
 ## 11. Security architecture summary
 
@@ -246,7 +246,7 @@ Microservices for their own sake; event sourcing as the system of record; a plug
 | Risk | Impact | Mitigation |
 |---|---|---|
 | The metadata/document layer over-generates and hides business logic | Wrong postings | Consequential documents must be hand-written (ADR-0012 §3); CI check forbids ledger writes from generated code |
-| RLS performance regression on very large tenant tables | Latency | Tenant-first PKs, monthly partitions, projection tables, load tests at 100M lines |
+| RLS performance regression on very large tenant tables | Latency | Tenant-first PKs; **measured, not assumed** (E28, ADR-0037): RLS costs ~0 (498 ms with the policy, 530 ms without, at 1M lines), the transaction paths are fine (a posting is 11 ms), and the as-of reports are linear in history at ~0.6 s per million lines. No partitions (a range partition does not help a cumulative balance); a **projection is due before 8M lines per tenant** (D-102) |
 | Posting engine becomes a god-service | Coupling | Engine is event-driven and rule-bound; modules never pass accounts; 62-rule catalogue keeps behaviour in data |
 | Multi-currency rounding defects | Ledger imbalance | ADR-0005 golden files + property tests + DB balance trigger per currency |
 | Agent-generated code drifts from contracts | Integration breakage | Contract diff gate (ADR-0011), boundary tests, invariant suite (ADR-0010) |

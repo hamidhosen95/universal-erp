@@ -133,6 +133,16 @@ more after the cause is fixed. One replay buys one attempt; the row keeps the at
 buried, and `replays` counts the door openings. **A route nobody configured is the same as no route** — the delivery log
 is the second probe worth configuring, and the first one a person must read.
 
+**The load instrument.** `./tools/run_load_checks.sh` fills one tenant's ledger (500,000 entries, 1,000,000 lines by
+default; `ERP_LOAD_ENTRIES` to change it) and writes `evidence/platform/load_ledger.txt`: posting latency through the
+guard, the trial balance, an account's ledger, journal pagination, the cost of Row Level Security with and without the
+policy, and `EXPLAIN (ANALYZE, BUFFERS)` for the two plans whose shape is the argument. It is **not** in
+`run_platform_checks.sh` — two minutes of ledger filling does not belong on every commit — so it belongs in the
+release-candidate checklist instead: run it on staging, compare the numbers with the last release, and treat a
+doubling as a regression before a customer does. The curve to watch is the trial balance: **~0.6 s per million lines**
+(E28, ADR-0037). Straight-line growth is expected; what is not acceptable is crossing five seconds, which is where
+D-102's projection becomes due.
+
 **Runbooks required before v1.0** (each with steps, verification and rollback): install, upgrade, rollback, backup/restore, tenant provisioning, tenant suspension, licence renewal, incident response, data-export request, certificate rotation, migration wave halt, reconciliation breach, sequence gap investigation.
 
 ## 8. Deployment acceptance criteria (v1.0)
