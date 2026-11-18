@@ -1,32 +1,37 @@
-# The ledger under load — raw output (epic E28)
-# captured 2026-11-18T12:11:11Z · requested=500000 entries · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# The ledger under load — raw output (epics E28 and E29)
+# captured 2026-11-18T12:56:28Z · measuring the book already in the database · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
 # the numbers below are measured on this machine, not a target: a shared CI box and a laptop disagree by 2-3x
 
-# The ledger under load (epic E28, ADR-0037)
+# The ledger under load (epics E28 and E29; ADR-0037, ADR-0038)
 
-generated 500000 entries / 1000000 lines in 39.7s
+projected them into 1,202 rollup rows (triggers were off; the rebuild is the runbook)
 
-**volume:** 510,001 journal entries, 1,020,002 journal lines, one tenant
+**volume:** 510,013 journal entries, 1,020,026 journal lines, one tenant
 
 ## Latency, through the service layer
 
 | path | what it reads | min ms | median ms | p95 ms | max ms |
 |---|---|---:|---:|---:|---:|
-| a posting, with the guard, at volume | post_entry, 2 lines | 9 | 9 | 10 | 10 |
-| the trial balance as of today | every posted line ever | 1644 | 1759 | 2035 | 2035 |
-| the trial balance at mid-year | every posted line to 30 June | 1536 | 1708 | 5069 | 5069 |
-| one account's ledger for the year | the drill-down behind a balance | 58 | 68 | 117 | 117 |
-| the entry list, first page | limit 50, offset 0 | 13 | 16 | 27 | 27 |
-| the entry list, page 101 | limit 50, offset 5000 | 15 | 16 | 17 | 17 |
+| a posting, with the guard, at volume | post_entry, 2 lines | 9 | 10 | 11 | 11 |
+| the trial balance as of today | the projection, one row per account per day | 3 | 3 | 4 | 4 |
+| the trial balance at mid-year | the projection, bounded at 30 June | 3 | 3 | 3 | 3 |
+| one account's ledger for the year | its lines; the opening balance is projected | 49 | 52 | 127 | 127 |
+| the entry list, first page | limit 50, offset 0 | 11 | 12 | 24 | 24 |
+| the entry list, page 101 | limit 50, offset 5000 | 13 | 13 | 14 | 14 |
 | the balance sheet | not measured — `FIN-MAPPING-INCOMPLETE` | — | — | — | — |
+| the trial balance from the lines (pre-E29) | the same rows, without the projection | 1688 | 1726 | 1849 | 1849 |
+| the projection's verifier | recompute from the lines and compare | 821 | 880 | 928 | 928 |
 
 ## The cost of isolation
 
 | measurement | result |
 |---|---|
-| the trial balance's SQL, as `app_rw` (policy applied) | 1904 ms median, 1995 ms p95 |
-| the same SQL as a superuser (policy bypassed) | 2031 ms median, 2171 ms p95 |
-| **the cost of isolation here** | -127 ms (-6% of the unscoped query) |
+| the trial balance's SQL as it is written today (E29), `app_rw` | 1.7 ms |
+| the same, policy bypassed | 1.7 ms |
+| **the cost of isolation, today's query** | +0.1 ms (+4%) |
+| the trial balance's SQL as it was written before E29 (the lines), `app_rw` | 1645 ms median, 1738 ms p95 |
+| the same, policy bypassed | 1583 ms median, 1641 ms p95 |
+| **the cost of isolation, the pre-E29 query** | +63 ms (+4%) |
 
 ## The plans
 
@@ -35,54 +40,54 @@ generated 500000 entries / 1000000 lines in 39.7s
 ```text
 Finalize GroupAggregate (actual rows=200 loops=1)
   Group Key: a.code
-  Buffers: shared hit=4081687 read=15227
+  Buffers: shared hit=4081785 read=15229
   ->  Gather Merge (actual rows=600 loops=1)
         Workers Planned: 2
         Workers Launched: 2
-        Buffers: shared hit=4081687 read=15227
+        Buffers: shared hit=4081785 read=15229
         ->  Sort (actual rows=200 loops=3)
               Sort Key: a.code
               Sort Method: quicksort  Memory: 56kB
-              Buffers: shared hit=4081687 read=15227
+              Buffers: shared hit=4081785 read=15229
               Worker 0:  Sort Method: quicksort  Memory: 56kB
               Worker 1:  Sort Method: quicksort  Memory: 56kB
               ->  Partial HashAggregate (actual rows=200 loops=3)
                     Group Key: a.code
                     Batches: 1  Memory Usage: 288kB
-                    Buffers: shared hit=4081671 read=15227
+                    Buffers: shared hit=4081769 read=15229
                     Worker 0:  Batches: 1  Memory Usage: 288kB
                     Worker 1:  Batches: 1  Memory Usage: 288kB
-                    ->  Result (actual rows=306009 loops=3)
-                          One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = '01a1ee8f-d4ab-762e-8c2d-d9ad0e6df390'::uuid)
-                          Buffers: shared hit=4081671 read=15227
-                          ->  Nested Loop (actual rows=306009 loops=3)
-                                Buffers: shared hit=4081671 read=15227
-                                ->  Hash Join (actual rows=340005 loops=3)
+                    ->  Result (actual rows=306017 loops=3)
+                          One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = '01a1eeb6-289d-70d3-8233-e6d47669b490'::uuid)
+                          Buffers: shared hit=4081769 read=15229
+                          ->  Nested Loop (actual rows=306017 loops=3)
+                                Buffers: shared hit=4081769 read=15229
+                                ->  Hash Join (actual rows=340013 loops=3)
                                       Hash Cond: (l.account_id = a.id)
-                                      Buffers: shared hit=1613 read=15227
-                                      ->  Parallel Seq Scan on journal_line l (actual rows=340005 loops=3)
-                                            Filter: (tenant_id = '01a1ee8f-d4ab-762e-8c2d-d9ad0e6df390'::uuid)
-                                            Rows Removed by Filter: 1500
-                                            Buffers: shared hit=1571 read=15227
+                                      Buffers: shared hit=1615 read=15229
+                                      ->  Parallel Seq Scan on journal_line l (actual rows=340013 loops=3)
+                                            Filter: (tenant_id = '01a1eeb6-289d-70d3-8233-e6d47669b490'::uuid)
+                                            Rows Removed by Filter: 1509
+                                            Buffers: shared hit=1570 read=15229
                                       ->  Hash (actual rows=200 loops=3)
                                             Buckets: 1024  Batches: 1  Memory Usage: 19kB
-                                            Buffers: shared hit=20
+                                            Buffers: shared hit=23
                                             ->  Bitmap Heap Scan on account a (actual rows=200 loops=3)
-                                                  Recheck Cond: (tenant_id = '01a1ee8f-d4ab-762e-8c2d-d9ad0e6df390'::uuid)
+                                                  Recheck Cond: (tenant_id = '01a1eeb6-289d-70d3-8233-e6d47669b490'::uuid)
                                                   Heap Blocks: exact=4
-                                                  Buffers: shared hit=20
+                                                  Buffers: shared hit=23
                                                   ->  Bitmap Index Scan on account_tenant_type_idx (actual rows=200 loops=3)
-                                                        Index Cond: (tenant_id = '01a1ee8f-d4ab-762e-8c2d-d9ad0e6df390'::uuid)
-                                                        Buffers: shared hit=8
-                                ->  Index Scan using journal_entry_pkey on journal_entry e (actual rows=1 loops=1020014)
+                                                        Index Cond: (tenant_id = '01a1eeb6-289d-70d3-8233-e6d47669b490'::uuid)
+                                                        Buffers: shared hit=11
+                                ->  Index Scan using journal_entry_pkey on journal_entry e (actual rows=1 loops=1020038)
                                       Index Cond: (id = l.entry_id)
-                                      Filter: ((status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date <= '2026-11-18'::date) AND (tenant_id = '01a1ee8f-d4ab-762e-8c2d-d9ad0e6df390'::uuid))
+                                      Filter: ((status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date <= '2026-11-18'::date) AND (tenant_id = '01a1eeb6-289d-70d3-8233-e6d47669b490'::uuid))
                                       Rows Removed by Filter: 0
-                                      Buffers: shared hit=4080058
+                                      Buffers: shared hit=4080154
 Planning:
-  Buffers: shared hit=95 read=6
-Planning Time: 0.613 ms
-Execution Time: 2134.013 ms
+  Buffers: shared hit=22
+Planning Time: 0.431 ms
+Execution Time: 1771.667 ms
 ```
 
 **the entry list (limit 50, offset 5000)**
@@ -100,12 +105,12 @@ Limit (actual rows=50 loops=1)
               Index Cond: (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)
               Buffers: shared hit=8506 read=10
 Planning:
-  Buffers: shared hit=75
-Planning Time: 0.340 ms
-Execution Time: 10.464 ms
+  Buffers: shared hit=13 read=2
+Planning Time: 0.268 ms
+Execution Time: 11.435 ms
 ```
 
 
-RESULT: measured (tenant 01a1ee8f-d4ab-762e-8c2d-d9ad0e6df390)
+RESULT: measured (tenant 01a1eeb6-289d-70d3-8233-e6d47669b490)
 
 # hosts: one local container, one database, no connection pool warm-up between measurements

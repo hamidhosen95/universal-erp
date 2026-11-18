@@ -1,7 +1,7 @@
 # Platform evidence — epic E01 (tenancy, RLS) and epic E02 (identity, AI authority, audit)
 
 Everything in this directory is **raw captured output** produced by
-`./tools/run_platform_checks.sh` (last full run: 20 November 2026, epics E27 and E28). Nothing here is written by
+`./tools/run_platform_checks.sh` (last full run: 14 November 2026, epics E27, E28 and E29). Nothing here is written by
 hand; the counts in the table below are the ones in the files beside it.
 
 The accounting evidence (epics E04, E04b, E04c, E04d and E05) lives next door in [`../finance/`](../finance/)
@@ -23,7 +23,7 @@ tenant isolation.
 | `supervision_invariants.txt` | `node rls_supervision.test.mjs` (epic E13) | **24 assertions, all PASS** — the global fleet table, forward-only beats, the four-column grant, both doors of the action list |
 | `supervision_control.txt` | `node rls_supervision_control.test.mjs` (epic E13) | **20 assertions** — every supervision guard proved load-bearing by removing it |
 | `api_smoke.txt` | live `uvicorn` + `curl` | problem+json documents, token refusals, route inventory |
-| `load_ledger.txt` | `./tools/run_load_checks.sh` (epic E28) | one tenant at **500,006 entries / 1,000,012 lines**: posting 11 ms, trial balance 653 ms, ledger 53 ms, pagination 17 ms, RLS ~0, two plans with buffers — the reading ADR-0037 argues from |
+| `load_ledger.txt` | `./tools/run_load_checks.sh` (epics E28 and E29) | one tenant at **510,001 entries / 1,020,002 lines**: posting 10 ms, pagination 13 ms, and the trial balance measured both ways — **3 ms from the projection** (E29) against **1,726 ms from the lines** (the pre-E29 shape); the verifier 880 ms; RLS ~0; plans with buffers — the reading ADR-0037 and ADR-0038 argue from |
 
 The `integration` tests in `pytest.txt` are the ones that require a live PostgreSQL. They
 are executed two ways: locally by `./tools/run_pg_integration_checks.sh` (a real PostgreSQL 16.2

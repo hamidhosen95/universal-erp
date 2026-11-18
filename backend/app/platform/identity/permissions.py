@@ -29,6 +29,9 @@ class Permission(StrEnum):
     ENTRY_DRAFT = "finance.entry.draft"
     ENTRY_POST = "finance.entry.post"
     ENTRY_REVERSE = "finance.entry.reverse"
+    #: Epic E29: running the projection's verifier is a full aggregate over the tenant's book. Whoever may read the
+    #: trial balance may read it; only this permission may re-derive it and compare.
+    LEDGER_VERIFY = "finance.ledger.verify"
     PERIOD_MANAGE = "finance.period.manage"
     PERIOD_CLOSE = "finance.period.close"
     RD_PROJECT_MANAGE = "finance.rd_project.manage"

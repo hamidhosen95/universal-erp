@@ -19,6 +19,7 @@ from app.finance import notes as notes_api
 from app.finance import reporting, service, trace as trace_api
 from app.finance.schemas import (
     AccountCreate,
+    AccountRollupCheckOut,
     ApAllocationCreate,
     ApAllocationRead,
     ApDocumentCreate,
@@ -259,6 +260,27 @@ def reverse_entry(
         correlation_id=correlation_of(request),
     )
     return _entry_response(principal.tenant_id, entry)
+
+
+@router.get(
+    "/controls/account-rollup",
+    response_model=AccountRollupCheckOut,
+    summary="Does the ledger's projection still agree with the lines? (human-run control)",
+)
+def account_rollup_check(
+    principal: Annotated[Principal, Depends(require_permission(Permission.LEDGER_VERIFY))],
+    as_of: Annotated[
+        datetime.date | None, Query(description="check up to this date instead of the tenant's business day")
+    ] = None,
+) -> AccountRollupCheckOut:
+    """Epic E29: the witness for the projection the statements read (ADR-0038).
+
+    A projection makes a report fast and makes it possible to be wrong fast, so it ships with the query that
+    re-derives it from the lines and compares. It repairs nothing — rebuilding is an operator's act, held by nobody
+    the runtime can authenticate as.
+    """
+    assert principal.tenant_id is not None
+    return reporting.verify_projection(principal.tenant_id, as_of=as_of)
 
 
 @router.get("/entries", response_model=list[JournalEntryRead], summary="Journal entries")

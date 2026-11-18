@@ -51,7 +51,7 @@ Company ──► FiscalCalendar ──► PostingPeriod ◄── PeriodState (
 
 ### 2.2 Why `journal_line` is normalised rather than document-shaped
 
-A document-shaped ledger (amounts living on the invoice) cannot answer "trial balance by dimension and period" without scanning every document table. The ledger is therefore a narrow, append-only, partitioned fact table — the one place in the product where denormalisation is refused. Reporting performance comes from partitions and materialised projections (§13), not from widening the ledger.
+A document-shaped ledger (amounts living on the invoice) cannot answer "trial balance by dimension and period" without scanning every document table. The ledger is therefore a narrow, append-only fact table — the one place in the product where denormalisation is refused. Reporting performance comes from a **projection** that sits beside it and never inside it (§13), not from widening the ledger: since E29 `fin.account_rollup` holds one row per account per day, the database maintains it as entries post, and the statements read it instead of scanning `journal_line`. The ledger itself is still not partitioned, and E28's measurement (§13.1) says it does not need to be yet.
 
 ## 3. The posting pipeline
 
@@ -363,13 +363,35 @@ Every rejection is typed, stable and translated: `POST-BAL-UNBALANCED`, `POST-PE
 
 ## 13. Performance and scale
 
-| Concern | Design | Target (to be proven by load test) |
+| Concern | Design | Measured (E28, E29) or target |
 |---|---|---|
-| Posting throughput | Single transaction per document; sequence row lock only for the numbering step | ≥ 200 vouchers/s sustained; p95 posting latency < 120 ms |
-| Ledger size | `journal_line` partitioned by `RANGE (posting_date)` monthly, sub-partitioned by `HASH (tenant_id)` for large tenants | 100M lines/tenant with p95 TB query < 2 s |
-| Trial balance | Materialised `gl_balance` projection by (account, period, dimension) refreshed on posting via outbox | p95 < 400 ms |
-| Statements | Read from projections, never from `journal_line` scans | P&L/BS render < 1.5 s |
-| Reporting isolation | Analytics replica fed by logical replication; heavy reports routed there | No analytical query on the OLTP primary |
+| Posting latency | Single transaction per document; sequence row lock only for the numbering step | **10 ms** at 1,020,002 lines, guards and projection triggers on (target < 120 ms — met) |
+| Posting throughput | — | **not measured**: nothing in the product has ever been timed under concurrency at scale |
+| Ledger size | `journal_line` is **unpartitioned**; a range partition prunes only a bounded query, and a cumulative balance has no lower bound | 100M lines/tenant is the design assumption; **no run has ever been performed at that size** (D-103 keeps the question open on measurement, not on taste) |
+| Trial balance | `fin.account_rollup` — one row per account per day per ledger flavour, maintained by triggers on `journal_entry` and `journal_line`, read by every statement, the close checklist, the notes and the GR/IR control | **3 ms** at 1,020,002 lines (1,202 projected rows), against 1,726 ms from the lines (target p95 < 400 ms — met by three orders of magnitude) |
+| Statements | Read from the projection, never from `journal_line` scans | **not measured end to end**: the balance sheet still cannot render on the load instrument's chart (`FIN-MAPPING-INCOMPLETE`), so the movement query is measured through the trial balance, not the statement |
+| Reporting isolation | Analytics replica fed by logical replication; heavy reports routed there | **not built**: the projection took the pressure off the primary, which is not the same as an answer |
+
+### 13.1 The projection, and what is still only a target
+
+E28 built the instrument (`tools/load_ledger.py`) and measured one tenant at a million lines; E29 built the
+projection the table above had promised since E01. Three things are now facts rather than intentions: a posting costs
+about ten milliseconds at a million lines, a trial balance costs three, and Row Level Security costs nothing
+measurable. Two are still only targets, and saying so is the point of this section: **nothing has been measured
+under concurrency** (the posting figure is one writer, one connection) and **nothing has been measured at a hundred
+million lines** — that figure is an assumption about the size of a large tenant, not a reading.
+
+The projection carries its own obligations, because a cache is a liability with good marketing:
+
+* `fin.verify_account_rollup(tenant, as_of)` recomputes from the lines and names every account that disagrees;
+  silence is the passing answer, and it costs one aggregate (880 ms at a million lines);
+* `fin.rebuild_account_rollup(tenant)` recomputes a tenant wholesale and is **not** granted to the runtime role —
+  a restore or a bulk load performed under `session_replication_role = replica` is the only thing that needs it, and
+  `DEPLOYMENT.md` says so where an operator will read it;
+* `GET /finance/controls/account-rollup` (`finance.ledger.verify`) is the door, separate from reading the reports it
+  witnesses, and it repairs nothing.
+
+ADR-0038 is the argument; `docs/reviews/EPIC_E29.md` is the evidence.
 
 ## 14. Test obligations (evidence-producing)
 

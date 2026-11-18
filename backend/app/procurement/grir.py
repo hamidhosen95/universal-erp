@@ -525,12 +525,12 @@ def _ledger_balance(session: Session, tenant_id: uuid.UUID, *, as_of: datetime.d
     value = session.execute(
         text(
             """
-            SELECT coalesce(round(sum(l.base_debit - l.base_credit), 4), 0)
-              FROM fin.journal_line l
-              JOIN fin.journal_entry e ON e.id = l.entry_id
-             WHERE l.tenant_id = :t AND l.account_id = :a
-               AND e.status IN ('POSTED', 'REVERSED')
-               AND e.entry_date <= :as_of
+            -- Epic E29: the control's own balance comes from the same projection the statements read, so a
+            -- reconciliation can never disagree with the balance sheet over which of them is right.
+            SELECT coalesce(round(sum(r.debit - r.credit), 4), 0)
+              FROM fin.account_rollup r
+             WHERE r.tenant_id = :t AND r.account_id = :a
+               AND r.entry_date <= :as_of
             """
         ),
         {"t": str(tenant_id), "a": str(account_id), "as_of": as_of},

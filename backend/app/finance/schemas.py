@@ -292,6 +292,35 @@ class TrialBalance(BaseModel):
     balanced: bool
 
 
+class RollupDriftRow(BaseModel):
+    """One account whose projected figures and ledger lines have parted company."""
+
+    account_code: str | None
+    projected_debit: Decimal
+    ledger_debit: Decimal
+    projected_credit: Decimal
+    ledger_credit: Decimal
+    projected_lines: int
+    ledger_lines: int
+
+
+class AccountRollupCheckOut(BaseModel):
+    """Whether the projection still says what the lines say (epic E29, ADR-0038).
+
+    The projection is the reason a trial balance at a million lines stopped taking two seconds, which means it is
+    also the reason a trial balance could, in principle, be wrong faster. This is the answer to that: recomputed from
+    the lines, per account, up to a date. `consistent` is the whole verdict and `drift` is the evidence when it is
+    not.
+    """
+
+    as_of: datetime.date
+    consistent: bool
+    accounts_with_drift: int
+    projection_rows: int
+    drift: list[RollupDriftRow] = []
+    drift_truncated: bool = False
+
+
 # --------------------------------------------------------------------- statements (E04b)
 StatementCode = Literal["BS", "PL"]
 
