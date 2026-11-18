@@ -70,6 +70,9 @@ class Permission(StrEnum):
     # --- notifications (epic E12) ----------------------------------------
     NOTIFICATION_READ = "platform.notification.read"
     NOTIFICATION_MONITOR = "platform.notification.monitor"
+    #: Epic E27: putting a buried email delivery back in the queue mails somebody again, on the
+    #: strength of a person's judgement. Human-only, like every authority over a dead letter.
+    NOTIFICATION_REPLAY = "platform.notification.replay"
 
 
 #: Permissions an AI actor may never hold. ADR-0008: AI drafts; humans decide.
@@ -127,6 +130,9 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         # was told what — and, more usefully, who **could not be reached** — is a fact about people, so
         # enumerating it is a human act.
         Permission.NOTIFICATION_MONITOR,
+        # ADR-0008 for a replayed alarm (epic E27): a machine that can put its own dead letter back in the queue can
+        # replay it until somebody believes it. Only a person decides that those people should be mailed again.
+        Permission.NOTIFICATION_REPLAY,
     }
 )
 

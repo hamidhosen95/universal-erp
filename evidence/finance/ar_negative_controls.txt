@@ -3,10 +3,10 @@
 
 # control A: disable "the control account must be the declared one"
 
-PASS  baseline — a draft cannot name an undeclared control account  [FIN-AR-CONTROL-INVALID: document names account 66c8a474-9408-4a05-8734-9e91fb91ebd5, the d]
+PASS  baseline — a draft cannot name an undeclared control account  [FIN-AR-CONTROL-INVALID: document names account 69438135-0479-4085-8467-1312b52259cc, the d]
 PASS  with the trigger dropped, the document claims another account  [moved]
 PASS  the declaration and the document now disagree  [true]
-PASS  after rollback the guard refuses again  [FIN-AR-CONTROL-INVALID: document names account 66c8a474-9408-4a05-8734-9e91fb91ebd5, the d]
+PASS  after rollback the guard refuses again  [FIN-AR-CONTROL-INVALID: document names account 69438135-0479-4085-8467-1312b52259cc, the d]
 
 # control B: disable "a receipt cannot overshoot"
 
@@ -14,7 +14,7 @@ PASS  baseline — the invoice is open at 1000
 PASS  and the two figures agree before the overshoot  [{"sub":1000,"led":1000}]
 PASS  with the guard dropped, a receipt for 5000 is accepted  [accepted]
 PASS  and the open amount goes negative — a customer credited 4000 they never paid  [open=-4000.0000]
-PASS  after rollback the overshoot is refused again  [FIN-AR-OVER-ALLOCATED: 5000.0000 exceeds the open amount 1000.0000 of document 7c6912d3-7f]
+PASS  after rollback the overshoot is refused again  [FIN-AR-OVER-ALLOCATED: 5000.0000 exceeds the open amount 1000.0000 of document 6c538cc5-1b]
 
 # control C: disable "a posted document is history"
 

@@ -45,11 +45,26 @@ def _delivery(read: bool = False) -> DeliveryRead:
     )
 
 
+def _buried() -> DeliveryRead:
+    """A dead letter, as the monitor shows it: buried, with the reason and the permanent mark."""
+    return _delivery().model_copy(
+        update={
+            "channel": "EMAIL",
+            "status": "DEAD",
+            "attempts": 3,
+            "sent_at": None,
+            "last_error": "SMTPAuthenticationError: the server refused the credentials: 535",
+            "permanent": True,
+        }
+    )
+
+
 @pytest.fixture(autouse=True)
 def _seam(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(notifications_api.service, "inbox", lambda *a, **k: [_delivery()])
     monkeypatch.setattr(notifications_api.service, "mark_read", lambda *a, **k: _delivery(True))
     monkeypatch.setattr(notifications_api.service, "deliveries", lambda *a, **k: [_delivery()])
+    monkeypatch.setattr(notifications_api.service, "replay", lambda *a, **k: _buried())
 
 
 def test_your_inbox_is_scoped_to_your_own_id(client: TestClient, as_principal: Any) -> None:
@@ -129,3 +144,60 @@ def test_the_operations_are_in_the_published_contract() -> None:
     assert set(paths["/api/v1/platform/notifications"]) == {"get"}
     assert set(paths["/api/v1/platform/notifications/{delivery_id}/read"]) == {"post"}
     assert set(paths["/api/v1/platform/notification-deliveries"]) == {"get"}
+
+
+# ------------------------------------------------------------------ the dead letter's door (epic E27)
+def test_a_human_with_replay_puts_a_buried_delivery_back_in_the_queue(
+    client: TestClient, as_principal: Any
+) -> None:
+    as_principal(principal(permissions=frozenset({Permission.NOTIFICATION_REPLAY})))
+    response = client.post(f"/api/v1/platform/notification-deliveries/{DELIVERY_ID}/replay")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["channel"] == "EMAIL"
+    assert body["permanent"] is True, "the route returns what the service returned; the service clears it"
+
+
+def test_replaying_is_its_own_permission_and_monitor_is_not_enough(
+    client: TestClient, as_principal: Any
+) -> None:
+    """Seeing that an alarm was lost is monitoring; mailing everybody again is an act (ADR-0036)."""
+    as_principal(principal(permissions=frozenset({Permission.NOTIFICATION_MONITOR})))
+    response = client.post(f"/api/v1/platform/notification-deliveries/{DELIVERY_ID}/replay")
+    assert response.status_code == 403
+    assert response.json()["code"] == "AUTH-FORBIDDEN"
+
+
+def test_an_agent_may_not_replay_a_delivery(client: TestClient, as_principal: Any) -> None:
+    """A machine that can replay its own lost alarm can replay it until somebody notices."""
+    as_principal(principal(permissions=frozenset(Permission), actor_type=AI))
+    response = client.post(f"/api/v1/platform/notification-deliveries/{DELIVERY_ID}/replay")
+    assert response.status_code == 403
+    assert response.json()["code"] == "AUTH-AI-DENIED"
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    (
+        (ErrorCode.NOTIFY_DELIVERY_UNKNOWN, 404),
+        (ErrorCode.NOTIFY_DELIVERY_NOT_REPLAYABLE, 409),
+    ),
+)
+def test_a_replay_that_cannot_happen_is_told_apart_by_code(
+    client: TestClient, as_principal: Any, monkeypatch: pytest.MonkeyPatch, code: ErrorCode, status: int
+) -> None:
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise AppError(code, "refused for the purpose of the test")
+
+    monkeypatch.setattr(notifications_api.service, "replay", refuse)
+    as_principal(principal(permissions=frozenset({Permission.NOTIFICATION_REPLAY})))
+    response = client.post(f"/api/v1/platform/notification-deliveries/{DELIVERY_ID}/replay")
+    assert response.status_code == status
+    assert response.json()["code"] == code.value
+
+
+def test_the_replay_route_is_in_the_published_contract() -> None:
+    from app.main import create_app
+
+    paths = create_app().openapi()["paths"]
+    assert set(paths["/api/v1/platform/notification-deliveries/{delivery_id}/replay"]) == {"post"}

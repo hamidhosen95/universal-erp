@@ -231,7 +231,7 @@ Full table catalogue and column-level dictionary: `DATABASE_DESIGN.md`.
 - OpenTelemetry traces spanning web → api → db → worker; exemplars link traces to metrics.
 - Golden-signal dashboards per deployment unit; SLOs: availability, p95 latency, posting error rate, outbox lag, reconciliation difference count.
 - Alerts route to an on-call runbook; every alert has a runbook entry (no alert without a remediation path).
-- **Business-level monitors** (the ones that actually matter): unbalanced-voucher attempts, reconciliation differences, sequence gaps, failed postings by error code, blocked statutory outputs, job DLQ depth.
+- **Business-level monitors** (the ones that actually matter): unbalanced-voucher attempts, reconciliation differences, sequence gaps, failed postings by error code, blocked statutory outputs, job DLQ depth, and — since E27 — **the notification dead-letter count** (`GET /platform/notification-deliveries?status=DEAD`), because a message nobody received is silence rather than a difference.
 
 ## 11. Security architecture summary
 

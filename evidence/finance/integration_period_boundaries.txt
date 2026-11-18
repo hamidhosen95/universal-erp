@@ -27,4 +27,4 @@ tests/integration/test_period_boundaries.py::test_a_report_over_a_range_no_perio
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 15 passed, 1 warning in 7.85s =========================
+======================== 15 passed, 1 warning in 7.70s =========================

@@ -15,6 +15,10 @@ Five operations, each of which has a decision in it:
 * `dispatch` — the `NOTIFY_DELIVER` handler: sweeps due email deliveries and sends them. It is retried
   by the scheduler, with the scheduler's backoff, and a delivery that runs out is `DEAD` — there is no
   second dead-letter queue, only the first one used properly.
+* `replay` (epic E27, ADR-0036) — the door out of that dead-letter queue. A delivery the transport buried
+  goes back to `PENDING`, counted, with the permanent mark cleared and the failure kept, and the next sweep
+  tries it once more. Without it, an SMTP host that was down for the hour the alarm fired lost the alarm,
+  and the operator could see that on `GET /platform/notification-deliveries` and do nothing about it.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from app.platform.audit import service as audit
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.permissions import Permission
@@ -72,17 +77,36 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("NOTIFY-DELIVERY-IMMUTABLE", ErrorCode.NOTIFY_DELIVERY_IMMUTABLE),
 )
 
-_SELECT_DELIVERY = """
+#: One projection for every read of a delivery (epic E27). It used to be three copies — the inbox, the read
+#: mark and the monitor — which is where a new column goes missing from one of them. `{where}`, `{order}` and
+#: `{limit}` are the only things that differ.
+_DELIVERY_PROJECTION = """
 SELECT d.id, d.notification_id, d.channel, d.status, d.attempts, d.sent_at, d.read_at,
        d.last_error, n.template_code, n.severity, n.subject, n.body, n.data, n.created_at,
-       d.user_id
+       d.permanent, d.replays, d.user_id
   FROM platform.notification_delivery d
   JOIN platform.notification n ON n.id = d.notification_id
+"""
+
+_SELECT_DELIVERY = (
+    _DELIVERY_PROJECTION
+    + """
  WHERE d.tenant_id = :tenant AND d.user_id = :user AND d.channel = 'IN_APP'
    AND d.status = 'SENT' {unread}
  ORDER BY d.sent_at DESC
  LIMIT :limit
 """
+)
+
+
+def _error_text(exc: BaseException) -> str:
+    """What the delivery row records: the transport's own exception class, then the sentence (epic E27).
+
+    `ChannelUnavailable` carries the exception it was raised from, so the row says `SMTPAuthenticationError`
+    rather than `PermanentDeliveryError` — the first is a fact, the second is this module's opinion of it.
+    """
+    detail = getattr(exc, "detail", None)
+    return str(detail if detail is not None else f"{type(exc).__name__}: {exc}")[:1000]
 
 
 def _now() -> datetime.datetime:
@@ -367,6 +391,8 @@ def _delivery_read(row: Any) -> DeliveryRead:
         body=row[11],
         data=row[12] or {},
         created_at=row[13],
+        permanent=row[14],
+        replays=row[15],
     )
 
 
@@ -410,16 +436,7 @@ def mark_read(
                 {"now": _now(), "tenant": str(tenant_id), "id": str(delivery_id)},
             )
         result = session.execute(
-            text(
-                """
-                SELECT d.id, d.notification_id, d.channel, d.status, d.attempts, d.sent_at, d.read_at,
-                       d.last_error, n.template_code, n.severity, n.subject, n.body, n.data,
-                       n.created_at
-                  FROM platform.notification_delivery d
-                  JOIN platform.notification n ON n.id = d.notification_id
-                 WHERE d.tenant_id = :tenant AND d.id = :id
-                """
-            ),
+            text(_DELIVERY_PROJECTION + " WHERE d.tenant_id = :tenant AND d.id = :id"),
             {"tenant": str(tenant_id), "id": str(delivery_id)},
         ).first()
         assert result is not None
@@ -431,21 +448,88 @@ def deliveries(tenant_id: uuid.UUID, *, status: str | None = None, limit: int = 
     with tenant_session(tenant_id) as session:
         rows = session.execute(
             text(
-                """
-                SELECT d.id, d.notification_id, d.channel, d.status, d.attempts, d.sent_at,
-                       d.read_at, d.last_error, n.template_code, n.severity, n.subject, n.body,
-                       n.data, n.created_at
-                  FROM platform.notification_delivery d
-                  JOIN platform.notification n ON n.id = d.notification_id
-                 WHERE d.tenant_id = :tenant
-                   AND d.status = coalesce(:status, d.status)
-                 ORDER BY d.created_at DESC
-                 LIMIT :limit
-                """
+                _DELIVERY_PROJECTION
+                + """
+ WHERE d.tenant_id = :tenant
+   AND d.status = coalesce(:status, d.status)
+ ORDER BY d.created_at DESC
+ LIMIT :limit
+"""
             ),
             {"tenant": str(tenant_id), "status": status, "limit": limit},
         ).all()
         return [_delivery_read(row) for row in rows]
+
+
+def replay(tenant_id: uuid.UUID, delivery_id: uuid.UUID, *, actor: Principal) -> DeliveryRead:
+    """Put a buried delivery back in the queue — the door out of the dead-letter state (epic E27, ADR-0036).
+
+    One transition, `DEAD → PENDING`, and it says so on the row: `replays` up by one, the permanent mark cleared,
+    `not_before` now, and the attempts and the last error left exactly where the failure put them. A replay is
+    another attempt at the same message, not a new message — so it is allowed only where a retry is meaningful:
+    an email delivery that the transport buried. An in-app delivery has no transport to retry.
+
+    Who may is the route's business (`platform.notification.replay`, human-only); whoever does is in the audit
+    trail, because this is a person deciding to mail somebody again.
+    """
+    with tenant_session(tenant_id, actor) as session:
+        row = session.execute(
+            text(
+                "SELECT channel, status, attempts, permanent, replays, last_error"
+                "  FROM platform.notification_delivery"
+                " WHERE tenant_id = :tenant AND id = :id"
+                " FOR UPDATE"
+            ),
+            {"tenant": str(tenant_id), "id": str(delivery_id)},
+        ).first()
+        if row is None:
+            raise AppError(ErrorCode.NOTIFY_DELIVERY_UNKNOWN, "no such delivery")
+        channel, status, attempts, permanent, replays, last_error = row
+        if channel != EMAIL:
+            raise AppError(
+                ErrorCode.NOTIFY_DELIVERY_NOT_REPLAYABLE,
+                f"a {channel} delivery is the message itself; there is no transport to try again",
+            )
+        if status != DEAD:
+            raise AppError(
+                ErrorCode.NOTIFY_DELIVERY_NOT_REPLAYABLE,
+                f"that delivery is {status}; the queue is already going to try it",
+            )
+
+        try:
+            session.execute(
+                text(
+                    "UPDATE platform.notification_delivery"
+                    "   SET status = 'PENDING', not_before = :now, replays = replays + 1,"
+                    "       permanent = false"
+                    " WHERE tenant_id = :tenant AND id = :id"
+                ),
+                {"now": _now(), "tenant": str(tenant_id), "id": str(delivery_id)},
+            )
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="platform.notification.replay",
+            entity_type="platform.notification_delivery",
+            entity_id=delivery_id,
+            detail={
+                "channel": channel,
+                "attempts": attempts,
+                "replays": int(replays) + 1,
+                "was_permanent": bool(permanent),
+                "last_error": last_error,
+            },
+        )
+        result = session.execute(
+            text(_DELIVERY_PROJECTION + " WHERE d.tenant_id = :tenant AND d.id = :id"),
+            {"tenant": str(tenant_id), "id": str(delivery_id)},
+        ).first()
+        assert result is not None
+        return _delivery_read(result)
 
 
 # ------------------------------------------------------------------ the sweep
@@ -549,21 +633,28 @@ def deliver(
                 raise channels.RecipientHasNoAddress("the recipient has no email address on their account")
             sender.send(to=email, subject=subject, body=body)
         except Exception as exc:  # noqa: BLE001 - a channel's failure is data, not a crash
-            spent = attempt >= max_attempts
+            # A permanent failure is buried on the first attempt (epic E27): the retry schedule cannot fix a
+            # refused recipient or a refused credential, and spending it only delays the operator by the
+            # backoff. Everything else is transient and spends an attempt as it always did.
+            permanent = isinstance(exc, channels.PermanentDeliveryError)
+            spent = permanent or attempt >= max_attempts
             session.execute(
                 text(
                     """
                     UPDATE platform.notification_delivery
                        SET status = :status, attempts = :attempts, last_error = :error,
-                           not_before = :not_before
+                           not_before = :not_before, permanent = :permanent
                      WHERE tenant_id = :tenant AND id = :id
                     """
                 ),
                 {
                     "status": DEAD if spent else FAILED,
                     "attempts": attempt,
-                    "error": f"{type(exc).__name__}: {exc}"[:1000],
-                    "not_before": moment + datetime.timedelta(seconds=_backoff(backoff_seconds, attempt)),
+                    "error": _error_text(exc),
+                    "not_before": moment
+                    if spent
+                    else moment + datetime.timedelta(seconds=_backoff(backoff_seconds, attempt)),
+                    "permanent": permanent,
                     "tenant": str(tenant_id),
                     "id": str(delivery_id),
                 },

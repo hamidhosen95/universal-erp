@@ -94,3 +94,9 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('platform.notification.read',    'platform', 'Read your own notification inbox',               false),
     ('platform.notification.monitor', 'platform', 'See every delivery, including the ones that failed', true)
 ON CONFLICT (code) DO NOTHING;
+
+-- The dead-letter door (epic E27, ADR-0036). Seeing that an alarm never reached anybody is monitoring; deciding to
+-- mail those people again is an act that puts words in the tenant's mouth, so it is human-only and its own code.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('platform.notification.replay', 'platform', 'Put a buried delivery back in the queue', true)
+ON CONFLICT (code) DO NOTHING;

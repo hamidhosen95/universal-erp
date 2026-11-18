@@ -114,6 +114,25 @@ Deployment is only ever from a tagged artefact with an evidence bundle present; 
 
 **The scheduler probe.** `GET /health/scheduler` is the monitor's probe for *"is anything running?"*: unauthenticated by design (a monitor with a credential is a monitor that will one day be stopped by a rotated secret), **200** when the newest fleet beat is inside `ERP_RUNNER_STALE_SECONDS` (default 300) and **503** otherwise — so a probe that reads only the status code works. The body says `ok`, `stale` or `never`; alert on `stale` (a fleet that went quiet) differently from `never` (a deployment that never started a runner), because they need different people. Two probes are worth configuring: this one, and the count of `DEAD` runs (`GET /platform/runners` is for humans, not for probes). A route nobody configured is the same as no route — `D-66` is closed in code only once a deployment calls it (E24).
 
+**The mail probe.** Email is the one side effect the ledger cannot check: a wrong posting is a difference somebody
+sees, and a message nobody received is silence. `ERP_EMAIL_TRANSPORT` chooses `none` (the default — deliveries are
+retried and then buried, never faked), `console` (development) or `smtp` (`ERP_SMTP_HOST`, `_PORT`, `_FROM`,
+`_USERNAME`, `_PASSWORD`, `_STARTTLS`, `_TIMEOUT_SECONDS`). Once it is set, prove it from the container that will send:
+
+```bash
+docker compose exec api python -m app.platform.notifications.probe --to ops@acme.test
+# 0 accepted · 2 no SMTP transport configured · 3 PERMANENT (fix the configuration) · 4 TRANSIENT (look at the network)
+```
+
+Exit 3 is the one worth alerting on during a deployment: a refused credential, a refused sender or a required STARTTLS
+the server does not offer will still be true in an hour, and since E27 such a failure is **buried on the first attempt**
+with `permanent = true` rather than spending the retry schedule (ADR-0036). The dead-letter queue is then a queue with a
+door: `GET /platform/notification-deliveries?status=DEAD` for a human, and
+`POST /platform/notification-deliveries/{id}/replay` (permission `platform.notification.replay`, human-only) to try one
+more after the cause is fixed. One replay buys one attempt; the row keeps the attempts it spent and the reason it was
+buried, and `replays` counts the door openings. **A route nobody configured is the same as no route** — the delivery log
+is the second probe worth configuring, and the first one a person must read.
+
 **Runbooks required before v1.0** (each with steps, verification and rollback): install, upgrade, rollback, backup/restore, tenant provisioning, tenant suspension, licence renewal, incident response, data-export request, certificate rotation, migration wave halt, reconciliation breach, sequence gap investigation.
 
 ## 8. Deployment acceptance criteria (v1.0)

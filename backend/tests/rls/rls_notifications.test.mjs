@@ -19,6 +19,9 @@
  *      a comment;
  *   7. **the scheduler's second action is admitted by both doors** — the trigger and the constraint
  *      accept `NOTIFY_DELIVER` and still refuse an action this build does not implement.
+ *   8. **the dead letter has one door (epic E27)** — a buried delivery may become `PENDING` again by
+ *      counting itself in `replays` and clearing the permanent mark, and by nothing else: not un-sent,
+ *      not sent, not recounted while live, and not marked permanent before the transport buried it.
  */
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -433,7 +436,7 @@ await expectValue(
   (v) => v.ok === false,
 );
 await expectValue(
-  'and on a delivery may update the six columns the sweep needs',
+  'and on a delivery may update the eight columns the sweep and a replay need',
   `select
      has_column_privilege('app_rw','platform.notification_delivery','status','UPDATE') as status,
      has_column_privilege('app_rw','platform.notification_delivery','attempts','UPDATE') as attempts,
@@ -441,12 +444,14 @@ await expectValue(
      has_column_privilege('app_rw','platform.notification_delivery','sent_at','UPDATE') as sent_at,
      has_column_privilege('app_rw','platform.notification_delivery','read_at','UPDATE') as read_at,
      has_column_privilege('app_rw','platform.notification_delivery','last_error','UPDATE') as last_error,
+     has_column_privilege('app_rw','platform.notification_delivery','replays','UPDATE') as replays,
+     has_column_privilege('app_rw','platform.notification_delivery','permanent','UPDATE') as permanent,
      has_column_privilege('app_rw','platform.notification_delivery','channel','UPDATE') as channel,
      has_column_privilege('app_rw','platform.notification_delivery','user_id','UPDATE') as user_id`,
   [],
   (v) =>
-    v.status && v.attempts && v.not_before && v.sent_at && v.read_at && v.last_error &&
-    !v.channel && !v.user_id,
+    v.status && v.attempts && v.not_before && v.sent_at && v.read_at && v.last_error && v.replays &&
+    v.permanent && !v.channel && !v.user_id,
 );
 
 await asActor(A, PERSON_A, async () => {
@@ -569,6 +574,139 @@ await asActor(A, PERSON_A, async () => {
          values ('MADE_UP','en','INFO','Hi','Hello','nope')`,
       ),
     'permission denied',
+  );
+});
+
+// ------------------------------------------------------------ 8. the dead letter's one door (epic E27)
+const bury = async (tenant, key) => {
+  const id = await messageId(tenant, { key });
+  await delivery(tenant, id, PERSON_A);
+  await db.query(
+    `update platform.notification_delivery
+        set status = 'DEAD', attempts = 3, last_error = 'SMTPAuthenticationError: refused', permanent = true
+      where notification_id = $1 and channel = 'EMAIL'`,
+    [id],
+  );
+  return (await db.query(
+    `select id from platform.notification_delivery where notification_id = $1 and channel = 'EMAIL'`,
+    [id],
+  )).rows[0].id;
+};
+
+await asActor(A, PERSON_A, async () => {
+  const deadId = await bury(A, 'job-run:50:dead');
+
+  await expectRejected(
+    'a replay must count itself',
+    () =>
+      db.query(
+        `update platform.notification_delivery set status = 'PENDING', not_before = now() where id = $1`,
+        [deadId],
+      ),
+    'NOTIFY-DELIVERY-NOT-REPLAYABLE',
+  );
+  await expectRejected(
+    'a replay may not become a send',
+    () =>
+      db.query(
+        `update platform.notification_delivery
+            set status = 'SENT', sent_at = now(), replays = replays + 1, permanent = false
+          where id = $1`,
+        [deadId],
+      ),
+    'NOTIFY-DELIVERY-IMMUTABLE',
+  );
+  await expectRejected(
+    'a replay keeps the permanent mark until it is cleared',
+    () =>
+      db.query(
+        `update platform.notification_delivery
+            set status = 'PENDING', replays = replays + 1, not_before = now()
+          where id = $1`,
+        [deadId],
+      ),
+    'NOTIFY-DELIVERY-NOT-REPLAYABLE',
+  );
+  await expectRejected(
+    'a replay cannot rewrite what was already tried',
+    () =>
+      db.query(
+        `update platform.notification_delivery
+            set status = 'PENDING', replays = replays + 1, attempts = 0, permanent = false,
+                not_before = now()
+          where id = $1`,
+        [deadId],
+      ),
+    'NOTIFY-DELIVERY-IMMUTABLE',
+  );
+
+  await expectValue(
+    'the door out of the dead letter is DEAD -> PENDING, counted, the failure kept',
+    `update platform.notification_delivery
+        set status = 'PENDING', replays = replays + 1, permanent = false, not_before = now()
+      where id = $1
+      returning status, attempts, replays, permanent, last_error`,
+    [deadId],
+    (v) =>
+      v.status === 'PENDING' && v.attempts === 3 && v.replays === 1 &&
+      v.permanent === false && v.last_error.startsWith('SMTPAuthenticationError'),
+  );
+  await expectValue(
+    'and the row is due again, so the sweep finds it',
+    `select count(*)::int as n from platform.notification_delivery
+      where id = $1 and status = 'PENDING' and not_before <= now()`,
+    [deadId],
+    (v) => v.n === 1,
+  );
+
+  const liveId = await messageId(A, { key: 'job-run:51:live' });
+  await delivery(A, liveId, PERSON_A);
+  await expectRejected(
+    'a delivery that is not buried cannot count a replay',
+    () =>
+      db.query(
+        `update platform.notification_delivery set replays = replays + 1, permanent = false
+          where notification_id = $1 and channel = 'EMAIL'`,
+        [liveId],
+      ),
+    'NOTIFY-DELIVERY-NOT-REPLAYABLE',
+  );
+  await expectRejected(
+    'and cannot wear the permanent mark before the transport buried it',
+    () =>
+      db.query(
+        `update platform.notification_delivery set permanent = true
+          where notification_id = $1 and channel = 'EMAIL'`,
+        [liveId],
+      ),
+    'NOTIFY-DELIVERY-INVALID',
+  );
+  await expectRejected(
+    'a delivery cannot be born with a replay count',
+    () =>
+      db.query(
+        `insert into platform.notification_delivery
+           (id,tenant_id,notification_id,user_id,channel,status,replays)
+         values (gen_random_uuid(),$1,$2,$3,'EMAIL','PENDING',1)`,
+        [A, liveId, PERSON_A2],
+      ),
+    'NOTIFY-DELIVERY-INVALID',
+  );
+  await expectRejected(
+    'nor born wearing the permanent mark',
+    () =>
+      db.query(
+        `insert into platform.notification_delivery
+           (id,tenant_id,notification_id,user_id,channel,status,permanent)
+         values (gen_random_uuid(),$1,$2,$3,'EMAIL','PENDING',true)`,
+        [A, liveId, PERSON_A2],
+      ),
+    'NOTIFY-DELIVERY-INVALID',
+  );
+  await expectRejected(
+    'a dead delivery still cannot be edited around the door',
+    () => db.query(`update platform.notification_delivery set last_error = 'covered up' where status = 'DEAD'`),
+    'NOTIFY-DELIVERY-IMMUTABLE',
   );
 });
 
