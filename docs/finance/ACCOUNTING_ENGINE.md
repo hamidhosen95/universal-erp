@@ -363,10 +363,10 @@ Every rejection is typed, stable and translated: `POST-BAL-UNBALANCED`, `POST-PE
 
 ## 13. Performance and scale
 
-| Concern | Design | Measured (E28, E29) or target |
+| Concern | Design | Measured (E28, E29, E30) or target |
 |---|---|---|
 | Posting latency | Single transaction per document; sequence row lock only for the numbering step | **10 ms** at 1,020,002 lines, guards and projection triggers on (target < 120 ms — met) |
-| Posting throughput | — | **not measured**: nothing in the product has ever been timed under concurrency at scale |
+| Posting throughput | One posting is one transaction; the gapless counter (ADR-0009) serialises a tenant, and the API's pool (5 + 5) sits in front of it | **Measured on 2 vCPU (E30, ADR-0039)**: 117/s with one writer, ~160/s with eight (p50 42 ms, p95 104 ms, zero failures). Four tenants × 4 writers bought only 1.2× — this box saturates before the ledger does. The ≥ 200/s target is unverified at production size (D-107) |
 | Ledger size | `journal_line` is **unpartitioned**; a range partition prunes only a bounded query, and a cumulative balance has no lower bound | 100M lines/tenant is the design assumption; **no run has ever been performed at that size** (D-103 keeps the question open on measurement, not on taste) |
 | Trial balance | `fin.account_rollup` — one row per account per day per ledger flavour, maintained by triggers on `journal_entry` and `journal_line`, read by every statement, the close checklist, the notes and the GR/IR control | **3 ms** at 1,020,002 lines (1,202 projected rows), against 1,726 ms from the lines (target p95 < 400 ms — met by three orders of magnitude) |
 | Statements | Read from the projection, never from `journal_line` scans | **not measured end to end**: the balance sheet still cannot render on the load instrument's chart (`FIN-MAPPING-INCOMPLETE`), so the movement query is measured through the trial balance, not the statement |

@@ -161,6 +161,22 @@ and treat any drift as an incident, because a projection that disagrees with the
 *quickly*. The verifier costs one aggregate over the tenant's book — 880 ms at a million lines — so a night can
 afford it and a request cannot.
 
+**Capacity, as far as it is known.** E30 (`tools/run_write_checks.sh`, `evidence/platform/load_writers.txt`) measured
+posting throughput under concurrent writers on 2 vCPU: **117/s with one writer, ~160/s with eight** (p50 42 ms,
+p95 104 ms), zero failures, nothing lost. The shape is a queue, not a slow query: ADR-0009's **gapless** entry counter
+is one row per tenant that every posting updates, so postings in a tenant serialise, and that is deliberate. Three
+numbers to plan with, and two of them are ceilings before the ledger is:
+
+* ~160 postings/s per tenant on 2 vCPU (the counter, on this hardware — 576,000 entries an hour);
+* the API's **connection pool**, 5 + 5 by default: above ten concurrent requests the queue is the pool, not the
+  database (`ERP_DB_POOL_SIZE`, `ERP_DB_MAX_OVERFLOW` — raise them deliberately, with the database's `max_connections`
+  in mind and `D-108` on the record);
+* the four-tenant control bought only 1.2×, so on small instances **add CPU before adding tenants**.
+
+Nothing above has been measured at production size; `D-107` says so. If a tenant ever needs more than ~125 postings a
+second sustained, the gapless counter is what to look at first, and ADR-0039 lists the three options — it is an owner
+decision, not a tuning exercise.
+
 **Runbooks required before v1.0** (each with steps, verification and rollback): install, upgrade, rollback, backup/restore, tenant provisioning, tenant suspension, licence renewal, incident response, data-export request, certificate rotation, migration wave halt, reconciliation breach, sequence gap investigation.
 
 ## 8. Deployment acceptance criteria (v1.0)
