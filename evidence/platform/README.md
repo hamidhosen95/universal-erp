@@ -1,7 +1,7 @@
 # Platform evidence — epic E01 (tenancy, RLS) and epic E02 (identity, AI authority, audit)
 
 Everything in this directory is **raw captured output** produced by
-`./tools/run_platform_checks.sh` (last full run: 14 November 2026, epics E27–E34). Nothing here is written by
+`./tools/run_platform_checks.sh` (last full run: 14 November 2026, epics E27–E35). Nothing here is written by
 hand; the counts in the table below are the ones in the files beside it.
 
 The accounting evidence (epics E04, E04b, E04c, E04d and E05) lives next door in [`../finance/`](../finance/)
@@ -11,9 +11,9 @@ tenant isolation.
 | File | Produced by | Result |
 |---|---|---|
 | `ruff.txt` | `ruff check backend` | All checks passed |
-| `ruff_format.txt` | `ruff format --check backend` | 192 files already formatted |
-| `mypy.txt` | `mypy` (strict) on `backend/app` | no issues in 76 source files |
-| `pytest.txt` | `python -m pytest -v` (no database: the DB-free set) | **698 passed, 530 skipped** — the full suite with PostgreSQL 16.2 is **1228** |
+| `ruff_format.txt` | `ruff format --check backend` | 194 files already formatted |
+| `mypy.txt` | `mypy` (strict) on `backend/app` | no issues in 77 source files |
+| `pytest.txt` | `python -m pytest -v` (no database: the DB-free set) | **704 passed, 530 skipped** — the full suite with PostgreSQL 16.2 is **1234** |
 | `ai_authority.txt` | the AI-boundary tests, run separately and verbatim | **20 passed** |
 | `rls_isolation.txt` | `node rls_isolation.test.mjs` on PostgreSQL **18.6** (PGlite) | **59 assertions, all PASS** (permission counts derived from the seed file; three tables named as unscoped, each with its reason) |
 | `rls_mutation.txt` | `node rls_mutation.test.mjs` | 4 assertions — the harness detects leaks, default-deny and audit tampering |
@@ -23,6 +23,7 @@ tenant isolation.
 | `supervision_invariants.txt` | `node rls_supervision.test.mjs` (epic E13) | **24 assertions, all PASS** — the global fleet table, forward-only beats, the four-column grant, both doors of the action list |
 | `supervision_control.txt` | `node rls_supervision_control.test.mjs` (epic E13) | **20 assertions** — every supervision guard proved load-bearing by removing it |
 | `api_smoke.txt` | live `uvicorn` + `curl` | problem+json documents, token refusals, route inventory |
+| `capacity.txt` | `./tools/run_capacity_checks.sh` (epic E35, ADR-0044) | five configurations of the real API on 2 vCPU over 300,000 entries, each read back through `GET /health/capacity`: today's default (5 + 5, anyio's 40 handlers) **208 / 293 ms** p50 / p95 at 32 clients and 5 rps; handlers matched to connections (10) **210 / 325** and 4 rps; pool 10 + 10 **232 / 404**; 10 + 10 with 20 handlers **316 / 489**; **two worker processes, 5 + 5 each, 146 / 241 and 6 rps** — the only configuration that moves both numbers in both runs, and the reason D-112 is closed as *refuted* and D-108 is decided as "more workers, ten connections each" |
 | `role_reconcile.txt` | `./tools/role_reconcile_check.py` against a live uvicorn and a real PostgreSQL 16.2 (epic E34, closing D-106) | the reconciler end to end: a declared `ROLE_RECONCILE` job makes `alembic downgrade -1` **refuse**, retiring it lets the downgrade through (`is_known_job_action` false, the constraint back to four actions, **124 grants kept**), the five grants E27/E29 added are then deleted to make an old installation and `alembic upgrade head` prints **`0024 granted 5 missing permission(s)`**; the API reports `5 missing grant(s) across 3 role(s)` (`OWNER` 2, `ADMIN` 2, `AI_AGENT` 1 — the human-only one), the repair answers `repaired: true` with one audit row per role naming `load@acme.test`, and the drift goes quiet; then the cost, measured at the engine: `plan` **3 statements / 2.1 ms**, a two-grant repair **5 / 3.5 ms** |
 | `load_api.txt` | `./tools/run_api_checks.sh` (epic E33) | the real API under uvicorn, 300,305 entries / 600,610 lines, pool 5 + 5: trial balance 12 / 63 / 251 ms at 1 / 8 / 32 clients, drill-down 57 / 514 / 2,305 ms, posting 43 / 175 / 541 ms, rollup verify 584 / 2,366 / **11,960** ms, with the database's connection count sampled during every cell (plateau: eleven) — then a pool of one under eight clients answering **20 × 503 PLATFORM-BUSY**. The reading ADR-0042 argues from |
 | `load_api_exhaustion.txt` | the same instrument, pool 1 + 0, before and after E33 (epic E33) | 64 clients on one connection: **before**, 126 served after a p50 of 35.8 s (p95 41.3 s) and **2 × 500 INTERNAL** in an 86 s run; **after** (`ERP_DB_POOL_TIMEOUT=1`), 120 × **503** with `Retry-After` and 8 served, in 9 s |
@@ -46,6 +47,7 @@ python3 -m venv .venv && .venv/bin/pip install -r backend/requirements-dev.txt
 # the instruments behind the load and reconciliation readings (each starts its own PostgreSQL and uvicorn):
 ./tools/run_api_checks.sh          # -> load_api.txt, load_api_exhaustion.txt (epic E33)
 ./tools/run_role_checks.sh         # -> role_reconcile.txt (epic E34)
+./tools/run_capacity_checks.sh     # -> capacity.txt (epic E35)
 ```
 
 ## What this evidence does and does not establish
@@ -53,7 +55,8 @@ python3 -m venv .venv && .venv/bin/pip install -r backend/requirements-dev.txt
 * **Establishes:** tenants cannot see or modify each other's records; an AI actor cannot hold
   or exercise a human-only permission (catalogue, request guard, and database trigger); the
   audit trail cannot be altered or deleted; tokens are signature-, issuer-, audience- and
-  expiry-checked; passwords are scrypt-hashed and constant-time verified; and an upgraded installation can say
+  expiry-checked; passwords are scrypt-hashed and constant-time verified; a running process can be asked how many
+  handlers and connections it was actually given (E35); and an upgraded installation can say
   whether its system roles still hold the permission catalogue, repair the gap with a named person on every grant,
   and be told nightly when it has one (E34).
 * **Does not establish:** that the product is usable as an ERP. No operational module exists,

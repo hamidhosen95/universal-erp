@@ -213,6 +213,11 @@ def main(argv: list[str] | None = None) -> int:
         help="comma-separated: trial,drilldown,posting,rollup",
     )
     parser.add_argument("--concurrency", default="1,4,8,16,32", help="comma-separated client counts")
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="omit the header, so a sweep script can print its own (epic E35's capacity matrix)",
+    )
     args = parser.parse_args(argv)
 
     from app.platform.config import get_settings
@@ -273,11 +278,12 @@ def main(argv: list[str] | None = None) -> int:
         actor_type="HUMAN",
     )
 
-    _print("# The API under HTTP load (epic E33, ADR-0042)\n")
-    _print(
-        f"# book: {entries:,} entries / {lines:,} lines · pool {settings.db_pool_size}+{settings.db_max_overflow}"
-        f" · pool timeout {settings.db_pool_timeout}s · {args.rounds} rounds per client per cell\n"
-    )
+    if not args.quiet:
+        _print("# The API under HTTP load (epic E33, ADR-0042)\n")
+        _print(
+            f"# book: {entries:,} entries / {lines:,} lines · pool {settings.db_pool_size}+{settings.db_max_overflow}"
+            f" · pool timeout {settings.db_pool_timeout}s · {args.rounds} rounds per client per cell\n"
+        )
 
     scenarios = _scenarios(datetime.date.today())
     wanted = [name.strip() for name in args.scenarios.split(",") if name.strip()]
