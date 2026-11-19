@@ -14,7 +14,7 @@ from app.platform.api.deps import (
     require_permission,
 )
 from app.platform.errors import AppError, ErrorCode
-from app.platform.identity import service
+from app.platform.identity import reconcile, service
 from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
 from app.platform.identity.schemas import (
@@ -25,6 +25,8 @@ from app.platform.identity.schemas import (
     PermissionRead,
     RefreshRequest,
     RoleAssign,
+    RoleDriftRead,
+    RoleGapRead,
     RoleRead,
     TokenResponse,
     UserCreate,
@@ -224,6 +226,59 @@ def list_roles(
 ) -> list[RoleRead]:
     assert principal.tenant_id is not None
     return [RoleRead.model_validate(role) for role in service.list_roles(principal.tenant_id)]
+
+
+@router.get(
+    "/identity/roles/drift",
+    response_model=RoleDriftRead,
+    summary="Do the system roles still hold what the permission catalogue grants them?",
+)
+def role_drift(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ROLE_READ))],
+) -> RoleDriftRead:
+    """D-106's read half (epic E34, ADR-0043).
+
+    `seed_system_roles` runs once, at provisioning, so an upgraded installation keeps the grants it was born with: the
+    release teaches the code about a permission that no role holds, the route answers 403, and the permission exists
+    everywhere except where it is needed. This is the question an operator should be able to ask on the day they
+    upgrade — and the one the nightly `ROLE_RECONCILE` job asks for them.
+    """
+    assert principal.tenant_id is not None
+    return _drift_response(reconcile.plan(principal.tenant_id), repaired=False)
+
+
+@router.post(
+    "/identity/roles/reconcile",
+    response_model=RoleDriftRead,
+    summary="Grant the missing catalogue permissions to this tenant's system roles (human-only)",
+)
+def role_reconcile(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ROLE_MANAGE))],
+) -> RoleDriftRead:
+    """D-106's repair half: a person grants, an installation does not (epic E34, ADR-0043).
+
+    Human-only by permission (`identity.role.manage`, enforced by the guard and by the database's AI trigger), and
+    audited per role with the person on the row. Only *missing* grants are inserted; nothing is revoked, because
+    taking an authority away from a running tenant is a decision, not a reconciliation.
+    """
+    assert principal.tenant_id is not None
+    report = reconcile.apply(principal.tenant_id, actor=principal, correlation_id=correlation_of(request))
+    return _drift_response(report, repaired=not report.consistent)
+
+
+def _drift_response(report: reconcile.DriftReport, *, repaired: bool) -> RoleDriftRead:
+    return RoleDriftRead(
+        consistent=report.consistent,
+        roles_checked=report.roles_checked,
+        permissions_expected=report.permissions_expected,
+        missing_grants=report.missing_count,
+        gaps=[
+            RoleGapRead(role=gap.role_code, missing=list(gap.missing), unexpected=list(gap.unexpected))
+            for gap in report.gaps
+        ],
+        repaired=repaired,
+    )
 
 
 @router.get(

@@ -121,6 +121,33 @@ class RoleRead(BaseModel):
     is_system: bool
 
 
+class RoleGapRead(BaseModel):
+    """One system role and the catalogue permissions it does not hold (epic E34, ADR-0043)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: str
+    missing: list[str]
+    unexpected: list[str] = []
+
+
+class RoleDriftRead(BaseModel):
+    """What a tenant's system roles hold against what the catalogue grants them.
+
+    `roles_checked` and `permissions_expected` are part of the answer on purpose: a report that examined nothing must
+    not look like a report that found nothing.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    consistent: bool
+    roles_checked: int
+    permissions_expected: int
+    missing_grants: int
+    gaps: list[RoleGapRead]
+    repaired: bool = False
+
+
 class PermissionRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

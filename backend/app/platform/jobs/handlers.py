@@ -188,11 +188,50 @@ def ledger_projection_check(tenant_id: uuid.UUID) -> dict[str, Any]:
     ) from None
 
 
+def role_reconcile(tenant_id: uuid.UUID) -> dict[str, Any]:
+    """Do the tenant's system roles still hold what the permission catalogue grants them? (epic E34, ADR-0043)
+
+    `seed_system_roles` runs once, at provisioning, so a release that adds a permission leaves every existing
+    installation's roles behind: the route answers 403 and the permission exists everywhere except on the role that
+    should hold it (E29 filed it as D-106). This handler is the control that notices on a schedule instead of on the
+    day somebody needs the feature.
+
+    It **reports and fails; it never repairs.** Repair is `POST /identity/roles/reconcile`, which needs a human with
+    `identity.role.manage`; an application granting itself permissions on a timer is an application that can escalate
+    without anybody deciding to.
+
+    The healthy detail still says what was examined — how many roles, against how many catalogue permissions — because
+    a run that examined nothing must not read like a run that found nothing.
+    """
+    from app.platform.identity import reconcile
+
+    report = reconcile.plan(tenant_id)
+    result: dict[str, Any] = {
+        "roles_checked": report.roles_checked,
+        "permissions_expected": report.permissions_expected,
+        "missing_grants": report.missing_count,
+    }
+    if report.consistent:
+        return result
+
+    result["gaps"] = [
+        {"role": gap.role_code, "missing": list(gap.missing), "unexpected": list(gap.unexpected)}
+        for gap in report.gaps
+    ]
+    raise HandlerFailure(
+        "ROLE-DRIFT",
+        f"{report.missing_count} catalogue permission(s) missing from this tenant's system roles: "
+        f"{report.describe()}. An upgraded installation keeps the grants it was provisioned with; repair is an "
+        "operator's act (POST /identity/roles/reconcile, identity.role.manage).",
+    ) from None
+
+
 HANDLERS: dict[str, Callable[[uuid.UUID], dict[str, Any]]] = {
     "CONTROL_RECONCILE": control_reconcile,
     "NOTIFY_DELIVER": notify_deliver,
     "WATCH_SCHEDULE": watch_schedule,
     "LEDGER_PROJECTION_CHECK": ledger_projection_check,
+    "ROLE_RECONCILE": role_reconcile,
 }
 
 
@@ -210,5 +249,6 @@ __all__ = [
     "handler_for",
     "ledger_projection_check",
     "notify_deliver",
+    "role_reconcile",
     "watch_schedule",
 ]

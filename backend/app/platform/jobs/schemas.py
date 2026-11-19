@@ -32,6 +32,9 @@ class JobAction(StrEnum):
     #: witness E29 built, finally on a timer: a fast statement that can be wrong quickly needs a nightly
     #: check, not a confident paragraph.
     LEDGER_PROJECTION_CHECK = "LEDGER_PROJECTION_CHECK"
+    #: Compare every system role against the permission catalogue and fail the run when a grant is missing
+    #: (epic E34, closing D-106). The defect it watches for arrives with a release, not with a mistake.
+    ROLE_RECONCILE = "ROLE_RECONCILE"
 
 
 class ScheduleKind(StrEnum):

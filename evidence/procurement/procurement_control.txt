@@ -5,7 +5,7 @@ PASS  and the function agrees that matching is now required
 PASS  an order releases with no approval policy at all  [released]
 PASS  the widened vocabulary accepts PURCHASE_ORDER as a policy subject  [accepted]
 PASS  and accepts an order as the subject of an approval  [accepted]
-PASS  a subject table outside the closed list is still refused  [APPROVAL-SUBJECT-UNKNOWN: prc.goods_receipt 3abd673e-8091-4b9b-8b4f-74a88042b926 does not exist in this tenant]
+PASS  a subject table outside the closed list is still refused  [APPROVAL-SUBJECT-UNKNOWN: prc.goods_receipt 2f93e040-857a-4a5b-a0ab-343cb8b3ec2e does not exist in this tenant]
 PASS  and the closed list has exactly four members, one of them an order  [CHECK ((subject_table = ANY (ARRAY['fin.ap_document'::text, 'fin.journal_entry'::text, 'fin.fiscal_period'::text, 'prc.purchase_order'::text])))]
 PASS  E08 grants nothing on an existing finance table  [INSERT,SELECT,UPDATE]
 PASS  and nothing on an existing platform table beyond what it already held  [app_user:INSERT,SELECT,UPDATE approval_policy:INSERT,SELECT,UPDATE approval_request:INSERT,SELECT audit_event:INSERT,SELECT job:INSERT,SELECT,UPDATE job_run:INSERT,SELECT notification:INSERT,SELECT notification_delivery:INSERT,SELECT notification_template:SELECT permission:SELECT refresh_token:INSERT,SELECT,UPDATE role:INSERT,SELECT,UPDATE role_permission:INSERT,SELECT,UPDATE runner:INSERT,SELECT tenant:INSERT,SELECT,UPDATE tenant_setting:INSERT,SELECT,UPDATE user_role:DELETE,INSERT,SELECT]
