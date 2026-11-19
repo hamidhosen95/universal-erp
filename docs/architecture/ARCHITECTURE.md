@@ -161,6 +161,15 @@ user from `app.actor_id`, which `tenant_session()` sets alongside `app.tenant_id
 session that writes an approval request or a decision without an actor is refused, so a future
 engine that opens its own session must pass the principal through.
 
+**A gate is a property of the ledger movement, not of the route that carried it** (E38, ADR-0047). A manual journal has
+two doors — `post=false` then `POST /entries/{id}/post`, or `post=true` on creation, which is the schema's default — and
+for six epics only the first asked the approval kernel, so a tenant's `JOURNAL_POST` threshold could be walked around by
+using the default. Both doors now ask it before anything is written (nothing is written and no entry number is burned by
+a refusal), documents, closings and reversals keep their own gates, and a reversal's exemption is recorded beside the
+list. The list itself is a test (`test_posting_doors.py`): one function flips a journal to `POSTED`, its callers are the
+reviewed doors, and no raw SQL may do it. The control costs two statements and about 5 % of a posting —
+`evidence/finance/approval_gate_cost.txt`.
+
 ## 6. Domain model and core ERD
 
 Only the spine is shown; operational tables follow the same patterns (tenant-scoped, effective-dated where configuration, append-only where financial).

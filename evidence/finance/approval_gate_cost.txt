@@ -1,0 +1,22 @@
+# What the approval gate costs a posting — raw output (epic E38, ADR-0047)
+# captured 2026-11-19T14:29:33Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# one 2 vCPU box, one local PostgreSQL, one writer, the real service (guards, projection triggers, audit)
+
+# What the approval gate costs a posting (epic E38, ADR-0047)
+
+# tenant `gate-cost` · 200 postings per cell, single writer, through the real service (guards, triggers, audit)
+
+| cell | postings | refused | statements per posting | p50 ms | p95 ms | postings/s |
+|---|---:|---:|---:|---:|---:|---:|
+| no policy: the gate looks and finds nothing | 200 | 0 | 11 | 9.27 | 11.75 | 102 |
+| a policy above the amount: the read finds it, it does not apply | 200 | 0 | 11 | 7.97 | 9.55 | 118 |
+| a policy at the amount: the posting is refused | 200 | 200 | 3 | 2.02 | 2.17 | 495 |
+
+## The book afterwards
+
+| what | value |
+|---|---|
+| entries by status | {'POSTED': 2200} |
+| debits equal credits | True |
+
+RESULT: measured

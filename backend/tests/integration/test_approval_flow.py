@@ -23,6 +23,7 @@ and pay, which is less segregation, not more.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
 import uuid
 from decimal import Decimal
@@ -627,3 +628,160 @@ def test_the_pending_queue_is_the_set_the_reader_can_decide(books) -> None:  # t
     )
     assert approval.pending_for(books["tenant"], nobody) == []
     assert RequestStatus.REQUESTED.value == request.status
+
+
+def test_a_manual_journal_posted_directly_also_needs_approval(books) -> None:  # type: ignore[no-untyped-def]
+    """The second door (epic E38). A journal that skips the draft cannot skip the approval with it."""
+    _policy(books, kind="JOURNAL_POST", threshold="1000")
+    with pytest.raises(AppError) as excinfo:
+        fin.post_entry(
+            books["tenant"],
+            JournalEntryCreate(
+                entry_date=datetime.date(2026, 11, 10),
+                currency="BDT",
+                description="Rent accrual, posted on the way in",
+                lines=[
+                    JournalLineIn(account_code="5100", debit=D("1500")),
+                    JournalLineIn(account_code="2000", credit=D("1500")),
+                ],
+                post=True,
+            ),
+            actor=books["maker"],
+        )
+    assert excinfo.value.code is ErrorCode.APPROVAL_REQUIRED
+
+
+# --------------------------------------------------------------------------- the second door (epic E38)
+
+
+def _manual(amount: str, *, currency: str = "BDT", post: bool = True, source_type: str = "MANUAL"):  # type: ignore[no-untyped-def]
+    return JournalEntryCreate(
+        entry_date=datetime.date(2026, 11, 10),
+        currency=currency,
+        description="Rent accrual",
+        lines=[
+            JournalLineIn(account_code="5100", debit=D(amount)),
+            JournalLineIn(account_code="2000", credit=D(amount)),
+        ],
+        post=post,
+        source_type=source_type,
+    )
+
+
+def test_with_no_policy_a_direct_post_still_posts(books) -> None:  # type: ignore[no-untyped-def]
+    """The regression that decides whether the gate is safe to add: the default is data, not code."""
+    entry = fin.post_entry(books["tenant"], _manual("1500"), actor=books["maker"])
+    assert entry.status == "POSTED"
+
+
+def test_below_the_threshold_a_direct_post_still_posts(books) -> None:  # type: ignore[no-untyped-def]
+    _policy(books, kind="JOURNAL_POST", threshold="1000")
+    entry = fin.post_entry(books["tenant"], _manual("900"), actor=books["maker"])
+    assert entry.status == "POSTED"
+
+
+def test_a_document_journal_is_not_gated_by_the_journal_policy(books) -> None:  # type: ignore[no-untyped-def]
+    """The policy is about a manual journal. A bill's journal is approved as a bill, not twice."""
+    _policy(books, kind="JOURNAL_POST", threshold="1000")
+    entry = fin.post_entry(books["tenant"], _manual("1500", source_type="AP_DOCUMENT"), actor=books["maker"])
+    assert entry.status == "POSTED"
+
+
+def test_a_policy_in_another_currency_does_not_gate_this_journal(books) -> None:  # type: ignore[no-untyped-def]
+    _policy(books, kind="JOURNAL_POST", threshold="1000", currency="USD")
+    entry = fin.post_entry(books["tenant"], _manual("1500", currency="BDT"), actor=books["maker"])
+    assert entry.status == "POSTED"
+
+
+def test_the_refusal_says_which_way_through(books) -> None:  # type: ignore[no-untyped-def]
+    _policy(books, kind="JOURNAL_POST", threshold="1000")
+    with pytest.raises(AppError) as excinfo:
+        fin.post_entry(books["tenant"], _manual("1500"), actor=books["maker"])
+    extra = excinfo.value.extra
+    assert extra["action_kind"] == "JOURNAL_POST"
+    assert D(extra["threshold_amount"]) == D("1000")
+    assert D(extra["amount"]) == D("1500")
+    assert "draft" in extra["guidance"] and "post the draft" in extra["guidance"]
+
+
+def test_a_refused_direct_post_writes_nothing_and_burns_no_entry_number(books) -> None:  # type: ignore[no-untyped-def]
+    _policy(books, kind="JOURNAL_POST", threshold="1000")
+    before = _entry_count(books["tenant"])
+    with pytest.raises(AppError):
+        fin.post_entry(books["tenant"], _manual("1500"), actor=books["maker"])
+    assert _entry_count(books["tenant"]) == before
+    # The counter was not consumed either: the next journal keeps the run gapless (ADR-0009).
+    first = fin.post_entry(books["tenant"], _manual("10"), actor=books["maker"])
+    second = fin.post_entry(books["tenant"], _manual("20"), actor=books["maker"])
+    assert second.entry_no == first.entry_no + 1
+
+
+def test_the_same_journal_through_the_draft_door_still_needs_and_then_honours_an_approval(books) -> None:  # type: ignore[no-untyped-def]
+    _policy(books, kind="JOURNAL_POST", threshold="1000")
+    draft = fin.post_entry(books["tenant"], _manual("1500", post=False), actor=books["maker"])
+    with pytest.raises(AppError) as excinfo:
+        fin.post_draft(books["tenant"], draft.id, actor=books["maker"])
+    assert excinfo.value.code is ErrorCode.APPROVAL_REQUIRED
+    request = approval.request(
+        books["tenant"],
+        RequestCreate(
+            action_kind=ActionKind.JOURNAL_POST,
+            subject_id=draft.id,
+            amount=D("1500"),
+            currency="BDT",
+        ),
+        actor=books["maker"],
+    )
+    approval.approve(books["tenant"], request.id, actor=books["checker"])
+    assert fin.post_draft(books["tenant"], draft.id, actor=books["maker"]).status == "POSTED"
+
+
+def test_the_api_refuses_a_direct_post_with_a_409_and_the_way_through(books) -> None:  # type: ignore[no-untyped-def]
+    """The door the customer's client actually knocks on: `POST /finance/entries` with `post: true`."""
+    _policy(books, kind="JOURNAL_POST", threshold="1000")
+    with _api_client(books["maker"]) as client:
+        response = client.post(
+            "/api/v1/finance/entries",
+            json={
+                "entry_date": "2026-11-10",
+                "currency": "BDT",
+                "description": "Rent accrual",
+                "lines": [
+                    {"account_code": "5100", "debit": "1500"},
+                    {"account_code": "2000", "credit": "1500"},
+                ],
+                "post": True,
+            },
+        )
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["code"] == "APPROVAL-REQUIRED"
+    assert "draft" in body["detail"]
+
+
+def _entry_count(tenant: uuid.UUID) -> int:  # type: ignore[no-untyped-def]
+    with tenant_session(tenant) as session:
+        return int(session.scalar(text("SELECT count(*) FROM fin.journal_entry")) or 0)
+
+
+@contextlib.contextmanager
+def _api_client(principal: Principal):  # type: ignore[no-untyped-def]
+    """The real application over the real database, with a token for this principal."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.platform.config import get_settings
+    from app.platform.identity.tokens import issue_access_token
+
+    assert principal.tenant_id is not None
+    token = issue_access_token(
+        settings=get_settings(),
+        user_id=principal.user_id,
+        tenant_id=principal.tenant_id,
+        email=principal.email,
+        roles=list(principal.roles),
+        permissions=sorted(principal.permissions),
+        actor_type=principal.actor_type,
+    ).token
+    with TestClient(create_app(), headers={"Authorization": f"Bearer {token}"}) as client:
+        yield client
