@@ -16,10 +16,10 @@ PASS  the same code twice is a duplicate, not a version  [duplicate key value vi
 PASS  a cron shape that names an interval too is refused by the shape constraint  [new row for relation "job" violates check constraint "job_schedule_shape_chk"]
 PASS  a second live run for the same job is refused — the lock is an index, not a convention  [duplicate key value violates unique constraint "job_run_active_uniq"]
 PASS  a run created already running is refused: a run starts pending and the runner moves it  [JOB-RUN-INVALID: a run is created pending; the runner moves it forward]
-PASS  a run cannot be attached to another tenant's job  [JOB-RUN-INVALID: job 919b57f9-d1cf-4af5-9a19-5e79dd38bc4f belongs to another tenant]
+PASS  a run cannot be attached to another tenant's job  [JOB-RUN-INVALID: job 94e60777-7150-432e-bb3b-07c137956659 belongs to another tenant]
 PASS  the same scheduled instant cannot be dispatched twice at the same attempt  [duplicate key value violates unique constraint "job_run_instant_uniq"]
 PASS  but attempt 2 for the same instant is a retry, and it is accepted
-PASS  a succeeded run cannot be edited back into life  [JOB-RUN-IMMUTABLE: run 8431cdb1-b754-43bf-bad1-cd3c6b7879ef is SUCCEEDED; a finished run is history]
+PASS  a succeeded run cannot be edited back into life  [JOB-RUN-IMMUTABLE: run 833fac09-1a03-466a-8a06-354a1e34c537 is SUCCEEDED; a finished run is history]
 PASS  a run cannot be deleted by the runtime role  [permission denied for table job_run]
 PASS  nor can it rewrite what was attempted: the UPDATE grant is column-scoped  [permission denied for table job_run]
 PASS  a job cannot be deleted either — it is deactivated  [permission denied for table job]

@@ -114,6 +114,28 @@ Deployment is only ever from a tagged artefact with an evidence bundle present; 
 
 **The scheduler probe.** `GET /health/scheduler` is the monitor's probe for *"is anything running?"*: unauthenticated by design (a monitor with a credential is a monitor that will one day be stopped by a rotated secret), **200** when the newest fleet beat is inside `ERP_RUNNER_STALE_SECONDS` (default 300) and **503** otherwise — so a probe that reads only the status code works. The body says `ok`, `stale` or `never`; alert on `stale` (a fleet that went quiet) differently from `never` (a deployment that never started a runner), because they need different people. Two probes are worth configuring: this one, and the count of `DEAD` runs (`GET /platform/runners` is for humans, not for probes). A route nobody configured is the same as no route — `D-66` is closed in code only once a deployment calls it (E24).
 
+**The night watch on the projection.** The projection that every statement reads (ADR-0038) has a witness, and since
+E31 the witness has a clock. It is not declared for you: a job is data, and a tenant's schedule is the tenant's decision.
+The declare call is:
+
+```bash
+# every night at 02:15, three tries: a transient lock is retried, a real drift is buried as DEAD
+curl -X POST "$ERP_API/platform/jobs" -H "Authorization: Bearer $OWNER_TOKEN" \
+     -H 'Content-Type: application/json' \
+     -d '{"code": "nightly.projection", "name": "Projection witness",
+          "action": "LEDGER_PROJECTION_CHECK", "schedule_kind": "CRON", "cron": "15 2 * * *",
+          "max_attempts": 3, "backoff_seconds": 300}'
+```
+
+(`POST /platform/jobs` needs `platform.job.manage`, and its body forbids unknown fields — `cron` and
+`interval_seconds` are top-level, exactly one of them.)
+
+A healthy run's detail says what it looked at (`as_of`, `accounts_checked`, `projection_rows`), so a run that examined
+nothing cannot be mistaken for a run that found nothing. A drifted projection fails the run with `PROJECTION-DRIFT` and
+names every disagreeing account with both figures; **it repairs nothing** — a handler that fixes what it checks can hide
+what it found, and the repair (`fin.rebuild_account_rollup`) is deliberately not the runtime role's to call. The alarm is
+the run's own status, so the monitors above already cover it: alert on `DEAD` runs (E11's rule) and on this job's code.
+
 **The mail probe.** Email is the one side effect the ledger cannot check: a wrong posting is a difference somebody
 sees, and a message nobody received is silence. `ERP_EMAIL_TRANSPORT` chooses `none` (the default — deliveries are
 retried and then buried, never faked), `console` (development) or `smtp` (`ERP_SMTP_HOST`, `_PORT`, `_FROM`,

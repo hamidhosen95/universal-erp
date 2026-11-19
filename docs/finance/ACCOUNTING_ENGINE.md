@@ -370,15 +370,18 @@ Every rejection is typed, stable and translated: `POST-BAL-UNBALANCED`, `POST-PE
 | Ledger size | `journal_line` is **unpartitioned**; a range partition prunes only a bounded query, and a cumulative balance has no lower bound | 100M lines/tenant is the design assumption; **no run has ever been performed at that size** (D-103 keeps the question open on measurement, not on taste) |
 | Trial balance | `fin.account_rollup` — one row per account per day per ledger flavour, maintained by triggers on `journal_entry` and `journal_line`, read by every statement, the close checklist, the notes and the GR/IR control | **3 ms** at 1,020,002 lines (1,202 projected rows), against 1,726 ms from the lines (target p95 < 400 ms — met by three orders of magnitude) |
 | Statements | Read from the projection, never from `journal_line` scans | **not measured end to end**: the balance sheet still cannot render on the load instrument's chart (`FIN-MAPPING-INCOMPLETE`), so the movement query is measured through the trial balance, not the statement |
+| Concurrent readers | The statement paths read the projection; the drill-down and the journals read the lines through their indexes | **Measured on 2 vCPU (E31, ADR-0040), 1.2M lines, sixteen readers:** the trial balance 3 ms alone → **11 ms** (p95 28 ms); the journal page 14 → 29 ms; a page at offset 5,000 9 → 43 ms; **one account's ledger 123 ms → 1,183 ms (p95 6.2 s)** — the one path that does not hold, filed as D-109. Sixteen concurrent trial balances were byte-identical to the single-reader answer, and no interleaved two-tenant read crossed the boundary |
 | Reporting isolation | Analytics replica fed by logical replication; heavy reports routed there | **not built**: the projection took the pressure off the primary, which is not the same as an answer |
 
 ### 13.1 The projection, and what is still only a target
 
 E28 built the instrument (`tools/load_ledger.py`) and measured one tenant at a million lines; E29 built the
-projection the table above had promised since E01. Three things are now facts rather than intentions: a posting costs
-about ten milliseconds at a million lines, a trial balance costs three, and Row Level Security costs nothing
-measurable. Two are still only targets, and saying so is the point of this section: **nothing has been measured
-under concurrency** (the posting figure is one writer, one connection) and **nothing has been measured at a hundred
+projection the table above had promised since E01; E30 and E31 read the same book with eight writers and sixteen
+readers. Four things are now facts rather than intentions: a posting costs about ten milliseconds at a million lines
+and about 140 a second from eight writers at once, a trial balance costs three milliseconds alone and eleven with
+sixteen people reading it, the answer does not change under load, and Row Level Security costs nothing measurable.
+Two are still only targets, and saying so is the point of this section: **the drill-down does not hold under
+concurrency** (1.2 s median, 6.2 s p95 at sixteen readers — D-109), and **nothing has been measured at a hundred
 million lines** — that figure is an assumption about the size of a large tenant, not a reading.
 
 The projection carries its own obligations, because a cache is a liability with good marketing:
@@ -389,9 +392,15 @@ The projection carries its own obligations, because a cache is a liability with 
   a restore or a bulk load performed under `session_replication_role = replica` is the only thing that needs it, and
   `DEPLOYMENT.md` says so where an operator will read it;
 * `GET /finance/controls/account-rollup` (`finance.ledger.verify`) is the door, separate from reading the reports it
-  witnesses, and it repairs nothing.
+  witnesses, and it repairs nothing;
+* and since E31 the witness has a **clock**: the `LEDGER_PROJECTION_CHECK` job action runs it for whichever tenant
+  declares the job, succeeds with what it examined, and fails its run `PROJECTION-DRIFT` naming every drifting account
+  with both figures (`1010: projected debit 0 credit 0 (0 lines), ledger debit 800.0000 credit 0.0000 (1 lines)`) —
+  without repairing a thing. The alarm is the run's own status in the history E11 already keeps, so a tenant with one
+  attempt gets a buried (`DEAD`) run and a tenant with three gets three tries first.
 
-ADR-0038 is the argument; `docs/reviews/EPIC_E29.md` is the evidence.
+ADR-0038 is the argument for the witness, ADR-0040 for its clock; `docs/reviews/EPIC_E29.md` and `EPIC_E31.md` are
+the evidence.
 
 ## 14. Test obligations (evidence-producing)
 

@@ -212,7 +212,7 @@ def _superuser(engine: Engine) -> bool:
         return bool(conn.execute(text("SELECT current_setting('is_superuser') = 'on'")).scalar())
 
 
-def generate(bulk_dsn: str, app: Engine, *, entries: int) -> tuple[uuid.UUID, int]:
+def generate(bulk_dsn: str, app: Engine, *, entries: int, slug: str = SLUG) -> tuple[uuid.UUID, int]:
     """Write `entries` balanced POSTED journals (two lines each) as fast as the database will take them.
 
     Two roads, and which one is taken is stated rather than assumed. With a superuser load connection the rows go in
@@ -220,7 +220,7 @@ def generate(bulk_dsn: str, app: Engine, *, entries: int) -> tuple[uuid.UUID, in
     deployment where the instrument is run by an ordinary role) the volume is **posted through the engine**, one entry
     at a time: slower, entirely legitimate, and honest about which question it is answering.
     """
-    tenant_id, accounts, person = _tenant(app, keep=True)
+    tenant_id, accounts, person = _tenant(app, keep=True, slug=slug)
     if not _superuser(_engine(bulk_dsn)):
         return tenant_id, _post_through_the_engine(tenant_id, accounts, person, entries=entries)
 
