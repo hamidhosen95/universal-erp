@@ -1,5 +1,5 @@
 # Writers — raw output (epic E30, ADR-0039)
-# captured 2026-11-19T02:36:04Z · 100 postings per writer per cell · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# captured 2026-11-19T03:41:55Z · 100 postings per writer per cell · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
 # measured on this machine, not a target: a shared CI box and a laptop disagree by 2-3x
 
 # Writers (epic E30, ADR-0039)
@@ -10,47 +10,47 @@
 
 | writers | postings | wall | postings/s | per writer | p50 ms | p95 ms | failed |
 |---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 100 | 0.9 s | 117.3 | 117.3 | 8 | 10 | 0 |
-| 2 | 200 | 1.3 s | 155.4 | 77.7 | 12 | 16 | 0 |
-| 4 | 400 | 2.5 s | 157.0 | 39.2 | 19 | 54 | 0 |
-| 8 | 800 | 5.0 s | 159.7 | 20.0 | 42 | 104 | 0 |
+| 1 | 100 | 0.7 s | 148.9 | 148.9 | 6 | 7 | 0 |
+| 2 | 200 | 1.0 s | 195.0 | 97.5 | 10 | 11 | 0 |
+| 4 | 400 | 2.1 s | 191.6 | 47.9 | 16 | 47 | 0 |
+| 8 | 800 | 4.5 s | 176.3 | 22.0 | 37 | 95 | 0 |
 
 ## 2. The control: the same writers, spread over tenants
 
 | shape | postings | wall | postings/s | p95 ms |
 |---|---:|---:|---:|---:|
-| one tenant, 4 writers | 400 | 2.9 s | 138.2 | 63 |
-| 4 tenants, 4 writers each | 1600 | 9.6 s | 166.8 | 90 |
-| **what the extra tenants bought** | | | **1.2×** | |
+| one tenant, 4 writers | 400 | 2.2 s | 183.5 | 46 |
+| 4 tenants, 4 writers each | 1600 | 8.0 s | 201.1 | 70 |
+| **what the extra tenants bought** | | | **1.1×** | |
 
 ## 3. Eight writers, one projection row or eight
 
 | shape | postings/s | p50 ms | p95 ms | failed |
 |---|---:|---:|---:|---:|
-| 8 writers, the same two accounts (one projection row) | 138.9 | 46 | 126 | 0 |
-| 8 writers, a different pair of accounts each | 165.0 | 40 | 103 | 0 |
+| 8 writers, the same two accounts (one projection row) | 179.3 | 37 | 95 | 0 |
+| 8 writers, a different pair of accounts each | 179.5 | 38 | 88 | 0 |
 
 ## 4. The control: the same work without a durability promise
 
 | shape | throughput | latency |
 |---|---:|---:|
-| durability relaxed, 1 writer | 139.6 postings/s | p95 8 ms |
-| durability relaxed, 8 writers | 175.2 postings/s | p95 98 ms |
+| durability relaxed, 1 writer | 155.0 postings/s | p95 7 ms |
+| durability relaxed, 8 writers | 183.9 postings/s | p95 92 ms |
 
 ## 5. The mechanism
 
 | what | latency | outcome |
 |---|---:|---|
-| a posting into the tenant whose counter is held | 1517 ms | posted |
-| a posting into a different tenant, same instant | 29 ms | posted |
+| a posting into the tenant whose counter is held | 1515 ms | posted |
+| a posting into a different tenant, same instant | 26 ms | posted |
 | how long the counter was held | 1500 ms | the wait is the lock, not the query |
 
 ## 6. What the book says afterwards
 
 | measurement | value | expectation |
 |---|---:|---|
-| entries in the book | 4,801 | expected at least 0 |
-| entry numbers | 1 … 4,801 | **0** gaps |
+| entries in the book | 9,602 | expected at least 0 |
+| entry numbers | 1 … 9,602 | **0** gaps |
 | projected debit − credit | 0.0000 | must be 0 |
 | projection drift (accounts) | 0 | must be 0 |
 

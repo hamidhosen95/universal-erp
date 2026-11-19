@@ -136,6 +136,26 @@ names every disagreeing account with both figures; **it repairs nothing** — a 
 what it found, and the repair (`fin.rebuild_account_rollup`) is deliberately not the runtime role's to call. The alarm is
 the run's own status, so the monitors above already cover it: alert on `DEAD` runs (E11's rule) and on this job's code.
 
+**After a bulk load, analyse.** The drill-down's plan depends on the planner's statistics being fresh (D-110). With
+`fin.journal_entry` un-analysed — exactly the state of a book that has just been loaded — the same query plans as a
+hash join over every entry the tenant owns and costs **95–105 ms**; analysed, it plans as an index-only nested loop at
+**17–26 ms**. Autovacuum will get there eventually; month-end reports do not wait for eventually, so a load that adds
+more than a few percent to `fin.journal_entry` or `fin.journal_line` ends with:
+
+```bash
+psql -c "ANALYZE fin.journal_entry; ANALYZE fin.journal_line; ANALYZE fin.account_rollup;"
+```
+
+**The drill-down's index on a large book.** Migration `0023` creates `fin.entry_drill_idx` with a plain `CREATE INDEX`
+(ADR-0014 makes the SQL file the single source of truth and the isolation harness applies it inside a transaction,
+where `CONCURRENTLY` is refused). On an installation where a write-blocking build matters, create it ahead of the
+migration and the migration's `IF NOT EXISTS` becomes a no-op:
+
+```bash
+psql -c "CREATE INDEX CONCURRENTLY IF NOT EXISTS entry_drill_idx ON fin.journal_entry (id)
+         INCLUDE (tenant_id, entry_no, entry_date, description, source_type, status)"
+```
+
 **The mail probe.** Email is the one side effect the ledger cannot check: a wrong posting is a difference somebody
 sees, and a message nobody received is silence. `ERP_EMAIL_TRANSPORT` chooses `none` (the default — deliveries are
 retried and then buried, never faked), `console` (development) or `smtp` (`ERP_SMTP_HOST`, `_PORT`, `_FROM`,

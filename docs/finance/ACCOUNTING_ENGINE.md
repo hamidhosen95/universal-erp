@@ -370,7 +370,7 @@ Every rejection is typed, stable and translated: `POST-BAL-UNBALANCED`, `POST-PE
 | Ledger size | `journal_line` is **unpartitioned**; a range partition prunes only a bounded query, and a cumulative balance has no lower bound | 100M lines/tenant is the design assumption; **no run has ever been performed at that size** (D-103 keeps the question open on measurement, not on taste) |
 | Trial balance | `fin.account_rollup` — one row per account per day per ledger flavour, maintained by triggers on `journal_entry` and `journal_line`, read by every statement, the close checklist, the notes and the GR/IR control | **3 ms** at 1,020,002 lines (1,202 projected rows), against 1,726 ms from the lines (target p95 < 400 ms — met by three orders of magnitude) |
 | Statements | Read from the projection, never from `journal_line` scans | **not measured end to end**: the balance sheet still cannot render on the load instrument's chart (`FIN-MAPPING-INCOMPLETE`), so the movement query is measured through the trial balance, not the statement |
-| Concurrent readers | The statement paths read the projection; the drill-down and the journals read the lines through their indexes | **Measured on 2 vCPU (E31, ADR-0040), 1.2M lines, sixteen readers:** the trial balance 3 ms alone → **11 ms** (p95 28 ms); the journal page 14 → 29 ms; a page at offset 5,000 9 → 43 ms; **one account's ledger 123 ms → 1,183 ms (p95 6.2 s)** — the one path that does not hold, filed as D-109. Sixteen concurrent trial balances were byte-identical to the single-reader answer, and no interleaved two-tenant read crossed the boundary |
+| Concurrent readers | The statement paths read the projection; the drill-down and the journals read the lines through their indexes | **Measured on 2 vCPU (E31, ADR-0040), 1.2M lines, sixteen readers:** the trial balance 3 ms alone → **11 ms** (p95 28 ms); the journal page 14 → 29 ms; a page at offset 5,000 9 → 43 ms; **one account's ledger 123 ms → 1,183 ms (p95 6.2 s)**, the one path that did not hold — **repaired in E32**: its page is bounded in the query, its totals come from the projection and a covering index serves the probe, for **34 ms alone and 301 ms at sixteen** (p95 2.3 s), with the residual tail being the connection pool (D-108) Sixteen concurrent trial balances were byte-identical to the single-reader answer, and no interleaved two-tenant read crossed the boundary |
 | Reporting isolation | Analytics replica fed by logical replication; heavy reports routed there | **not built**: the projection took the pressure off the primary, which is not the same as an answer |
 
 ### 13.1 The projection, and what is still only a target
@@ -380,9 +380,11 @@ projection the table above had promised since E01; E30 and E31 read the same boo
 readers. Four things are now facts rather than intentions: a posting costs about ten milliseconds at a million lines
 and about 140 a second from eight writers at once, a trial balance costs three milliseconds alone and eleven with
 sixteen people reading it, the answer does not change under load, and Row Level Security costs nothing measurable.
-Two are still only targets, and saying so is the point of this section: **the drill-down does not hold under
-concurrency** (1.2 s median, 6.2 s p95 at sixteen readers — D-109), and **nothing has been measured at a hundred
-million lines** — that figure is an assumption about the size of a large tenant, not a reading.
+Two are still only targets, and saying so is the point of this section. **The drill-down held at 34 ms alone but
+queued under load until E32** (1.2 s median, 6.2 s p95 at sixteen readers — D-109, closed by ADR-0041 at 301 ms and
+2.3 s p95), and **nothing has been measured at a hundred million lines** — that figure is an assumption about the size
+of a large tenant, not a reading. One thing the drill-down now shares with the trial balance: both ends of it come
+from the projection, so a drifted projection cannot make a single report disagree with itself.
 
 The projection carries its own obligations, because a cache is a liability with good marketing:
 

@@ -248,16 +248,23 @@ def main(argv: list[str] | None = None) -> int:
 
     # Fill the first tenant to a size where a report is worth timing (the second stays small: the isolation experiment
     # is about scoping, not about size).
-    rows = (
-        app.connect()
-        .execute(text("SELECT count(*) FROM fin.journal_entry WHERE tenant_id = :t"), {"t": str(tenants[0])})
-        .scalar()
-    )
+    # Counted as the **admin** role, not as the runtime one: RLS hides every row until `app.tenant_id` is set, so a
+    # runtime count of a populated book is always zero — and a fill that trusts it adds the whole book again.
+    admin = create_engine(str(settings.database_admin_url), future=True)
+    with admin.connect() as conn:
+        rows = conn.execute(
+            text("SELECT count(*) FROM fin.journal_entry WHERE tenant_id = :t"), {"t": str(tenants[0])}
+        ).scalar()
+    admin.dispose()
+    # Fill *up to* the target, never past it: `generate` adds entries, so a run that passed the whole target again
+    # would double the book and quietly make the measurement incomparable with the last one (E31's evidence was
+    # 600,000 entries; E32's first "after" run reached 1,200,000 before this line existed).
     if rows < args.entries:
         from tools.load_ledger import generate
 
-        _print(f"# filling the book to {args.entries:,} entries\n")
-        generate(str(settings.database_admin_url), app, entries=args.entries, slug=f"{READ_SLUG}-0")
+        missing = args.entries - int(rows or 0)
+        _print(f"# filling the book: {int(rows or 0):,} entries present, {missing:,} to add\n")
+        generate(str(settings.database_admin_url), app, entries=missing, slug=f"{READ_SLUG}-0")
 
     with app.connect() as conn:
         conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenants[0])})

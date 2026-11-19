@@ -1187,6 +1187,10 @@ def verify_projection(tenant_id: uuid.UUID, *, as_of: datetime.date | None = Non
 # --------------------------------------------------------------------- drill-down (E04c)
 LEDGER_ROW_LIMIT = 2000
 
+#: The page is bounded **in the database**. E31 measured the drill-down at 1.2 s median and 6.2 s p95 with sixteen
+#: readers, and part of the reason was here: every call fetched a whole year of an account's lines — six thousand
+#: rows, thirteen columns — so that Python could keep two thousand of them and sum the rest. A report that asks for
+#: everything and throws most of it away pays for the throwing away on the event loop, where every reader queues.
 _LEDGER_SQL = """
 SELECT l.entry_id, e.entry_no, e.entry_date, e.description, e.source_type, e.status,
        l.debit, l.credit, l.base_debit, l.base_credit, l.currency,
@@ -1198,6 +1202,24 @@ SELECT l.entry_id, e.entry_no, e.entry_date, e.description, e.source_type, e.sta
    AND e.status IN ('POSTED', 'REVERSED')
    AND e.entry_date BETWEEN :start_date AND :end_date
  ORDER BY e.entry_date, e.entry_no, l.line_no
+ LIMIT :limit
+"""
+
+#: Opening balance **and** window totals, from the projection (epic E32, ADR-0041). Both ends of the drill-down now
+#: come from `fin.account_rollup`: before E29 the opening balance scanned every line before the window, and until E32
+#: the totals summed whatever the page query had fetched — which is why a one-year drill-down had to fetch a year to
+#: add it up. `lines` is the projection's own count, so `truncated` no longer depends on how much was fetched.
+_LEDGER_TOTALS_SQL = """
+SELECT COALESCE(SUM(r.debit)  FILTER (WHERE r.entry_date <  :start_date), 0) AS opening_debit,
+       COALESCE(SUM(r.credit) FILTER (WHERE r.entry_date <  :start_date), 0) AS opening_credit,
+       COALESCE(SUM(r.debit)  FILTER (WHERE r.entry_date >= :start_date
+                                        AND r.entry_date <= :end_date), 0) AS window_debit,
+       COALESCE(SUM(r.credit) FILTER (WHERE r.entry_date >= :start_date
+                                        AND r.entry_date <= :end_date), 0) AS window_credit,
+       COALESCE(SUM(r.lines)  FILTER (WHERE r.entry_date >= :start_date
+                                        AND r.entry_date <= :end_date), 0) AS window_lines
+  FROM fin.account_rollup r
+ WHERE r.tenant_id = :tenant AND r.account_id = :account_id
 """
 
 
@@ -1209,7 +1231,13 @@ def account_ledger(
     end: datetime.date,
     currency: str = "BDT",
 ) -> AccountLedgerOut:
-    """The posted lines behind one account's movement — the drill-down behind every line."""
+    """The posted lines behind one account's movement — the drill-down behind every line.
+
+    Three reads, each from the cheapest place that can answer it (epic E32, ADR-0041): the **page** from
+    `fin.journal_line`, bounded by `LEDGER_ROW_LIMIT` in the query rather than in Python; the **opening balance** and
+    the **window totals** from `fin.account_rollup`, one row per account per day. Before E32 the totals were summed
+    from the fetched rows, which meant a drill-down had to fetch a year of lines to report a year's movement.
+    """
     if end < start:
         raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
     with tenant_session(tenant_id) as session:
@@ -1218,28 +1246,14 @@ def account_ledger(
         )
         if account is None:
             raise AppError(ErrorCode.FIN_ACCOUNT_UNKNOWN, f"no account with code {account_code}")
-        rows = session.execute(
-            text(_LEDGER_SQL),
-            {
-                "tenant": str(tenant_id),
-                "account_id": str(account.id),
-                "start_date": start,
-                "end_date": end,
-            },
-        ).all()
-        prior = session.execute(
-            # Epic E29: the opening balance is a projection read, not a scan of everything before the window —
-            # a drill-down that opened the year 2000 was reading the whole book to say where 2026 starts.
-            text(
-                """
-                SELECT COALESCE(SUM(r.debit), 0), COALESCE(SUM(r.credit), 0)
-                  FROM fin.account_rollup r
-                 WHERE r.tenant_id = :tenant AND r.account_id = :account_id
-                   AND r.entry_date < :start_date
-                """
-            ),
-            {"tenant": str(tenant_id), "account_id": str(account.id), "start_date": start},
-        ).one()
+        params = {
+            "tenant": str(tenant_id),
+            "account_id": str(account.id),
+            "start_date": start,
+            "end_date": end,
+        }
+        rows = session.execute(text(_LEDGER_SQL), {**params, "limit": LEDGER_ROW_LIMIT}).all()
+        totals = session.execute(text(_LEDGER_TOTALS_SQL), params).one()
         details = AccountLedgerOut(
             account_code=account.code,
             account_name=account.name,
@@ -1247,7 +1261,7 @@ def account_ledger(
             currency=currency,
             period_start=start,
             period_end=end,
-            opening_balance=Decimal(prior[0]) - Decimal(prior[1]),
+            opening_balance=Decimal(totals.opening_debit) - Decimal(totals.opening_credit),
             rows=[
                 LedgerRowOut(
                     entry_id=entry_id,
@@ -1278,12 +1292,14 @@ def account_ledger(
                     line_currency,
                     project_code,
                     memo,
-                ) in rows[:LEDGER_ROW_LIMIT]
+                ) in rows
             ],
-            total_debit=sum((Decimal(row[6]) for row in rows), Decimal("0")),
-            total_credit=sum((Decimal(row[7]) for row in rows), Decimal("0")),
+            total_debit=Decimal(totals.window_debit),
+            total_credit=Decimal(totals.window_credit),
             closing_balance=Decimal("0"),
-            truncated=len(rows) > LEDGER_ROW_LIMIT,
+            # The projection knows how many lines the window holds, so "there was more than fits" is answered
+            # without fetching the part that did not fit.
+            truncated=totals.window_lines > LEDGER_ROW_LIMIT,
         )
     details.closing_balance = details.opening_balance + details.total_debit - details.total_credit
     return details
