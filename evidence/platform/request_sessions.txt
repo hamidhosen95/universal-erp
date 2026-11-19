@@ -1,0 +1,29 @@
+# Could one request share one transaction? — raw output (epic E37, ADR-0046, the question D-119)
+# captured 2026-11-19T09:52:31Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# one 2 vCPU box, one PostgreSQL, the real application driven in-process; statements and commits counted at the
+# engine. 'per-service' is what ships; 'shared' is the experiment in backend/tools/request_session_probe.py.
+
+# Could one request share one transaction? (epic E37, ADR-0046)
+
+# tenant `load-api` · test · in-process ASGI · 12 calls per route
+
+# per-service = what ships today; shared = one session per request, joined by every tenant_session
+
+## What a read costs, by configuration
+
+| route | per-service: statements / set_config / commits / p50 ms | shared: statements / set_config / commits / p50 ms |
+|---|---|---|
+| GET /tenancy/settings | 4 / 2 / 2 / 5.46 | 3 / 1 / 1 / 5.36 |
+| GET /probe/two-reads (2 services) | 6 / 3 / 3 / 6.20 | 4 / 1 / 1 / 5.16 |
+| GET /finance/trial-balance | 4 / 2 / 2 / 7.25 | 3 / 1 / 1 / 6.87 |
+| GET /finance/accounts/1001/ledger | 6 / 2 / 2 / 48.09 | 5 / 1 / 1 / 45.78 |
+
+## What it would mean (the three probes)
+
+| probe | per-service | shared |
+|---|---|---|
+| two writes, one request | 200, both present: True | 200, both present: True |
+| a write, then the request fails (4xx) | 422, write survives: True | 422, write survives: True |
+| a write, then a caught failure, 200 | 200, write survives: True | 200, write survives: False |
+
+RESULT: measured

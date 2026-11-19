@@ -1,7 +1,7 @@
 # Platform evidence — epic E01 (tenancy, RLS) and epic E02 (identity, AI authority, audit)
 
 Everything in this directory is **raw captured output** produced by
-`./tools/run_platform_checks.sh` (last full run: 14 November 2026, epics E27–E36). Nothing here is written by
+`./tools/run_platform_checks.sh` (last full run: 14 November 2026, epics E27–E37). Nothing here is written by
 hand; the counts in the table below are the ones in the files beside it.
 
 The accounting evidence (epics E04, E04b, E04c, E04d and E05) lives next door in [`../finance/`](../finance/)
@@ -13,7 +13,7 @@ tenant isolation.
 | `ruff.txt` | `ruff check backend` | All checks passed |
 | `ruff_format.txt` | `ruff format --check backend` | 194 files already formatted |
 | `mypy.txt` | `mypy` (strict) on `backend/app` | no issues in 77 source files |
-| `pytest.txt` | `python -m pytest -v` (no database: the DB-free set) | **704 passed, 541 skipped** — the full suite with PostgreSQL 16.2 is **1245** |
+| `pytest.txt` | `python -m pytest -v` (no database: the DB-free set) | **704 passed, 544 skipped** — the full suite with PostgreSQL 16.2 is **1248** |
 | `ai_authority.txt` | the AI-boundary tests, run separately and verbatim | **20 passed** |
 | `rls_isolation.txt` | `node rls_isolation.test.mjs` on PostgreSQL **18.6** (PGlite) | **59 assertions, all PASS** (permission counts derived from the seed file; three tables named as unscoped, each with its reason) |
 | `rls_mutation.txt` | `node rls_mutation.test.mjs` | 4 assertions — the harness detects leaks, default-deny and audit tampering |
@@ -24,6 +24,7 @@ tenant isolation.
 | `supervision_control.txt` | `node rls_supervision_control.test.mjs` (epic E13) | **20 assertions** — every supervision guard proved load-bearing by removing it |
 | `api_smoke.txt` | live `uvicorn` + `curl` | problem+json documents, token refusals, route inventory |
 | `request_cost.txt` | `./tools/run_cost_checks.sh` (epic E36, ADR-0045; instrument written in E34) | what an authenticated request pays, counted at the engine: `principal_from_token` **2 statements / 1.33–1.90 ms** after the epic, against **4 / 2.72–2.83 ms** in `request_cost_before_e36.txt` on the same book and box; `fin.trial_balance` 2 statements / 2.6 ms; HTTP one client — `/health` 1.2, `/tenancy/settings` 5.5–5.9, trial balance 7.0–7.6 ms, so the platform still costs more than the report and the remaining item is the route's second session (D-119) |
+| `request_sessions.txt` | `./tools/run_session_probe.sh` (epic E37, ADR-0046; the question is D-119) | could one request share one transaction? — the real app in-process over 300,000 entries, `per-service` (what ships) against `shared`: **one statement, one `set_config` and one commit removed per service call** (`4/2/2` → `3/1/1` on a read), worth **0.25–0.43 ms** on a single-service route and ~1 ms where a route calls two services; and the price, in the same run: a write the route recovers from still answers 200 and **is gone** under a shared session. Two runs, twelve calls per route |
 | `request_cost_before_e36.txt` | the same instrument on `main` @ `089f161`, run before the change | the four-statement authentication this epic removed: `set_config`, the tenant row, the app user, and roles joined to permissions — 2.72–2.83 ms of every authenticated request |
 | `capacity.txt` | `./tools/run_capacity_checks.sh` (epic E35, ADR-0044) | five configurations of the real API on 2 vCPU over 300,000 entries, each read back through `GET /health/capacity`: today's default (5 + 5, anyio's 40 handlers) **208 / 293 ms** p50 / p95 at 32 clients and 5 rps; handlers matched to connections (10) **210 / 325** and 4 rps; pool 10 + 10 **232 / 404**; 10 + 10 with 20 handlers **316 / 489**; **two worker processes, 5 + 5 each, 146 / 241 and 6 rps** — the only configuration that moves both numbers in both runs, and the reason D-112 is closed as *refuted* and D-108 is decided as "more workers, ten connections each" |
 | `role_reconcile.txt` | `./tools/role_reconcile_check.py` against a live uvicorn and a real PostgreSQL 16.2 (epic E34, closing D-106) | the reconciler end to end: a declared `ROLE_RECONCILE` job makes `alembic downgrade -1` **refuse**, retiring it lets the downgrade through (`is_known_job_action` false, the constraint back to four actions, **124 grants kept**), the five grants E27/E29 added are then deleted to make an old installation and `alembic upgrade head` prints **`0024 granted 5 missing permission(s)`**; the API reports `5 missing grant(s) across 3 role(s)` (`OWNER` 2, `ADMIN` 2, `AI_AGENT` 1 — the human-only one), the repair answers `repaired: true` with one audit row per role naming `load@acme.test`, and the drift goes quiet; then the cost, measured at the engine: `plan` **3 statements / 2.1 ms**, a two-grant repair **5 / 3.5 ms** |
@@ -51,6 +52,7 @@ python3 -m venv .venv && .venv/bin/pip install -r backend/requirements-dev.txt
 ./tools/run_role_checks.sh         # -> role_reconcile.txt (epic E34)
 ./tools/run_capacity_checks.sh     # -> capacity.txt (epic E35)
 ./tools/run_cost_checks.sh         # -> request_cost.txt (epic E36)
+./tools/run_session_probe.sh       # -> request_sessions.txt (epic E37)
 ```
 
 ## What this evidence does and does not establish
