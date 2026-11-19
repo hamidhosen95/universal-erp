@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Capacity: the connections, the handler threads in front of them, and the queue between (epic E35, ADR-0044).
+#
+# E33 measured the API through HTTP and found two numbers nobody had chosen: a pool of ten connections (E30's default)
+# and anyio's forty worker threads — four handlers per connection. This script boots the real API four ways and one
+# worker-wide way, and records what a client sees in each: the medians, the tail, the throughput, the 503s, and the
+# database's own count of the connections it actually held. `GET /health/capacity` is captured for every configuration,
+# so a claim about what a process was told to do is checked against the process.
+#
+#   ./tools/run_capacity_checks.sh
+#   ERP_CAP_ROUNDS=3 ERP_CAP_ENTRIES=120000 ./tools/run_capacity_checks.sh
+#
+# Not in `run_platform_checks.sh`: it fills a book and takes about four minutes.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PY="$ROOT/.venv/bin/python"
+OUT="$ROOT/evidence/platform/capacity.txt"
+ENTRIES="${ERP_CAP_ENTRIES:-300000}"
+ROUNDS="${ERP_CAP_ROUNDS:-2}"
+PORT="${ERP_CAP_PORT:-8767}"
+JWT="${ERP_JWT_SECRET:-api-load-secret-value}"
+
+APP_DSN="${ERP_DATABASE_URL:-postgresql+psycopg://app_rw:app_rw@127.0.0.1:55432/erp}"
+ADMIN_DSN="${ERP_DATABASE_ADMIN_URL:-postgresql+psycopg://postgres@127.0.0.1:55432/erp}"
+
+mkdir -p "$(dirname "$OUT")"
+
+PGDIR="$ROOT/.venv/lib/python3.11/site-packages/pgserver/pginstall/bin"
+PGDATA="${ERP_PGDATA:-/tmp/erp-pgdata}"
+PGPORT="${ERP_PGPORT:-55432}"
+
+if ! "$PGDIR/pg_ctl" -D "$PGDATA" status >/dev/null 2>&1; then
+  echo "-- starting PostgreSQL from $PGDATA on port $PGPORT"
+  "$PGDIR/pg_ctl" -D "$PGDATA" -l /tmp/erp-pg.log \
+    -o "-p $PGPORT -c listen_addresses=127.0.0.1 -k /tmp" start >/dev/null 2>&1
+  for _ in $(seq 1 40); do
+    "$PGDIR/pg_isready" -h /tmp -p "$PGPORT" >/dev/null 2>&1 && break
+    sleep 0.25
+  done
+fi
+
+SERVER_PID=""
+stop_server() {
+  if [ -n "$SERVER_PID" ]; then
+    kill "$SERVER_PID" 2>/dev/null
+    wait "$SERVER_PID" 2>/dev/null
+    SERVER_PID=""
+  fi
+}
+trap stop_server EXIT
+
+start_server() { # start_server <workers>
+  cd "$ROOT/backend" || exit 1
+  PYTHONPATH=. ERP_DATABASE_URL="$APP_DSN" ERP_DATABASE_ADMIN_URL="$ADMIN_DSN" ERP_JWT_SECRET="$JWT" \
+    ERP_DB_POOL_SIZE="$ERP_DB_POOL_SIZE" ERP_DB_MAX_OVERFLOW="$ERP_DB_MAX_OVERFLOW" \
+    ERP_DB_POOL_TIMEOUT="$ERP_DB_POOL_TIMEOUT" ERP_HANDLER_THREADS="$ERP_HANDLER_THREADS" \
+    "$PY" -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT" \
+    --workers "${1:-1}" --log-level warning >/tmp/erp-capacity-api.log 2>&1 &
+  SERVER_PID=$!
+  cd "$ROOT" || exit 1
+  for _ in $(seq 1 160); do
+    curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && return 0
+    kill -0 "$SERVER_PID" 2>/dev/null || break
+    sleep 0.25
+  done
+  echo "the API did not start; see /tmp/erp-capacity-api.log"
+  tail -20 /tmp/erp-capacity-api.log 2>/dev/null
+  return 1
+}
+
+instrument() { # instrument <scenarios> <concurrency>
+  cd "$ROOT/backend" || exit 1
+  PYTHONPATH=. ERP_DATABASE_URL="$APP_DSN" ERP_DATABASE_ADMIN_URL="$ADMIN_DSN" ERP_JWT_SECRET="$JWT" \
+    ERP_DB_POOL_SIZE="$ERP_DB_POOL_SIZE" ERP_DB_MAX_OVERFLOW="$ERP_DB_MAX_OVERFLOW" \
+    ERP_DB_POOL_TIMEOUT="$ERP_DB_POOL_TIMEOUT" ERP_HANDLER_THREADS="$ERP_HANDLER_THREADS" \
+    "$PY" tools/load_api.py --base-url "http://127.0.0.1:$PORT" --entries "$ENTRIES" --rounds "$ROUNDS" \
+    --scenarios "$1" --concurrency "$2" --quiet
+  local rc=$?
+  cd "$ROOT" || exit 1
+  return $rc
+}
+
+section() { # section <title> <pool> <overflow> <handlers> <workers>
+  local title="$1" pool="$2" overflow="$3" handlers="$4" workers="$5"
+  echo
+  echo "## $title"
+  echo "# ERP_DB_POOL_SIZE=$pool ERP_DB_MAX_OVERFLOW=$overflow ERP_HANDLER_THREADS=$handlers uvicorn --workers $workers"
+  export ERP_DB_POOL_SIZE="$pool" ERP_DB_MAX_OVERFLOW="$overflow" ERP_HANDLER_THREADS="$handlers"
+  export ERP_DB_POOL_TIMEOUT=10
+  start_server "$workers" || return 1
+  echo "# GET /health/capacity -> $(curl -fsS "http://127.0.0.1:$PORT/health/capacity")"
+  echo
+  instrument trial,drilldown 8
+  instrument trial 32
+  stop_server
+}
+
+{
+  echo "# Capacity: connections, handler threads, and the queue between them — raw output (epic E35, ADR-0044)"
+  echo "# captured $(date -u '+%Y-%m-%dT%H:%M:%SZ') · engine: $("$PGDIR/psql" -h /tmp -p "$PGPORT" -U postgres -qtAc 'select version()' | cut -d, -f1)"
+  echo "# measured on this machine, not a target: one 2 vCPU box, one PostgreSQL, $ROUNDS requests per client per cell"
+  echo "# every cell samples pg_stat_activity while it runs: the peak connection count is the ceiling, measured"
+
+  section "A. today's default: pool 5 + 5, anyio's 40 handlers" 5 5 0 1 || exit 1
+  section "B. handlers matched to connections: pool 5 + 5, 10 handlers" 5 5 10 1 || exit 1
+  section "C. a wider pool: 10 + 10, anyio's 40 handlers" 10 10 0 1 || exit 1
+  section "D. matched and wider: 10 + 10, 20 handlers" 10 10 20 1 || exit 1
+  section "E. two worker processes: pool 5 + 5 each, anyio's 40 handlers" 5 5 0 2 || exit 1
+} >"$OUT" 2>&1
+
+if ! grep -q "GET trial balance" "$OUT"; then
+  echo "RESULT: FAIL -> $OUT"
+  tail -20 "$OUT"
+  exit 1
+fi
+
+echo "RESULT: PASS -> $OUT  (five configurations measured, connections and handlers read back from each process)"

@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     #: started its first query in ten seconds has not been served, and its client deserves to know.
     db_pool_timeout: int = Field(default=10, ge=1, le=120)
     db_statement_timeout_ms: int = 15_000
+    #: How many request handlers may run at once (epic E35, ADR-0044). Every route is a sync function, so Starlette
+    #: runs it on anyio's worker threads, whose limit is 40 unless the application says otherwise — and this one never
+    #: did, which meant a ten-connection pool was being fed by forty handlers. **0 keeps anyio's default**, and that is
+    #: the shipped default on purpose: E35 measured the alternative and the queue moved from the pool (where
+    #: `db_pool_timeout` bounds it with a 503) to the thread pool (where nothing does). Set it to bound the process.
+    handler_threads: int = Field(default=0, ge=0, le=512)
 
     # Provisioning is an internal operator action until the ops console exists (PA-12).
     platform_admin_key: str = Field(default="dev-only-change-me", min_length=8)

@@ -136,11 +136,25 @@ names every disagreeing account with both figures; **it repairs nothing** — a 
 what it found, and the repair (`fin.rebuild_account_rollup`) is deliberately not the runtime role's to call. The alarm is
 the run's own status, so the monitors above already cover it: alert on `DEAD` runs (E11's rule) and on this job's code.
 
-**Size the pool against the database's own limit.** The pool is per process, so a deployment's connection budget is
-`workers × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)` and it must fit inside PostgreSQL's `max_connections` with room
-for migrations and an operator's psql. E33 measured where the ceiling lands: on 2 vCPU with the default 5 + 5, the API
-plateaued at eleven connections and the trial balance rose from 12 ms at one client to 251 ms at thirty-two
-(ADR-0042). `ERP_DB_POOL_TIMEOUT` (1–120 s, default **10**) is how long a request may wait for one of those connections
+**Add worker processes, not connections** (E35, ADR-0044). The pool is per process, so a deployment's connection
+budget is `workers × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)` and it must fit inside PostgreSQL's `max_connections`
+with room for migrations and an operator's psql. E33 measured where the ceiling lands (on 2 vCPU with 5 + 5 the API
+plateaued at eleven connections and the trial balance rose from 12 ms at one client to 251 ms at thirty-two, ADR-0042);
+E35 measured what to do about it, five configurations in two runs (`evidence/platform/capacity.txt`):
+
+| configuration (2 vCPU, 300k entries) | trial balance @ 32 clients p50 / p95 / rps |
+|---|---|
+| pool 5 + 5, anyio's 40 handlers (default) | 208 / 293 ms / 5 |
+| pool 5 + 5, 10 handlers | 210 / 325 ms / 4 |
+| pool 10 + 10, 40 handlers | 232 / 404 ms / 4 |
+| pool 10 + 10, 20 handlers | 316 / 489 ms / 3 |
+| **two worker processes**, 5 + 5 each | **146 / 241 ms / 6** |
+
+So: **one worker per vCPU, ten connections each** — and `ERP_HANDLER_THREADS` (0–512, default **0** = anyio's 40) is
+there for an operator who wants a bound for their own reasons, not because a smaller number is faster. It is not:
+matching the handlers to the connections lengthened the p95 in both runs. `GET /health/capacity` reports what a running
+process was actually given — check it after any change, because an environment variable a worker never read looks
+exactly like one that was applied. `ERP_DB_POOL_TIMEOUT` (1–120 s, default **10**) is how long a request may wait for one of those connections
 before it is answered `503 PLATFORM-BUSY` with a `Retry-After` — before E33 it waited SQLAlchemy's 30 seconds and then
 said `500 INTERNAL`, which is a lie about whose fault it was. Alert on the rate of `PLATFORM-BUSY`: it is the one
 signal that says "add capacity" using the API's own vocabulary.
@@ -219,9 +233,11 @@ is one row per tenant that every posting updates, so postings in a tenant serial
 numbers to plan with, and two of them are ceilings before the ledger is:
 
 * ~160 postings/s per tenant on 2 vCPU (the counter, on this hardware — 576,000 entries an hour);
-* the API's **connection pool**, 5 + 5 by default: above ten concurrent requests the queue is the pool, not the
-  database (`ERP_DB_POOL_SIZE`, `ERP_DB_MAX_OVERFLOW` — raise them deliberately, with the database's `max_connections`
-  in mind and `D-108` on the record);
+* the API's **connection pool**, 5 + 5 per process: above ten concurrent requests per worker the queue is the pool,
+  and the pool is now a decided size (E35, ADR-0044) — ten connections, and **more workers** rather than a wider pool,
+  because on 2 vCPU twenty connections performed like ten while a second process took the p95 from 293 to 241 ms.
+  `ERP_DB_POOL_SIZE`/`ERP_DB_MAX_OVERFLOW` remain knobs; use them only against a measured bottleneck, and read
+  `GET /health/capacity` afterwards to confirm they reached the process;
 * the four-tenant control bought only 1.2×, so on small instances **add CPU before adding tenants**.
 
 Nothing above has been measured at production size; `D-107` says so. If a tenant ever needs more than ~125 postings a

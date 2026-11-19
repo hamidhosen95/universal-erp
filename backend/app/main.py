@@ -19,6 +19,7 @@ from app.platform.notifications.api import router as notifications_router
 from app.platform.supervision.api import health_router as supervision_health_router
 from app.platform.supervision.api import router as supervision_router
 from app.platform.audit.api import router as audit_router
+from app.platform.capacity import apply_handler_limit
 from app.platform.config import get_settings
 from app.platform.db.engine import dispose_engines, init_engines
 from app.platform.errors import (
@@ -35,7 +36,11 @@ from app.platform.tenancy.api import router as tenancy_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    init_engines(get_settings())
+    settings = get_settings()
+    init_engines(settings)
+    # E35/ADR-0044: the handler thread pool is part of the deployment's capacity, so it is configured like the rest of
+    # it — and applied here, where the event loop that owns the limiter is running.
+    apply_handler_limit(settings.handler_threads)
     try:
         yield
     finally:

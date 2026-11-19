@@ -1,0 +1,129 @@
+# Capacity: connections, handler threads, and the queue between them — raw output (epic E35, ADR-0044)
+# captured 2026-11-19T08:08:47Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# measured on this machine, not a target: one 2 vCPU box, one PostgreSQL, 2 requests per client per cell
+# every cell samples pg_stat_activity while it runs: the peak connection count is the ceiling, measured
+
+## A. today's default: pool 5 + 5, anyio's 40 handlers
+# ERP_DB_POOL_SIZE=5 ERP_DB_MAX_OVERFLOW=5 ERP_HANDLER_THREADS=0 uvicorn --workers 1
+# GET /health/capacity -> {"status":"ok","handlers":{"configured":0,"effective":40,"connections":10},"connections":{"pool":5,"overflow":5,"total":10,"timeout_seconds":10}}
+
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 8 | 16 | 84 | 134 | 135 | 11 | 8 | 200×16 |
+
+## GET drill-down (year)
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET drill-down (year) | 8 | 16 | 459 | 506 | 519 | 2 | 15 | 200×16 |
+
+RESULT: measured
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 32 | 64 | 208 | 293 | 303 | 5 | 10 | 200×64 |
+
+RESULT: measured
+
+## B. handlers matched to connections: pool 5 + 5, 10 handlers
+# ERP_DB_POOL_SIZE=5 ERP_DB_MAX_OVERFLOW=5 ERP_HANDLER_THREADS=10 uvicorn --workers 1
+# GET /health/capacity -> {"status":"ok","handlers":{"configured":10,"effective":10,"connections":10},"connections":{"pool":5,"overflow":5,"total":10,"timeout_seconds":10}}
+
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 8 | 16 | 79 | 122 | 139 | 12 | 8 | 200×16 |
+
+## GET drill-down (year)
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET drill-down (year) | 8 | 16 | 409 | 469 | 489 | 2 | 11 | 200×16 |
+
+RESULT: measured
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 32 | 64 | 210 | 325 | 333 | 4 | 10 | 200×64 |
+
+RESULT: measured
+
+## C. a wider pool: 10 + 10, anyio's 40 handlers
+# ERP_DB_POOL_SIZE=10 ERP_DB_MAX_OVERFLOW=10 ERP_HANDLER_THREADS=0 uvicorn --workers 1
+# GET /health/capacity -> {"status":"ok","handlers":{"configured":0,"effective":40,"connections":20},"connections":{"pool":10,"overflow":10,"total":20,"timeout_seconds":10}}
+
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 8 | 16 | 77 | 123 | 137 | 13 | 8 | 200×16 |
+
+## GET drill-down (year)
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET drill-down (year) | 8 | 16 | 398 | 449 | 504 | 2 | 13 | 200×16 |
+
+RESULT: measured
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 32 | 64 | 232 | 404 | 433 | 4 | 11 | 200×64 |
+
+RESULT: measured
+
+## D. matched and wider: 10 + 10, 20 handlers
+# ERP_DB_POOL_SIZE=10 ERP_DB_MAX_OVERFLOW=10 ERP_HANDLER_THREADS=20 uvicorn --workers 1
+# GET /health/capacity -> {"status":"ok","handlers":{"configured":20,"effective":20,"connections":20},"connections":{"pool":10,"overflow":10,"total":20,"timeout_seconds":10}}
+
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 8 | 16 | 76 | 114 | 118 | 13 | 8 | 200×16 |
+
+## GET drill-down (year)
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET drill-down (year) | 8 | 16 | 406 | 486 | 508 | 2 | 11 | 200×16 |
+
+RESULT: measured
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 32 | 64 | 316 | 489 | 512 | 3 | 14 | 200×64 |
+
+RESULT: measured
+
+## E. two worker processes: pool 5 + 5 each, anyio's 40 handlers
+# ERP_DB_POOL_SIZE=5 ERP_DB_MAX_OVERFLOW=5 ERP_HANDLER_THREADS=0 uvicorn --workers 2
+# GET /health/capacity -> {"status":"ok","handlers":{"configured":0,"effective":40,"connections":10},"connections":{"pool":5,"overflow":5,"total":10,"timeout_seconds":10}}
+
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 8 | 16 | 66 | 122 | 122 | 13 | 8 | 200×16 |
+
+## GET drill-down (year)
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET drill-down (year) | 8 | 16 | 308 | 428 | 429 | 3 | 15 | 200×16 |
+
+RESULT: measured
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 32 | 64 | 146 | 241 | 245 | 6 | 13 | 200×64 |
+
+RESULT: measured
