@@ -1,37 +1,33 @@
 # Readers — raw output (epic E31, ADR-0040)
-# captured 2026-11-19T03:00:49Z · 16 readers · 5 rounds · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# captured 2026-11-19T03:54:31Z · 16 readers · 5 rounds · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
 # measured on this machine, not a target: a shared CI box and a laptop disagree by 2-3x
 
 # Readers (epic E31, ADR-0040)
 
 # 2 vCPU, pool 5+5 — this machine's numbers
 
-# filling the book to 500,000 entries
-
-generated 500000 entries / 1000000 lines in 39.0s
-projected them into 600 rollup rows (triggers were off; the rebuild is the runbook)
 **book:** 600,000 entries, 1,200,000 lines, one tenant
 
 ## 1. Each read path, more readers
 
 | path | readers | reads | p50 ms | p95 ms | reads/s | failed |
 |---|---:|---:|---:|---:|---:|---:|
-| trial balance | 1 | 5 | 3 | 11 | 206 | 0 |
-| trial balance | 4 | 20 | 7 | 13 | 130 | 0 |
-| trial balance | 8 | 40 | 11 | 24 | 79 | 0 |
-| trial balance | 16 | 80 | 11 | 28 | 74 | 0 |
-| account ledger | 1 | 5 | 123 | 202 | 7 | 0 |
-| account ledger | 4 | 20 | 450 | 547 | 2 | 0 |
-| account ledger | 8 | 40 | 965 | 1511 | 1 | 0 |
-| account ledger | 16 | 80 | 1183 | 6196 | 0 | 0 |
-| journal page | 1 | 5 | 14 | 18 | 67 | 0 |
-| journal page | 4 | 20 | 20 | 35 | 46 | 0 |
-| journal page | 8 | 40 | 26 | 94 | 27 | 0 |
-| journal page | 16 | 80 | 29 | 69 | 33 | 0 |
-| entry list page 101 | 1 | 5 | 9 | 10 | 110 | 0 |
-| entry list page 101 | 4 | 20 | 14 | 33 | 54 | 0 |
-| entry list page 101 | 8 | 40 | 30 | 63 | 30 | 0 |
-| entry list page 101 | 16 | 80 | 43 | 128 | 18 | 0 |
+| trial balance | 1 | 5 | 3 | 10 | 249 | 0 |
+| trial balance | 4 | 20 | 6 | 11 | 143 | 0 |
+| trial balance | 8 | 40 | 9 | 19 | 108 | 0 |
+| trial balance | 16 | 80 | 14 | 35 | 63 | 0 |
+| account ledger | 1 | 5 | 34 | 104 | 21 | 0 |
+| account ledger | 4 | 20 | 104 | 167 | 9 | 0 |
+| account ledger | 8 | 40 | 241 | 285 | 4 | 0 |
+| account ledger | 16 | 80 | 301 | 2329 | 2 | 0 |
+| journal page | 1 | 5 | 11 | 14 | 86 | 0 |
+| journal page | 4 | 20 | 18 | 33 | 54 | 0 |
+| journal page | 8 | 40 | 27 | 72 | 34 | 0 |
+| journal page | 16 | 80 | 37 | 106 | 23 | 0 |
+| entry list page 101 | 1 | 5 | 12 | 13 | 83 | 0 |
+| entry list page 101 | 4 | 20 | 26 | 40 | 37 | 0 |
+| entry list page 101 | 8 | 40 | 38 | 104 | 24 | 0 |
+| entry list page 101 | 16 | 80 | 57 | 186 | 15 | 0 |
 
 ## 2. Is a report under load the same report?
 

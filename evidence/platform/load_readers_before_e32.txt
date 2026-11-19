@@ -1,0 +1,34 @@
+# The drill-down before E32 — raw output (epic E32, ADR-0041)
+#
+# Same instrument (tools/run_read_checks.sh), same book (600,000 entries / 1,200,000 lines), same 2 vCPU box, run
+# **back to back** with evidence/platform/load_readers.txt so the machine's state is shared: the control paths in the
+# two files (trial balance 3/7/11/14 vs 3/6/9/14 ms, journal page 11/21/47/52 vs 11/18/27/37) agree to within
+# noise, which is what makes the drill-down's change attributable to the code and the index rather than to the box.
+#
+# Captured on main @ e195c21 (E31 merged): the page fetched a whole year and kept 2,000 in Python, the totals were
+# summed from the fetched rows, and fin.entry_drill_idx did not exist.
+
+**book:** 600,000 entries, 1,200,000 lines, one tenant
+## 1. Each read path, more readers
+| path | readers | reads | p50 ms | p95 ms | reads/s | failed |
+| trial balance | 1 | 5 | 3 | 12 | 202 | 0 |
+| trial balance | 4 | 20 | 7 | 20 | 110 | 0 |
+| trial balance | 8 | 40 | 11 | 30 | 71 | 0 |
+| trial balance | 16 | 80 | 14 | 55 | 57 | 0 |
+| account ledger | 1 | 5 | 119 | 190 | 7 | 0 |
+| account ledger | 4 | 20 | 452 | 666 | 2 | 0 |
+| account ledger | 8 | 40 | 862 | 1500 | 1 | 0 |
+| account ledger | 16 | 80 | 1116 | 6019 | 0 | 0 |
+| journal page | 1 | 5 | 11 | 14 | 87 | 0 |
+| journal page | 4 | 20 | 21 | 43 | 43 | 0 |
+| journal page | 8 | 40 | 47 | 82 | 21 | 0 |
+| journal page | 16 | 80 | 52 | 164 | 16 | 0 |
+| entry list page 101 | 1 | 5 | 16 | 16 | 67 | 0 |
+| entry list page 101 | 4 | 20 | 24 | 36 | 40 | 0 |
+| entry list page 101 | 8 | 40 | 44 | 116 | 21 | 0 |
+| entry list page 101 | 16 | 80 | 61 | 196 | 13 | 0 |
+## 2. Is a report under load the same report?
+| **differing answers** | **0** |
+## 3. Two tenants reading at once
+| readings that matched their own tenant's chart | 16 |
+| **readings that matched the other tenant's** | **0** |
