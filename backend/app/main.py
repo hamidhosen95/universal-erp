@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app import __version__
 from app.finance.api import router as finance_router
@@ -24,6 +25,7 @@ from app.platform.errors import (
     AppError,
     app_error_handler,
     correlation_id,
+    pool_timeout_handler,
     unhandled_error_handler,
     validation_error_handler,
 )
@@ -65,6 +67,8 @@ def create_app() -> FastAPI:
         return response
 
     app.add_exception_handler(AppError, app_error_handler)  # type: ignore[arg-type]
+    # A pool checkout that timed out is capacity, not a bug (epic E33, ADR-0042): 503 + Retry-After, never a 500.
+    app.add_exception_handler(PoolTimeoutError, pool_timeout_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(Exception, unhandled_error_handler)
     app.include_router(health_router)

@@ -33,6 +33,8 @@ def _build_engine(url: str, settings: Settings) -> Engine:
         pool_pre_ping=True,
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
+        # A saturated pool is a queue, and a queue with no bound on the wait is a hang (E33, ADR-0042).
+        pool_timeout=settings.db_pool_timeout,
         future=True,
         connect_args={
             "options": f"-c statement_timeout={settings.db_statement_timeout_ms}",
