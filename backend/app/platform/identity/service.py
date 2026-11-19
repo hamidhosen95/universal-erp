@@ -17,7 +17,7 @@ import secrets
 import uuid
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -62,6 +62,62 @@ def _resolve_roles_and_permissions(session: Session, user_id: uuid.UUID) -> tupl
     roles = sorted({r for r, _ in rows})
     permissions = {p for _, p in rows if p}
     return roles, permissions
+
+
+#: One statement resolves who a token belongs to (epic E36, ADR-0045). Before it, `principal_from_token` ran four:
+#: `set_config`, the tenant row, the app user, and roles joined to permissions — 2.8 ms of every authenticated request
+#: before the route opened a session of its own (D-111, filed by E33, measured by E34). Three reads became one by
+#: asking the database for the whole answer at once and aggregating in SQL.
+#:
+#: It is deliberately a `LEFT JOIN` from the tenant: a token naming a live tenant but a dead user must still learn which
+#: of the two failed, because "the account is no longer active" and "the tenant is suspended" are different sentences to
+#: an operator. Under RLS a user of *another* tenant is invisible to the join, which is the same answer the three-read
+#: version gave and the one that must not change.
+_PRINCIPAL_SQL = text(
+    """
+    SELECT t.status                                          AS tenant_status,
+           u.id                                              AS user_id,
+           u.email                                           AS email,
+           u.status                                          AS user_status,
+           u.actor_type                                      AS actor_type,
+           u.must_change_password                            AS must_change_password,
+           COALESCE(array_agg(DISTINCT r.code) FILTER (WHERE r.code IS NOT NULL), '{}') AS roles,
+           COALESCE(
+               array_agg(DISTINCT rp.permission_code) FILTER (WHERE rp.permission_code IS NOT NULL), '{}'
+           )                                                 AS permissions
+      FROM platform.tenant t
+      LEFT JOIN platform.app_user u ON u.tenant_id = t.id AND u.id = :user_id
+      LEFT JOIN platform.user_role ur ON ur.user_id = u.id
+      LEFT JOIN platform.role r ON r.id = ur.role_id
+      LEFT JOIN platform.role_permission rp ON rp.role_id = r.id
+     WHERE t.id = :tenant_id
+     GROUP BY t.status, u.id, u.email, u.status, u.actor_type, u.must_change_password
+    """
+)
+
+
+def resolve_principal(session: Session, *, tenant_id: uuid.UUID, user_id: uuid.UUID) -> Principal:
+    """Resolve a token's tenant and user **in one statement**, or say precisely which of them refused.
+
+    The session must already carry the tenant context: this reads through RLS like everything else, and a principal
+    resolved around RLS would be a principal resolved for the wrong tenant.
+    """
+    row = session.execute(_PRINCIPAL_SQL, {"tenant_id": tenant_id, "user_id": user_id}).one_or_none()
+    if row is None:
+        raise AppError(ErrorCode.TENANT_UNKNOWN, "tenant does not exist")
+    if row.tenant_status != "ACTIVE":
+        raise AppError(ErrorCode.TENANT_NOT_ACTIVE, f"tenant is {row.tenant_status.lower()}")
+    if row.user_id is None or row.user_status != "ACTIVE":
+        raise AppError(ErrorCode.AUTH_TOKEN_INVALID, "the account is no longer active")
+    return Principal(
+        tenant_id=tenant_id,
+        user_id=row.user_id,
+        email=row.email,
+        roles=tuple(sorted(row.roles)),
+        permissions=frozenset(row.permissions),
+        actor_type=row.actor_type,
+        must_change_password=row.must_change_password,
+    )
 
 
 def _issue(session: Session, user: AppUser, settings: Settings, user_agent: str | None) -> AuthResult:
@@ -205,26 +261,7 @@ def principal_from_token(token: str, settings: Settings) -> Principal:
         raise AppError(ErrorCode.AUTH_TOKEN_INVALID, "token claims are malformed") from exc
 
     with tenant_session(tenant_id) as session:
-        tenant = session.get(Tenant, tenant_id)
-        if tenant is None:
-            raise AppError(ErrorCode.TENANT_UNKNOWN, "tenant does not exist")
-        if tenant.status != "ACTIVE":
-            raise AppError(ErrorCode.TENANT_NOT_ACTIVE, f"tenant is {tenant.status.lower()}")
-
-        user = session.get(AppUser, user_id)
-        if user is None or user.status != "ACTIVE":
-            raise AppError(ErrorCode.AUTH_TOKEN_INVALID, "the account is no longer active")
-
-        roles, permissions = _resolve_roles_and_permissions(session, user.id)
-        return Principal(
-            tenant_id=user.tenant_id,
-            user_id=user.id,
-            email=user.email,
-            roles=tuple(roles),
-            permissions=frozenset(permissions),
-            actor_type=user.actor_type,
-            must_change_password=user.must_change_password,
-        )
+        return resolve_principal(session, tenant_id=tenant_id, user_id=user_id)
 
 
 def refresh_session(refresh_token: str, settings: Settings, user_agent: str | None = None) -> AuthResult:
@@ -523,6 +560,7 @@ __all__ = [
     "AuthResult",
     "authenticate",
     "principal_from_token",
+    "resolve_principal",
     "refresh_session",
     "revoke_refresh",
     "change_password",

@@ -159,6 +159,18 @@ before it is answered `503 PLATFORM-BUSY` with a `Retry-After` — before E33 it
 said `500 INTERNAL`, which is a lie about whose fault it was. Alert on the rate of `PLATFORM-BUSY`: it is the one
 signal that says "add capacity" using the API's own vocabulary.
 
+**Every authenticated request pays for one query, not three** (E36, ADR-0045). Before a route opens its session, the
+API resolves who the token belongs to — deliberately against the database, so a revoked role stops working on the next
+request rather than when the token expires. That used to be three reads after the tenant context (`set_config`, the
+tenant row, the app user, then roles joined to permissions — four statements, 2.8 ms); it is now one query that
+aggregates the roles and the permissions in SQL, **two statements and 1.7 ms**, measured three runs each side on 300,000
+entries (`evidence/platform/request_cost.txt` against `request_cost_before_e36.txt`, reproduced by
+`./tools/run_cost_checks.sh`). The tenant context is still set first, so the query still runs *through* RLS. Two
+consequences for a deployment: the per-request floor is lower than any earlier doc says, and **an edit that adds a read
+to the authentication path will be caught by a test that counts statements** — `tests/integration/test_principal_resolution.py`
+fails at three. What remains is the route's own session (D-119); do not "fix" it by sharing one session across a
+request without reading ADR-0045 first, because that moves every write's commit boundary.
+
 **After a bulk load, analyse.** The drill-down's plan depends on the planner's statistics being fresh (D-110). With
 `fin.journal_entry` un-analysed — exactly the state of a book that has just been loaded — the same query plans as a
 hash join over every entry the tenant owns and costs **95–105 ms**; analysed, it plans as an index-only nested loop at
