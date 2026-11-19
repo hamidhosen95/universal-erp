@@ -25,11 +25,17 @@
 | A request must be about something | `platform.assert_approval_request_valid` | The actor must be in scope, the request must be in their own name, must be created open, and the subject must exist **in that tenant** (`APPROVAL-SUBJECT-UNKNOWN` otherwise) |
 | The actor in the transaction | `tenant_session(tenant_id, actor)` → `app.actor_id`, `app.actor_type` | The only change to ADR-0003's contract. Optional for reads; **mandatory where a request or a decision is written**, and an absent actor is a refusal rather than a default of "system" |
 | The gate | `approval.service.require_approval(session, tenant_id, action_kind, subject_id, amount, currency, on_date=None)` | One function, five outcomes: `None` (no policy, or below the threshold), `APPROVAL-REQUIRED` (a policy applies and nobody has asked), `APPROVAL-NOT-APPROVED` (asked, refused), `APPROVAL-AMOUNT-CHANGED` (approved, but the subject's total has moved since). `gate()` is the read-only preview behind `GET /platform/approval-gate` |
-| Wiring | four call sites | `finance.ap.post_document` → `AP_BILL_POST` (the bill's total); `finance.ap.allocate` → `AP_PAYMENT` **only for `kind = PAYMENT`, on the document total, not the instalment**; `finance.service.post_draft` → `JOURNAL_POST` (the sum of debits); `finance.service.close_period` → `PERIOD_CLOSE` (amount `0`) |
+| Wiring | four call sites (**five doors** — see the note below) | `finance.ap.post_document` → `AP_BILL_POST` (the bill's total); `finance.ap.allocate` → `AP_PAYMENT` **only for `kind = PAYMENT`, on the document total, not the instalment**; `finance.service.post_draft` → `JOURNAL_POST` (the sum of debits); `finance.service.close_period` → `PERIOD_CLOSE` (amount `0`) |
 | API | 11 routes under `/api/v1/platform/` | policies list/declare/retire; requests create/list/read/pending/approve/reject/cancel; and the gate preview. 98 business routes in the service, 66 under `/finance` |
 | Guard rails | 16 `APPROVAL-*` codes | see §2; every one is reachable and asserted |
 | Permissions | 4 new (`platform.approval.read` / `.request` / `.decide` / `.manage`) | `decide` and `manage` are **human-only**; `read` and `request` are delegable, so an agent may *ask* and may not *answer*. 34 permissions, 20 human-only |
 | ADR | `docs/adr/ADR-0017-approval-semantics.md` | The decision, the alternatives, and the four things it deliberately does not decide |
+
+> **Correction (epic E38, ADR-0047).** This table said "four call sites" and read as complete. It was not: a manual
+> journal also reaches the ledger through `finance.service.post_entry` when the request carries `post=true` — the schema's
+> *default* — and that path was never gated. So the kernel had five doors and four gates, and a tenant with a
+> `JOURNAL_POST` policy could post a large manual journal without the second human. Fixed in E38 (D-122): both doors now
+> clear the gate, and `tests/unit/test_posting_doors.py` pins the door list so a sixth cannot appear unreviewed.
 
 ### What diverged from the approved plan, and why
 

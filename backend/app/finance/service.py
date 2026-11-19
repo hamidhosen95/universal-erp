@@ -469,6 +469,63 @@ def list_lines(tenant_id: uuid.UUID, entry_id: uuid.UUID) -> list[JournalLine]:
         return list(rows)
 
 
+#: The source type whose journals this service owns. A journal that is not `MANUAL` came from a document — an AP bill,
+#: an AR invoice, a receipt, a closing run — and the approval that governs it is the document's, with its own action kind
+#: (ADR-0017). Gating those here would ask a tenant to approve an invoice twice, once as a bill and once as its journal.
+MANUAL_SOURCE = "MANUAL"
+
+#: What a caller does instead of posting a manual journal straight to the ledger (epic E38, ADR-0047). Returned as
+#: `guidance` on the refusal so a client does not have to infer the workflow from an error code.
+MANUAL_POST_GUIDANCE = (
+    "save the journal as a draft (post=false), request approval for it "
+    "(POST /api/v1/platform/approval-requests with action_kind JOURNAL_POST and the entry's id), then post the draft "
+    "(POST /api/v1/finance/entries/{id}/post)"
+)
+
+
+def _assert_manual_post_clears_the_gate(
+    session: Session, tenant_id: uuid.UUID, cmd: JournalEntryCreate
+) -> None:
+    """A manual journal that arrives already posted must clear the gate a drafted one clears.
+
+    Until E38 the gate sat on `post_draft` only, so the same ledger movement had two doors: draft it and post the draft
+    (refused above the threshold), or create it with `post=true` (not refused at all). The gate is about the *amount
+    reaching the ledger*, not about which of the two calls carried it, so it is checked before the entry is written —
+    a refusal here creates nothing, and consumes no entry number.
+
+    It cannot be satisfied in advance either: an approval names the entry, and the entry does not exist until it is
+    drafted, so the answer for a direct post is always "draft it first".
+    """
+    if not cmd.post or cmd.source_type != MANUAL_SOURCE:
+        return
+    amount = sum((line.debit for line in cmd.lines), Decimal("0"))
+    policy = approval.requires_approval(
+        session,
+        tenant_id=tenant_id,
+        action_kind=ActionKind.JOURNAL_POST.value,
+        amount=amount,
+        currency=cmd.currency,
+        on_date=tenant_business_date(session, tenant_id),
+    )
+    if policy is None:
+        return
+    raise AppError(
+        ErrorCode.APPROVAL_REQUIRED,
+        f"this tenant requires approval for a manual journal of {amount} {cmd.currency} "
+        f"(threshold {policy.threshold_amount} {policy.currency} from {policy.effective_from}); "
+        f"{MANUAL_POST_GUIDANCE}",
+        extra={
+            "action_kind": ActionKind.JOURNAL_POST.value,
+            "amount": str(amount),
+            "currency": cmd.currency,
+            "threshold_amount": str(policy.threshold_amount),
+            "policy_currency": policy.currency,
+            "effective_from": policy.effective_from.isoformat(),
+            "guidance": MANUAL_POST_GUIDANCE,
+        },
+    )
+
+
 def post_entry(
     tenant_id: uuid.UUID,
     cmd: JournalEntryCreate,
@@ -495,6 +552,8 @@ def post_entry(
             )
             if existing is not None:
                 return _entry_with_lines(session, existing)
+
+        _assert_manual_post_clears_the_gate(session, tenant_id, cmd)
 
         period = _find_period(session, tenant_id, cmd.entry_date, transfer_for=closes_period_id)
         accounts, projects = _resolve_refs(session, tenant_id, cmd)
