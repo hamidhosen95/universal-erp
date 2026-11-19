@@ -1,0 +1,68 @@
+# captured 2026-11-19T06:31:24Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# measured on this machine, not a target: one 2 vCPU box, one uvicorn process, one PostgreSQL
+
+# E34 — the permission reconciler (D-106, ADR-0043)
+# `seed_system_roles` runs once, at provisioning: an upgraded installation keeps the grants it was born with.
+# This run builds that installation instead of describing it.
+
+# database: PostgreSQL 16.2 on x86_64-pc-linux-gnu   tenant: Load Ledger Trading (load-api)
+# person:   load@acme.test
+# grants:   124 permission(s) held by its roles
+
+## 1. the migration round trip — a fifth action the vocabulary must survive, and a backfill
+   declared nightly.roles (ROLE_RECONCILE): HTTP 201
+   alembic downgrade -1 while the job exists: refused
+     INFO  [alembic.runtime.migration] Running downgrade 0024 -> 0023, 0024 — the permission reconciler (epic E34, ADR-0043), closing D-106
+     psycopg.errors.RaiseException: Downgrade 0024 would orphan a declared job: retire or re-point every ROLE_RECONCILE job first (platform.job is data, and it is not this migration's)
+     File "/home/user/universal-erp/.venv/lib/python3.11/site-packages/alembic/command.py", line 453, in downgrade
+     File "/home/user/universal-erp/backend/migrations/versions/0024_role_reconcile.py", line 107, in downgrade
+     sqlalchemy.exc.ProgrammingError: (psycopg.errors.RaiseException) Downgrade 0024 would orphan a declared job: retire or re-point every ROLE_RECONCILE job first (platform.job is data, and it is not this migration's)
+     IF EXISTS (SELECT 1 FROM platform.job WHERE action = 'ROLE_RECONCILE') THEN
+     RAISE EXCEPTION 'Downgrade 0024 would orphan a declared job: retire or re-point every '
+     'ROLE_RECONCILE job first (platform.job is data, and it is not this migration''s)';
+   retired the job (1 row(s)) — a downgrade is not allowed to orphan declared work
+   alembic downgrade -1: ok
+     is_known_job_action('ROLE_RECONCILE') = false
+     CHECK ((action = ANY (ARRAY['CONTROL_RECONCILE'::text, 'NOTIFY_DELIVER'::text, 'WATCH_SCHEDULE'::text, 'LEDGER_PROJECTION_CHECK'::text])))
+     grants after the downgrade: 124 — a rollback does not de-authorise a tenant
+
+   made it an older installation: deleted 5 grant(s) this build's catalogue expects
+     (finance.ledger.verify, platform.notification.replay — E27 and E29's; the tenant holds 119 now)
+   alembic upgrade head: ok
+     0024 granted 5 missing permission(s) across existing tenants
+     INFO  [alembic.runtime.migration] Running upgrade 0023 -> 0024, 0024 — the permission reconciler (epic E34, ADR-0043), closing D-106
+     is_known_job_action('ROLE_RECONCILE') = true
+     grants after the upgrade: 124 (+5)
+
+## 2. the drift, over HTTP — the question an operator can ask on the day they upgrade
+   deleted 5 grant(s) again, and asked the API:
+   GET /api/v1/identity/roles/drift
+     5 missing grant(s) across 3 role(s) of 4 checked
+         OWNER: finance.ledger.verify, platform.notification.replay
+         ADMIN: finance.ledger.verify, platform.notification.replay
+         AI_AGENT: finance.ledger.verify
+
+## 3. the repair, over HTTP — a person grants, and every role they granted on is named
+   POST /api/v1/identity/roles/reconcile: HTTP 200
+     repaired: True   missing_grants: 5
+   GET /api/v1/identity/roles/drift, after:
+     consistent: 4 system role(s), 49 permission(s)
+   the audit trail (5 most recent row(s), one per role repaired):
+     OWNER: ['finance.ledger.verify', 'platform.notification.replay'] — actor load@acme.test, correlation 97c1ad16…
+     ADMIN: ['finance.ledger.verify', 'platform.notification.replay'] — actor load@acme.test, correlation 97c1ad16…
+     AI_AGENT: ['finance.ledger.verify'] — actor load@acme.test, correlation 97c1ad16…
+     OWNER: ['platform.notification.replay'] — actor load@acme.test, correlation None…
+     ADMIN: ['platform.notification.replay'] — actor load@acme.test, correlation None…
+   grants held now: 124
+
+## 4. what asking costs — the statements, measured at the engine (D-111's baseline)
+   plan(tenant): 3.0 statement(s), p50 2.27 ms
+   apply(tenant), repairing 2 grants: 5 statement(s), p50 8.26 ms
+   apply(tenant), repairing 2 grants: 5 statement(s), p50 4.70 ms
+   apply(tenant), repairing 2 grants: 5 statement(s), p50 4.07 ms
+   apply(tenant), repairing 2 grants: 5 statement(s), p50 3.77 ms
+   apply(tenant), repairing 2 grants: 5 statement(s), p50 4.80 ms
+   consistent again: true
+
+# D-106: closed. The claim is not that the grants are right — it is that the installation can say whether
+# they are, that upgrading fixes them, and that a person's name is on every grant.
