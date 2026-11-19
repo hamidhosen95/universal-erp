@@ -79,22 +79,29 @@ def _print(msg: str = "") -> None:
 
 
 # ------------------------------------------------------------------ the tenant
-def _tenant(app: Engine, *, keep: bool) -> tuple[uuid.UUID, dict[str, uuid.UUID], uuid.UUID]:
-    """A tenant with a chart, a year of periods and a person who may post. Idempotent by slug."""
+def _tenant(
+    app: Engine, *, keep: bool, slug: str = SLUG
+) -> tuple[uuid.UUID, dict[str, uuid.UUID], uuid.UUID]:
+    """A tenant with a chart, a year of periods and a person who may post. Idempotent by slug.
+
+    `slug` is a parameter because a second instrument (E30's concurrent writers) needs several tenants to compare one
+    tenant's ceiling against many, and refusing to parameterise it would have meant a second copy of this function —
+    which is how two load instruments start disagreeing about what a tenant is.
+    """
     from app.platform.db.engine import admin_session
     from app.platform.tenancy.schemas import TenantCreate
     from app.platform.tenancy.service import provision_tenant
 
     with admin_session() as session:
         row = session.execute(
-            text("SELECT id FROM platform.tenant WHERE slug = :slug"), {"slug": SLUG}
+            text("SELECT id FROM platform.tenant WHERE slug = :slug"), {"slug": slug}
         ).scalar()
     if row is not None:
         tenant_id = row
     else:
         tenant_id = provision_tenant(
             TenantCreate(
-                slug=SLUG,
+                slug=slug,
                 name="Load Ledger Trading",
                 region="bd-dhaka-1",
                 created_by=uuid.uuid4(),
