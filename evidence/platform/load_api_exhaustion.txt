@@ -1,0 +1,39 @@
+# A saturated API, before and after E33 — raw instrument output (epic E33, ADR-0042)
+#
+# One uvicorn process, one PostgreSQL, a pool of ONE connection (ERP_DB_POOL_SIZE=1 ERP_DB_MAX_OVERFLOW=0) and the
+# slowest read the API has (GET /finance/controls/account-rollup, ~600 ms at 300,000 entries). The rows are the
+# instrument's own table rows, copied from the runs described above each block.
+
+## BEFORE — main @ 375328f: no pool timeout of its own (SQLAlchemy's 30 s default), and no handler for it
+
+### 8 clients x 4 rounds — every client served, after a wait
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET rollup verify (slow read) | 8 | 32 | 5088 | 5411 | 5430 | 0 | 2 | 200x32 |
+
+### 64 clients x 2 rounds — the queue passes thirty seconds, and the API answers 500
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET rollup verify (slow read) | 64 | 126 | 35844 | 41261 | 43159 | 0 | 2 | 0x1,200x125,500x2 |
+
+# 125 requests waited a median of 35.8 s and 41.3 s at the 95th percentile; two waited SQLAlchemy's full thirty
+# seconds and were then told INTERNAL — `the server has a bug` — which is what a client saw when a pool timed out and
+# nobody caught it. One client gave up at the instrument's own 120 s timeout. The run took 86 s.
+
+## AFTER — the same server, the same pool of one, ERP_DB_POOL_TIMEOUT=1
+
+### 8 clients x 4 rounds (section B of load_api.txt)
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET rollup verify (slow read) | 8 | 12 | 1710 | 2054 | 2133 | 1 | 2 | 200x12,503x20 |
+
+### 64 clients x 2 rounds
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET rollup verify (slow read) | 64 | 8 | 2660 | 3534 | 3534 | 0 | 1 | 200x8,503x120 |
+
+# Twenty, and one hundred and twenty, requests were told `server busy, retry after a second` in about a second, with
+# 503 PLATFORM-BUSY and a Retry-After header, instead of waiting half a minute for an answer that blamed the server.
+# The 64 x 2 run took 9 s instead of 86 s.
+
+RESULT: measured

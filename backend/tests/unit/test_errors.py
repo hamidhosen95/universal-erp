@@ -35,6 +35,7 @@ def test_code_strings_are_stable() -> None:
         (ErrorCode.SLUG_INVALID, 422),
         (ErrorCode.TENANT_SLUG_TAKEN, 409),
         (ErrorCode.RATE_LIMITED, 429),
+        (ErrorCode.PLATFORM_BUSY, 503),
     ],
 )
 def test_status_mapping(code: ErrorCode, expected: int) -> None:

@@ -136,6 +136,15 @@ names every disagreeing account with both figures; **it repairs nothing** — a 
 what it found, and the repair (`fin.rebuild_account_rollup`) is deliberately not the runtime role's to call. The alarm is
 the run's own status, so the monitors above already cover it: alert on `DEAD` runs (E11's rule) and on this job's code.
 
+**Size the pool against the database's own limit.** The pool is per process, so a deployment's connection budget is
+`workers × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)` and it must fit inside PostgreSQL's `max_connections` with room
+for migrations and an operator's psql. E33 measured where the ceiling lands: on 2 vCPU with the default 5 + 5, the API
+plateaued at eleven connections and the trial balance rose from 12 ms at one client to 251 ms at thirty-two
+(ADR-0042). `ERP_DB_POOL_TIMEOUT` (1–120 s, default **10**) is how long a request may wait for one of those connections
+before it is answered `503 PLATFORM-BUSY` with a `Retry-After` — before E33 it waited SQLAlchemy's 30 seconds and then
+said `500 INTERNAL`, which is a lie about whose fault it was. Alert on the rate of `PLATFORM-BUSY`: it is the one
+signal that says "add capacity" using the API's own vocabulary.
+
 **After a bulk load, analyse.** The drill-down's plan depends on the planner's statistics being fresh (D-110). With
 `fin.journal_entry` un-analysed — exactly the state of a book that has just been loaded — the same query plans as a
 hash join over every entry the tenant owns and costs **95–105 ms**; analysed, it plans as an index-only nested loop at

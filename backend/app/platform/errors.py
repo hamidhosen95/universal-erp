@@ -189,6 +189,10 @@ class ErrorCode(StrEnum):
     NOTIFY_DELIVERY_IMMUTABLE = "NOTIFY-DELIVERY-IMMUTABLE"
     NOTIFY_DELIVERY_NOT_REPLAYABLE = "NOTIFY-DELIVERY-NOT-REPLAYABLE"
     NOTIFY_CHANNEL_UNAVAILABLE = "NOTIFY-CHANNEL-UNAVAILABLE"
+    # --- capacity ----------------------------------------------------------
+    #: The request never got a database connection inside its pool timeout (epic E33, ADR-0042). Not a bug in the
+    #: request: the server is at its concurrency ceiling, and the answer is to come back, not to retry inside.
+    PLATFORM_BUSY = "PLATFORM-BUSY"
     # --- generic ----------------------------------------------------------
     NOT_FOUND = "NOT-FOUND"
     CONFLICT = "CONFLICT"
@@ -346,6 +350,7 @@ _STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.NOT_FOUND: 404,
     ErrorCode.CONFLICT: 409,
     ErrorCode.RATE_LIMITED: 429,
+    ErrorCode.PLATFORM_BUSY: 503,
     ErrorCode.INTERNAL: 500,
 }
 
@@ -385,11 +390,12 @@ class AppError(Exception):
         super().__init__(f"{code}: {detail}")
 
 
-def _problem_response(problem: Problem) -> JSONResponse:
+def _problem_response(problem: Problem, headers: dict[str, str] | None = None) -> JSONResponse:
     return JSONResponse(
         status_code=problem.status,
         media_type=PROBLEM_JSON,
         content=problem.model_dump(exclude_none=True),
+        headers=headers,
     )
 
 
@@ -438,6 +444,29 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
         ],
     )
     return _problem_response(problem)
+
+
+async def pool_timeout_handler(request: Request, exc: Exception) -> JSONResponse:
+    """A saturated connection pool is a `503 PLATFORM-BUSY`, not a 500 (epic E33, ADR-0042).
+
+    What SQLAlchemy raises when a connection cannot be checked out of the pool inside `db_pool_timeout` is
+    `sqlalchemy.exc.TimeoutError`. Until E33 nothing caught it: the request waited SQLAlchemy's 30-second default and
+    then answered **500 INTERNAL**, which tells a client "the server has a bug" and tells an operator to look for one.
+    Neither is true — the server is at its ceiling — so the answer is a 503 with a stable code and a `Retry-After`,
+    which is what a client, a load balancer and a dashboard all already understand.
+
+    The detail names no internals: a client does not need to know how many connections the pool holds, and an attacker
+    should not be told.
+    """
+    problem = Problem(
+        title="Server busy",
+        status=503,
+        detail="The server is at its concurrency limit. Retry after a moment.",
+        instance=str(request.url.path),
+        code=str(ErrorCode.PLATFORM_BUSY),
+        correlation_id=correlation_id(request),
+    )
+    return _problem_response(problem, headers={"Retry-After": "1"})
 
 
 async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:

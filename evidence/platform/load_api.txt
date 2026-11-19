@@ -1,0 +1,65 @@
+# The API under HTTP load — raw output (epic E33, ADR-0042)
+# captured 2026-11-19T05:38:04Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# measured on this machine, not a target: one 2 vCPU box, one uvicorn process, one PostgreSQL
+
+## A. The default deployment: pool 5 + 5, pool timeout 10 s
+# The API under HTTP load (epic E33, ADR-0042)
+
+# book: 300,305 entries / 600,610 lines · pool 5+5 · pool timeout 10s · 5 rounds per client per cell
+
+## GET trial balance
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET trial balance | 1 | 5 | 12 | 61 | 61 | 45 | 2 | 200×5 |
+| GET trial balance | 4 | 20 | 32 | 51 | 53 | 31 | 5 | 200×20 |
+| GET trial balance | 8 | 40 | 63 | 141 | 181 | 14 | 8 | 200×40 |
+| GET trial balance | 16 | 80 | 118 | 177 | 185 | 8 | 11 | 200×80 |
+| GET trial balance | 32 | 160 | 251 | 380 | 432 | 4 | 11 | 200×160 |
+
+## GET drill-down (year)
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET drill-down (year) | 1 | 5 | 57 | 147 | 147 | 13 | 7 | 200×5 |
+| GET drill-down (year) | 4 | 20 | 258 | 296 | 355 | 4 | 8 | 200×20 |
+| GET drill-down (year) | 8 | 40 | 514 | 644 | 755 | 2 | 16 | 200×40 |
+| GET drill-down (year) | 16 | 80 | 1039 | 1342 | 1607 | 1 | 17 | 200×80 |
+| GET drill-down (year) | 32 | 160 | 2305 | 3385 | 3833 | 0 | 17 | 200×160 |
+
+## POST entry
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| POST entry | 1 | 5 | 43 | 59 | 59 | 22 | 6 | 201×5 |
+| POST entry | 4 | 20 | 78 | 119 | 123 | 12 | 6 | 201×20 |
+| POST entry | 8 | 40 | 175 | 228 | 309 | 6 | 9 | 201×40 |
+| POST entry | 16 | 80 | 273 | 429 | 460 | 4 | 11 | 201×80 |
+| POST entry | 32 | 160 | 541 | 1055 | 1184 | 2 | 11 | 201×160 |
+
+## GET rollup verify (slow read)
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET rollup verify (slow read) | 1 | 5 | 584 | 638 | 638 | 2 | 6 | 200×5 |
+| GET rollup verify (slow read) | 4 | 20 | 1225 | 1320 | 1397 | 1 | 6 | 200×20 |
+| GET rollup verify (slow read) | 8 | 40 | 2366 | 2533 | 2590 | 0 | 9 | 200×40 |
+| GET rollup verify (slow read) | 16 | 80 | 4896 | 6268 | 6533 | 0 | 11 | 200×80 |
+| GET rollup verify (slow read) | 32 | 160 | 11960 | 14038 | 15574 | 0 | 11 | 200×160 |
+
+RESULT: measured
+
+## B. A saturated API: pool 1 + 0, pool timeout 1 s, eight clients on the slowest read
+# What a client sees when there is no connection to be had. Before E33 this was a thirty-second wait and a
+# 500 INTERNAL; the answer below is the contract ADR-0042 replaced it with.
+# The API under HTTP load (epic E33, ADR-0042)
+
+# book: 300,610 entries / 601,220 lines · pool 1+0 · pool timeout 1s · 4 rounds per client per cell
+
+## GET rollup verify (slow read)
+
+| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| GET rollup verify (slow read) | 8 | 12 | 1710 | 2054 | 2133 | 1 | 2 | 200×12,503×20 |
+
+RESULT: measured

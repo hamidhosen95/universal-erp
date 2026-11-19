@@ -26,14 +26,14 @@ PASS  the tenant sees its own sections only  [BS-ASSET-CURRENT,BS-EQUITY-RESULT,
 PASS  an asset maps to a balance-sheet section
 PASS  revenue cannot be mapped to the balance sheet  [FIN-SECTION-TYPE-MISMATCH: INCOME account 4000 cannot map to BS section BS-ASSET-CURRENT]
 PASS  no account may map to a computed line  [FIN-SECTION-TYPE-MISMATCH: BS-EQUITY-RESULT is a computed line and cannot receive accounts]
-PASS  a mapping cannot join a section from another tenant  [FIN-SECTION-UNKNOWN: section 7fe51cec-a62f-405a-b060-f75c0cd7bc10 does not exist]
+PASS  a mapping cannot join a section from another tenant  [FIN-SECTION-UNKNOWN: section cb4c3491-d4c9-47ac-bc4c-92684d73df7e does not exist]
 PASS  a section with mapped accounts cannot change statement  [FIN-SECTION-IN-USE: section BS-ASSET-CURRENT has mapped accounts and cannot change statement or role]
 PASS  a balanced opening batch can be staged with rows
 PASS  a posted batch may not claim unbalanced totals  [new row for relation "import_batch" violates check constraint "import_posted_balanced_chk"]
 PASS  a posted batch must point at the entry it produced  [new row for relation "import_batch" violates check constraint "import_posted_entry_chk"]
 PASS  a balanced batch can be marked posted
-PASS  a posted batch cannot be edited  [FIN-IMPORT-ALREADY-POSTED: batch c0d9d994-0dba-44de-98cc-17ee1b5a6c29 is posted and cannot be modified]
-PASS  rows of a posted batch cannot be added  [FIN-IMPORT-ALREADY-POSTED: batch c0d9d994-0dba-44de-98cc-17ee1b5a6c29 is posted; its rows are history]
+PASS  a posted batch cannot be edited  [FIN-IMPORT-ALREADY-POSTED: batch fbe8ae01-801a-4606-a7b1-40897a6f3e39 is posted and cannot be modified]
+PASS  rows of a posted batch cannot be added  [FIN-IMPORT-ALREADY-POSTED: batch fbe8ae01-801a-4606-a7b1-40897a6f3e39 is posted; its rows are history]
 PASS  a period cannot be closed twice  [duplicate key value violates unique constraint "close_run_one_closed_idx"]
 PASS  a failed attempt is recorded alongside the closure
 PASS  a checklist step is recorded once per run  [duplicate key value violates unique constraint "close_step_uniq"]

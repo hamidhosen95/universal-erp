@@ -29,6 +29,11 @@ class Settings(BaseSettings):
     database_admin_url: PostgresDsn = Field(default_factory=lambda: _dsn(_DEFAULT_ADMIN_DSN))
     db_pool_size: int = 5
     db_max_overflow: int = 5
+    #: How long a request may wait for a pooled connection before it is told to come back (epic E33, ADR-0042).
+    #: SQLAlchemy's own default is 30 s, which means a saturated pool is a 30-second hang that ends in a 500; E33
+    #: measured it and chose 10 s with a typed `PLATFORM-BUSY` 503 and a `Retry-After`. A request that has not
+    #: started its first query in ten seconds has not been served, and its client deserves to know.
+    db_pool_timeout: int = Field(default=10, ge=1, le=120)
     db_statement_timeout_ms: int = 15_000
 
     # Provisioning is an internal operator action until the ops console exists (PA-12).
