@@ -1,0 +1,26 @@
+# What an authenticated request costs — raw output (epic E36, ADR-0045)
+# captured 2026-11-19T08:53:58Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# one 2 vCPU box, one uvicorn process, one PostgreSQL; statements counted at the engine, not in a log
+# before this epic the same instrument read evidence/platform/request_cost_before_e36.txt
+
+# What an authenticated request costs (instrument E34/ADR-0043; E36/ADR-0045 re-ran it)
+
+# tenant `load-api` · dev · 10 sequential calls per stage
+
+## The platform, in-process (statements counted by SQLAlchemy, not by a log)
+
+| stage | statements | p50 ms | the statements |
+|---|---:|---:|---|
+| `principal_from_token` (auth) | 2 | 1.69 | SELECT set_config(%(name)s, %(value)s, true) · SELECT t.status AS tenant_status, u.id AS user_id, u.email AS email, u.status AS user_stat |
+| `fin.trial_balance` (the report) | 2 | 2.55 | — |
+
+## The same work through HTTP, one client, sequential
+
+| route | p50 ms | of which is the platform (measured above) |
+|---|---:|---:|
+| GET /health (no auth, no database) | 1.2 | — |
+| GET /tenancy/settings (auth, 1 read) | 5.5 | — |
+| GET /finance/trial-balance (auth + report) | 7.0 | — |
+| GET /finance/accounts/1001/ledger (auth + drill-down) | 62.7 | — |
+
+RESULT: measured

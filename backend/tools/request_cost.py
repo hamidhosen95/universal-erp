@@ -1,4 +1,4 @@
-"""Where an authenticated request's time goes (epic E34, ADR-0043).
+"""Where an authenticated request's time goes (epic E34, ADR-0043; re-used by E36, ADR-0045).
 
 E33 measured the API through HTTP for the first time and found that about **eleven milliseconds of every authenticated
 request is the platform** around a report that costs three: `/health` 1.8 ms (no auth, no database), an authenticated
@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     ).token
 
     today = datetime.date.today()
-    _print("# What an authenticated request costs (epic E34, ADR-0043)\n")
+    _print("# What an authenticated request costs (instrument E34/ADR-0043; E36/ADR-0045 re-ran it)\n")
     _print(f"# tenant `{args.tenant}` · {settings.env} · {args.rounds} sequential calls per stage\n")
 
     _print("## The platform, in-process (statements counted by SQLAlchemy, not by a log)\n")

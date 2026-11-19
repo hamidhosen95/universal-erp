@@ -1,0 +1,30 @@
+# Authentication before E36 — raw output (epic E36, ADR-0045)
+#
+# The same instrument (backend/tools/request_cost.py), the same book (300,000 entries / 600,000 lines), the same 2 vCPU
+# box and one uvicorn, run **before** the change and again after it (evidence/platform/request_cost.txt). `principal_from_token` opens a tenant
+# session and reads the tenant, the app user, and then roles joined to permissions: **four statements, 2.83 ms**, which is paid by every
+# authenticated request before its route opens a session of its own (D-111, filed by E33, measured by E34).
+#
+# Captured on main @ 089f161 (E35 merged).
+
+# What an authenticated request costs (epic E34, ADR-0043)
+
+# tenant `load-api` · dev · 10 sequential calls per stage
+
+## The platform, in-process (statements counted by SQLAlchemy, not by a log)
+
+| stage | statements | p50 ms | the statements |
+|---|---:|---:|---|
+| `principal_from_token` (auth) | 4 | 2.72 | SELECT set_config(%(name)s, %(value)s, true) · SELECT platform.tenant.id AS platform_tenant_id, platform.tenant.slug AS platform_tenant_s · SELECT platform.app_user.id AS platform_app_user_id, platform.app_user.tenant_id AS platfo · SELECT platform.role.code, platform.role_permission.permission_code FROM platform.role JOI |
+| `fin.trial_balance` (the report) | 2 | 3.58 | — |
+
+## The same work through HTTP, one client, sequential
+
+| route | p50 ms | of which is the platform (measured above) |
+|---|---:|---:|
+| GET /health (no auth, no database) | 1.2 | — |
+| GET /tenancy/settings (auth, 1 read) | 6.9 | — |
+| GET /finance/trial-balance (auth + report) | 9.3 | — |
+| GET /finance/accounts/1001/ledger (auth + drill-down) | 557.1 | — |
+
+RESULT: measured
