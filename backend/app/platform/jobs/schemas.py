@@ -28,6 +28,10 @@ class JobAction(StrEnum):
     #: Find the tenant's jobs that were due and never dispatched, and announce them (epic E13). The one
     #: action whose subject is a silence rather than a failure.
     WATCH_SCHEDULE = "WATCH_SCHEDULE"
+    #: Recompute the ledger's projection from the lines and fail the run when they disagree (epic E31). The
+    #: witness E29 built, finally on a timer: a fast statement that can be wrong quickly needs a nightly
+    #: check, not a confident paragraph.
+    LEDGER_PROJECTION_CHECK = "LEDGER_PROJECTION_CHECK"
 
 
 class ScheduleKind(StrEnum):

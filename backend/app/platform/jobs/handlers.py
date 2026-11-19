@@ -132,10 +132,67 @@ def watch_schedule(tenant_id: uuid.UUID) -> dict[str, Any]:
     return supervision.watchdog(tenant_id)
 
 
+def ledger_projection_check(tenant_id: uuid.UUID) -> dict[str, Any]:
+    """Recompute the projection from the lines and fail the run when they disagree (epic E31, ADR-0040).
+
+    E29 made the statements read `fin.account_rollup` and shipped a witness for it, `fin.verify_account_rollup`, plus a
+    route an operator can call. Nothing called it on a schedule, which left the same hole E11 was built to close: the
+    control existed and nobody remembered it. This handler is the witness with a clock.
+
+    It **reports and fails; it never repairs**. Repair is `fin.rebuild_account_rollup`, which the runtime role cannot even
+    execute (ADR-0038) — an application that rebuilds its own projection can hide its own drift, and then this handler
+    would be checking that the application had run its repair.
+
+    In the healthy case the detail still says what was checked: how many accounts, how many projected rows, as of when.
+    A run that says nothing cannot be told apart from a run that looked at nothing.
+    """
+    from app.finance import reporting
+
+    check = reporting.verify_projection(tenant_id)
+    result: dict[str, Any] = {
+        "as_of": check.as_of.isoformat(),
+        "consistent": check.consistent,
+        "accounts_with_drift": check.accounts_with_drift,
+        "projection_rows": check.projection_rows,
+    }
+    if check.consistent:
+        return result
+
+    result["drift"] = [
+        {
+            "account": row.account_code,
+            "projected_debit": str(row.projected_debit),
+            "ledger_debit": str(row.ledger_debit),
+            "projected_credit": str(row.projected_credit),
+            "ledger_credit": str(row.ledger_credit),
+            "projected_lines": row.projected_lines,
+            "ledger_lines": row.ledger_lines,
+        }
+        for row in check.drift
+    ]
+    # Both figures on the alarm, because "an account drifted" sends somebody to a database, and "1010: projected
+    # debit 0, ledger debit 800" sends them to the morning's restore — the only two causes there are.
+    named = "; ".join(
+        f"{row.account_code or '?'}: projected debit {row.projected_debit} credit {row.projected_credit} "
+        f"({row.projected_lines} lines), ledger debit {row.ledger_debit} credit {row.ledger_credit} "
+        f"({row.ledger_lines} lines)"
+        for row in check.drift[:10]
+    )
+    raise HandlerFailure(
+        "PROJECTION-DRIFT",
+        f"{check.accounts_with_drift} account(s) whose projection disagrees with the ledger as of "
+        f"{check.as_of.isoformat()}: {named}"
+        + (" …" if check.drift_truncated else "")
+        + ". The statements read the projection, so they are wrong too; rebuild is an operator's act "
+        "(fin.rebuild_account_rollup).",
+    ) from None
+
+
 HANDLERS: dict[str, Callable[[uuid.UUID], dict[str, Any]]] = {
     "CONTROL_RECONCILE": control_reconcile,
     "NOTIFY_DELIVER": notify_deliver,
     "WATCH_SCHEDULE": watch_schedule,
+    "LEDGER_PROJECTION_CHECK": ledger_projection_check,
 }
 
 
@@ -151,6 +208,7 @@ __all__ = [
     "HandlerFailure",
     "control_reconcile",
     "handler_for",
+    "ledger_projection_check",
     "notify_deliver",
     "watch_schedule",
 ]
