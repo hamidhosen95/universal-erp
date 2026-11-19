@@ -168,8 +168,11 @@ entries (`evidence/platform/request_cost.txt` against `request_cost_before_e36.t
 `./tools/run_cost_checks.sh`). The tenant context is still set first, so the query still runs *through* RLS. Two
 consequences for a deployment: the per-request floor is lower than any earlier doc says, and **an edit that adds a read
 to the authentication path will be caught by a test that counts statements** — `tests/integration/test_principal_resolution.py`
-fails at three. What remains is the route's own session (D-119); do not "fix" it by sharing one session across a
-request without reading ADR-0045 first, because that moves every write's commit boundary.
+fails at three. What remains is the route's own session, and **E37 decided to leave it that way** (ADR-0046): merging the two sessions
+removes one statement and one commit per service call and buys 0.25–0.43 ms on a read, at the price of a route that
+recovers from a failed write answering 200 with the write gone. So a request costs what its service calls cost — a rule a
+test now enforces (`tests/integration/test_request_budget.py`: four statements and two transactions per authenticated
+read, and `set_config == commits`) — and if a route needs to be cheaper, the answer is one query, not one transaction.
 
 **After a bulk load, analyse.** The drill-down's plan depends on the planner's statistics being fresh (D-110). With
 `fin.journal_entry` un-analysed — exactly the state of a book that has just been loaded — the same query plans as a
