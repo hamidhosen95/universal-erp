@@ -39,6 +39,19 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0033](ADR-0033-gr-ir-write-off.md) | An accrual that will never reverse is released on the record: a write-off is a row and a posted reversal (DR GR/IR, CR the order line's account) at the order's price, bounded by `received − billed − released`, proved by two guards (immediate for the row, deferred for the journal), immutable by grant and by trigger, dated by the tenant's business day, subtracted from the schedule at the schedule's own date, and human-only | ACCEPTED | **Yes** (the permission to release a liability) |
 | [0034](ADR-0034-restoring-a-write-off.md) | A wrong write-off is corrected by a restore, in the same record: `kind` and `restores_id` on `prc.gr_ir_write_off`, a mirror entry (DR the line's account, CR GR/IR) whose amount is signed so the leg proof accepts it, a bound on the named write-off and on what remains of it, the same human-only permission, append-only, and a schedule that prints the net | ACCEPTED | No |
 | [0035](ADR-0035-accruing-before-the-declaration.md) | The deliveries that came before the declaration are accrued by a catch-up: a row per order line in `prc.gr_ir_catch_up` grouped by a batch, the accrual that was never made (DR the line's account, CR GR/IR), bounded by the stranded quantity the documents recompute, the stale-delivery refusal deferred to commit so a declaration and its catch-up are one act, an open period only, human-only, append-only, and a fifth arm in `prc.gr_ir_expected` | ACCEPTED | No |
+| [0036](ADR-0036-the-mailbox-that-can-be-tried-again.md) | The mailbox that can be tried again: a proven transport and a door out of the dead letter | ACCEPTED | No |
+| [0037](ADR-0037-measure-before-you-partition.md) | Measure before you partition: what the hundred-million-line claim does at a million | ACCEPTED | **Yes** (the partitioning decision waits on a measurement, not on a preference) |
+| [0038](ADR-0038-the-projection-the-statements-read.md) | The projection the statements read, and the four things that make a cache safe | ACCEPTED | No |
+| [0039](ADR-0039-the-ledger-serialises-postings.md) | The ledger serialises postings per tenant, and that is a feature with a price tag | ACCEPTED | **Yes** (the numbering trade-off) |
+| [0040](ADR-0040-readers-and-the-night-watch.md) | Readers under load, and giving the projection's witness a clock | ACCEPTED | No |
+| [0041](ADR-0041-the-drilldown-asks-for-a-page.md) | The drill-down asks the database for a page, and the projection for a total | ACCEPTED | No |
+| [0042](ADR-0042-the-api-under-http-load.md) | A saturated API says so: measuring HTTP, and turning a 500 into a 503 | ACCEPTED | No |
+| [0043](ADR-0043-the-permission-reconciler.md) | A permission the roles never heard of: the reconciler, and the cost of the request that asks | ACCEPTED | No |
+| [0044](ADR-0044-add-processes-not-connections.md) | Add processes, not connections: what actually moves the tail | ACCEPTED | No |
+| [0045](ADR-0045-one-statement-for-who-you-are.md) | One statement for who you are | ACCEPTED | No |
+| [0046](ADR-0046-one-transaction-per-service-call.md) | One transaction per service call, not one per request | ACCEPTED | No |
+| [0047](ADR-0047-the-gate-is-on-every-door.md) | The gate is on every door | ACCEPTED | No |
+| [0048](ADR-0048-a-write-pays-for-the-answer-it-uses.md) | A write pays for the answer it uses: the gate asks whether before when, the write path stops re-reading what it just wrote, and throughput is measured at the deployed process shape on a production book | ACCEPTED | No |
 
 ## Status vocabulary
 

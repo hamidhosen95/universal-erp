@@ -4,8 +4,11 @@ The database tests prove maker != checker is enforced; these prove the *decision
 before any SQL runs — which policy applies, whether the amount crosses it, and what a caller is told
 when the approval that exists does not cover the action in front of them.
 
-The service is fed a stand-in session: it only ever calls `session.scalars(...).first()`, twice, in a
-known order, so the fake is honest about what it is standing in for and nothing else.
+The service is fed a stand-in session: it reads a *list* of policy candidates from `session.scalars(...)`,
+falls back to `session.scalar(...)` only for the tenant's region when a policy exists to date, and takes
+`.first()` of the latest request — a known order, so the fake is honest about what it stands in for and
+nothing else. Since E39 the fake also counts the calendar read, because *not* making it is the point of
+the fast path (ADR-0048).
 """
 
 from __future__ import annotations
@@ -32,26 +35,39 @@ TODAY = datetime.date(2026, 11, 15)
 
 
 class _One:
+    """A queued answer: iterable (a list of policy candidates) and `.first()`-able (the latest request)."""
+
     def __init__(self, value: Any) -> None:
         self._value = value
 
     def first(self) -> Any:
         return self._value
 
+    def __iter__(self) -> Any:
+        return iter([] if self._value is None else [self._value])
+
 
 class _FakeSession:
-    """Returns the queued answers in call order: policy first, then the latest request."""
+    """Returns the queued answers in call order: policies first, then the latest request."""
 
     def __init__(self, *answers: Any) -> None:
         self._answers = list(answers)
         self.calls = 0
+        self.calendar_calls = 0
 
     def scalars(self, *_args: Any, **_kwargs: Any) -> _One:
         self.calls += 1
         return _One(self._answers.pop(0))
 
+    def scalar(self, *_args: Any, **_kwargs: Any) -> Any:
+        """`tenant_region` reads `platform.tenant` this way — counted, because it must be skipped."""
+        self.calendar_calls += 1
+        return "bd-dhaka-1"
 
-def _policy(threshold: str = "50000", *, currency: str = "BDT") -> ApprovalPolicy:
+
+def _policy(
+    threshold: str = "50000", *, currency: str = "BDT", effective_from: datetime.date = TODAY
+) -> ApprovalPolicy:
     return ApprovalPolicy(
         id=uuid.uuid4(),
         tenant_id=TENANT,
@@ -60,7 +76,7 @@ def _policy(threshold: str = "50000", *, currency: str = "BDT") -> ApprovalPolic
         currency=currency,
         approver_permission=Permission.APPROVAL_DECIDE.value,
         requires_second_human=True,
-        effective_from=TODAY,
+        effective_from=effective_from,
         is_active=True,
         version=1,
     )
@@ -342,3 +358,48 @@ def test_nothing_may_be_deleted() -> None:
     assert grants, "the grant block must exist"
     for grant in grants:
         assert "DELETE" not in grant.upper(), grant
+
+
+# ------------------------------------------------------------------ E39: the gate pays for the answer
+def test_a_tenant_without_a_policy_reads_no_calendar() -> None:
+    """The ordinary write path: one query, and the tenant's day is never resolved (ADR-0048).
+
+    Before E39 the gate read the region (one more statement) before it could know there was no policy to date
+    against it — and then threw the day away. Every posting in every tenant without a policy paid for it.
+    """
+    session = _FakeSession(None)
+    found = service.requires_approval(
+        session,
+        tenant_id=TENANT,
+        action_kind=ActionKind.JOURNAL_POST.value,
+        amount=Decimal("10"),
+        currency="BDT",
+    )
+    assert found is None
+    assert session.calls == 1
+    assert session.calendar_calls == 0
+
+
+def test_a_policy_in_force_still_reads_the_tenant_day() -> None:
+    """The fast path must not become a skipped answer: with a candidate, the day decides whether it applies."""
+    policy = _policy("1")
+    session = _FakeSession(policy)
+    found = service.requires_approval(
+        session,
+        tenant_id=TENANT,
+        action_kind=ActionKind.AP_PAYMENT.value,
+        amount=Decimal("10"),
+        currency="BDT",
+    )
+    assert found is policy
+    assert session.calendar_calls == 1
+
+
+def test_policy_on_picks_the_newest_row_already_in_force() -> None:
+    """Effective dating applied in Python, over the rows already read — same rule as the SQL predicate."""
+    older = _policy("500", effective_from=datetime.date(2026, 1, 1))
+    newer = _policy("900", effective_from=datetime.date(2026, 11, 1))
+    future = _policy("100", effective_from=datetime.date(2027, 1, 1))
+    assert service.policy_on([future, newer, older], TODAY) is newer
+    assert service.policy_on([future], TODAY) is None
+    assert service.policy_on([older], datetime.date(2025, 12, 31)) is None

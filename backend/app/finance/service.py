@@ -453,8 +453,16 @@ def _load_entry(session: Session, tenant_id: uuid.UUID, entry_id: uuid.UUID) -> 
     return entry
 
 
-def _entry_with_lines(session: Session, entry: JournalEntry) -> JournalEntry:
-    session.refresh(entry)
+def _detached(session: Session, entry: JournalEntry) -> JournalEntry:
+    """Hand the entry to the caller, detached — without re-reading the row we just wrote.
+
+    Until E39 this was `session.refresh(entry)` + `expunge`: a second SELECT of the entry, paying for
+    a round trip and a full ORM hydration on every write, to fetch `created_at` and `version` — of
+    which `version` is set in Python and `created_at` is not on the response schema at all. The row's
+    inserted defaults now come back with the INSERT itself (`eager_defaults`, ADR-0048), so this is a
+    detach. `test_posting_at_scale.py` pins the claim: every column the caller gets equals the column
+    the database holds.
+    """
     session.expunge(entry)
     return entry
 
@@ -505,7 +513,6 @@ def _assert_manual_post_clears_the_gate(
         action_kind=ActionKind.JOURNAL_POST.value,
         amount=amount,
         currency=cmd.currency,
-        on_date=tenant_business_date(session, tenant_id),
     )
     if policy is None:
         return
@@ -551,7 +558,7 @@ def post_entry(
                 )
             )
             if existing is not None:
-                return _entry_with_lines(session, existing)
+                return _detached(session, existing)
 
         _assert_manual_post_clears_the_gate(session, tenant_id, cmd)
 
@@ -610,7 +617,7 @@ def post_entry(
                 "rd_projects": sorted({line.rd_project_code for line in cmd.lines if line.rd_project_code}),
             },
         )
-        return _entry_with_lines(session, entry)
+        return _detached(session, entry)
 
 
 def _post_in_session(session: Session, entry: JournalEntry, actor: Principal) -> None:
@@ -657,7 +664,7 @@ def post_draft(
             correlation_id=correlation_id,
             detail={"entry_no": entry.entry_no, "from_draft": True},
         )
-        return _entry_with_lines(session, entry)
+        return _detached(session, entry)
 
 
 def reverse_entry(
@@ -748,13 +755,13 @@ def reverse_entry(
             correlation_id=correlation_id,
             detail={"reversal_entry_no": reversal.entry_no, "reason": reason[:200]},
         )
-        return _entry_with_lines(session, reversal)
+        return _detached(session, reversal)
 
 
 def get_entry(tenant_id: uuid.UUID, entry_id: uuid.UUID) -> JournalEntry:
     with tenant_session(tenant_id) as session:
         entry = _load_entry(session, tenant_id, entry_id)
-        return _entry_with_lines(session, entry)
+        return _detached(session, entry)
 
 
 def list_entries(tenant_id: uuid.UUID, limit: int = 50, offset: int = 0) -> list[JournalEntry]:

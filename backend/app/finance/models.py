@@ -99,6 +99,9 @@ class EntrySequence(Base):
 class JournalEntry(Base):
     __tablename__ = "journal_entry"
     __table_args__ = {"schema": "fin"}
+    # E39 (ADR-0048): the row's server defaults — `created_at` — come back on the INSERT ... RETURNING
+    # instead of on a second SELECT that the write path used to pay for on every posting.
+    __mapper_args__ = {"eager_defaults": True}
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))

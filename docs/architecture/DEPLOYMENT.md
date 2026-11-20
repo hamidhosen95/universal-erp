@@ -255,9 +255,11 @@ numbers to plan with, and two of them are ceilings before the ledger is:
   `GET /health/capacity` afterwards to confirm they reached the process;
 * the four-tenant control bought only 1.2×, so on small instances **add CPU before adding tenants**.
 
-Nothing above has been measured at production size; `D-107` says so. If a tenant ever needs more than ~125 postings a
-second sustained, the gapless counter is what to look at first, and ADR-0039 lists the three options — it is an owner
-decision, not a tuning exercise.
+The posting path is now measured at production size (E39, ADR-0048): on a 300,849-entry book, **one worker sustains 133
+postings/s and two sustain 226** (p50 8.50 ms, p95 11.19 ms) — the ≥ 200/s promise is reached by the shape this document
+already requires (`workers = vCPU`), not by a bigger worker. The remaining cost is per-voucher round trips (**D-123**: no
+bulk-posting door), and the gapless counter is still the thing to look at before any single tenant is asked to go far
+beyond ~200 postings a second — ADR-0039 lists the three options, and it is an owner decision, not a tuning exercise.
 
 **Runbooks required before v1.0** (each with steps, verification and rollback): install, upgrade, rollback, backup/restore, tenant provisioning, tenant suspension, licence renewal, incident response, data-export request, certificate rotation, migration wave halt, reconciliation breach, sequence gap investigation.
 
