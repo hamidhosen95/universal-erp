@@ -42,7 +42,9 @@ Four properties of that refusal are deliberate:
 3. **It is scoped to `MANUAL` journals.** A bill's journal, an invoice's, a closing run's and a reversal are governed by
    their own action kinds — a tenant that required approval for an AP bill would otherwise be asked twice, once for the
    bill and once for the journal it produced.
-4. **It costs two statements.** The policy is effective-dated, so the gate needs the tenant's business day (one read)
+4. **It costs two statements.** *(E39, ADR-0048: **one** in the ordinary case — the policy is read first, without the
+   date, and the tenant's business day is read only when a policy exists to judge against it. The numbers below are
+   that commit's.)* The policy is effective-dated, so the gate needs the tenant's business day (one read)
    and then the policy itself (one read). Measured on E30's harness, single writer, 200 postings per cell
    (`evidence/finance/approval_gate_cost.txt`): **11 statements and ~8–9 ms p50 per posting against 9 and ~7.3–7.6 ms
    before**, i.e. about 5 % of a posting for a control that a customer asked for. A refusal costs 3 statements and 2 ms
@@ -71,7 +73,9 @@ Adding a fourth door is now a decision with a reviewer, which is the only thing 
   (`PERIOD_CLOSE`, `AP_BILL_POST`, `AP_PAYMENT`), which is how ADR-0017 scoped the kernel.
 - **The tenant's client sees a 409 with a way through**, not a bare code: `approval_gated` fields name the policy, the
   threshold, the amount and the workflow. The API test asserts the body, not only the status.
-- **Turnover cost is on the record**: 2 statements, ~5 % of a posting, measured the same way E30 measured the ledger.
+- **Turnover cost is on the record**: 2 statements, ~5 % of a posting, measured the same way E30 measured the ledger —
+  and **one** statement since E39/ADR-0048, which moved the effective-date filter from the SQL predicate to the rows
+  already read, so a tenant with no policy no longer pays for a calendar read to throw away.
 - **D-122 is closed** by the fix and by the door list. The class of defect — "a control that exists on one of two paths"
   — is now testable in this product, and the test is cheap enough to extend to other controls (period close, payments)
   when they get a second door.

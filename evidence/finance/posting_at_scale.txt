@@ -1,0 +1,47 @@
+# What a posting costs at production size — raw output (epic E39, ADR-0048)
+# captured 2026-11-20T06:23:39Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# 2 vCPU, one local PostgreSQL, the real service (guards, projection triggers, audit) both runs
+
+== building the books ==
+  write-small: reusing the book in place (2,808 entries; asked for 2,000)
+  write-large: reusing the book in place (300,808 entries; asked for 300,000)
+
+== one posting, statement by statement, at each book size ==
+# Where a posting's time goes, by book size (epic E39, ADR-0048)
+
+# 40 postings per tenant, single writer, medians per statement text; statements run by triggers are inside the statement that fired them
+
+| statement | `write-small` (2,808 entries) | `write-large` (300,808 entries) |
+|---|---:|---:|
+| `SELECT set_config(%(name)s, %(value)s, true)` | 0.29 | 0.33 |
+| `SELECT platform.approval_policy.id, platform.approval_policy.ten` | 0.24 | 0.26 |
+| `SELECT fin.fiscal_period.id, fin.fiscal_period.tenant_id, fin.fi` | 0.25 | 0.28 |
+| `SELECT fin.account.id, fin.account.tenant_id, fin.account.code, ` | 0.25 | 0.27 |
+| `INSERT INTO fin.entry_sequence (tenant_id, next_no) VALUES (%(t)` | 0.23 | 0.27 |
+| `INSERT INTO fin.journal_entry (id, tenant_id, entry_no, entry_da` | 0.45 | 0.51 |
+| `INSERT INTO fin.journal_line (id, tenant_id, entry_id, line_no, ` | 0.57 | 0.65 |
+| `UPDATE fin.journal_entry SET status=%(status)s::VARCHAR, posted_` | 0.88 | 0.96 |
+| `INSERT INTO platform.audit_event (id, tenant_id, actor_id, actor` | 0.34 | 0.35 |
+| **p50 of the whole posting** | **9.48** | **8.61** |
+| **p95 of the whole posting** | **12.83** | **10.97** |
+
+RESULT: measured
+
+== what the writer processes sustain, sized book and production book ==
+  write-small: 2,849 entries, 1 writer(s) -> 124 postings/s, p50 7.90 ms (median of 3 runs)
+  write-small: 2,849 entries, 2 writer(s) -> 186 postings/s, p50 10.47 ms (median of 3 runs)
+  write-large: 300,849 entries, 1 writer(s) -> 133 postings/s, p50 7.20 ms (median of 3 runs)
+  write-large: 300,849 entries, 2 writer(s) -> 226 postings/s, p50 8.50 ms (median of 3 runs)
+| entries in the book | writer processes | postings/s | p50 (ms) | p95 (ms) |
+|---:|---:|---:|---:|---:|
+| 2,849 | 1 | 124 | 7.90 | 14.27 |
+| 2,849 | 2 | 186 | 10.47 | 19.21 |
+| 300,849 | 1 | 133 | 7.20 | 11.83 |
+| 300,849 | 2 | 226 | 8.50 | 11.19 |
+
+RESULT: measured
+
+== the shape of a posting, as tests (no stopwatch) ==
+  29 tests, 0 failures, 0 errors, 0 skipped
+
+RESULT: measured

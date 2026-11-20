@@ -13,7 +13,7 @@ tenant isolation.
 | `ruff.txt` | `ruff check backend` | All checks passed |
 | `ruff_format.txt` | `ruff format --check backend` | 194 files already formatted |
 | `mypy.txt` | `mypy` (strict) on `backend/app` | no issues in 77 source files |
-| `pytest.txt` | `python -m pytest -v` (no database: the DB-free set) | **704 passed, 544 skipped** — the full suite with PostgreSQL 16.2 is **1248** |
+| `pytest.txt` | `python -m pytest -v` (no database: the DB-free set) | **711 passed, 559 skipped** — the full suite with PostgreSQL 16.2 is **1270** |
 | `ai_authority.txt` | the AI-boundary tests, run separately and verbatim | **20 passed** |
 | `rls_isolation.txt` | `node rls_isolation.test.mjs` on PostgreSQL **18.6** (PGlite) | **59 assertions, all PASS** (permission counts derived from the seed file; three tables named as unscoped, each with its reason) |
 | `rls_mutation.txt` | `node rls_mutation.test.mjs` | 4 assertions — the harness detects leaks, default-deny and audit tampering |

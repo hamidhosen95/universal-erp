@@ -16,11 +16,11 @@ PASS  the allocation immutability trigger passes its side as an argument  [ar="A
 PASS  the six per-side guard bodies are gone, not merely unused  [[]]
 PASS  AR: a line may not post to the other side's account type  [FIN-AR-LINE-INVALID: a line must post to a INCOME account, not EXPENSE]
 PASS  AR: a posted document cannot be restated  [FIN-AR-IMMUTABLE: a posted document cannot be changed; issue a credit note instead]
-PASS  AR: an allocation may not exceed the open amount  [FIN-AR-OVER-ALLOCATED: 1000.0000 exceeds the open amount 100.0000 of document aba32bf6-3d63-4fb3-9cdf-1f76de4f1430]
+PASS  AR: an allocation may not exceed the open amount  [FIN-AR-OVER-ALLOCATED: 1000.0000 exceeds the open amount 100.0000 of document 11252105-ae95-4bb4-a65f-ed1ce7ea8bb2]
 PASS  AR: an allocation cannot be updated  [permission denied for table ar_allocation]
 PASS  AP: a line may not post to the other side's account type  [FIN-AP-LINE-INVALID: a line must post to a EXPENSE or ASSET account, not INCOME]
 PASS  AP: a posted document cannot be restated  [FIN-AP-IMMUTABLE: a posted document cannot be changed; issue a credit note instead]
-PASS  AP: an allocation may not exceed the open amount  [FIN-AP-OVER-ALLOCATED: 1000.0000 exceeds the open amount 100.0000 of document 60955e09-2457-4596-ab78-47d9160af304]
+PASS  AP: an allocation may not exceed the open amount  [FIN-AP-OVER-ALLOCATED: 1000.0000 exceeds the open amount 100.0000 of document c3ea0f31-0462-4e69-b617-b60f2224cf73]
 PASS  AP: an allocation cannot be updated  [permission denied for table ap_allocation]
 
 RESULT: PASS (one implementation, two sides)

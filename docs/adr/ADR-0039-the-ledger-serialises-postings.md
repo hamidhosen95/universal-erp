@@ -87,7 +87,9 @@ discovered in an incident.
   controls, in place of an unverified target.
 - **D-107**: the throughput target has never been verified at production scale, and the instrument cannot separate the
   counter from the CPU on 2 cores. Medium — the product's volume is far below the ceiling, the risk is a number that
-  reads like a promise.
+  reads like a promise. *(E39, ADR-0048: **closed** — at 300,849 entries the instrument separates them, and it is the
+  CPU: two worker processes sustain 226 postings/s (p50 8.50 ms, p95 11.19 ms) while a single process stops at 133/s.
+  The counter is not what limits the ledger at this size.)*
 - **D-108**: the API's default connection pool (5 + 5) is the concurrency ceiling above ten simultaneous requests, and
   no capacity reasoning produced it. Medium.
 - The concurrency instrument is a release-candidate tool beside E28's and E29's, with three gate tests

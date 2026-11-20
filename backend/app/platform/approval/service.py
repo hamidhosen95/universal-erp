@@ -82,6 +82,41 @@ def _is_open_request_clash(exc: DBAPIError) -> bool:
 
 
 # ------------------------------------------------------------------ policy evaluation
+def policy_candidates(
+    session: Session,
+    tenant_id: uuid.UUID,
+    action_kind: str,
+    currency: str,
+) -> list[ApprovalPolicy]:
+    """Every active policy for this action and currency, newest first — the date is not applied yet.
+
+    E39: a gate must answer "is there a policy?" before it can need to know *which day it is*. Most
+    tenants have no policy for a given action and currency, so asking this question first lets the hot
+    write paths skip the tenant-calendar read entirely (ADR-0048). The effective-date filter is applied
+    in Python by `policy_on` — the rows are few and already in hand.
+    """
+    return list(
+        session.scalars(
+            select(ApprovalPolicy)
+            .where(
+                ApprovalPolicy.tenant_id == tenant_id,
+                ApprovalPolicy.action_kind == action_kind,
+                ApprovalPolicy.currency == currency,
+                ApprovalPolicy.is_active.is_(True),
+            )
+            .order_by(ApprovalPolicy.effective_from.desc())
+        )
+    )
+
+
+def policy_on(candidates: list[ApprovalPolicy], on_date: datetime.date) -> ApprovalPolicy | None:
+    """The newest candidate already in force on `on_date`, if any (same rule, no extra round trip)."""
+    for policy in candidates:
+        if policy.effective_from <= on_date:
+            return policy
+    return None
+
+
 def policy_for(
     session: Session,
     tenant_id: uuid.UUID,
@@ -94,18 +129,7 @@ def policy_for(
     Effective dating means a row declared for next month does not apply today, and an old row keeps
     applying until a newer one arrives — the same rule the localisation packs use.
     """
-    return session.scalars(
-        select(ApprovalPolicy)
-        .where(
-            ApprovalPolicy.tenant_id == tenant_id,
-            ApprovalPolicy.action_kind == action_kind,
-            ApprovalPolicy.currency == currency,
-            ApprovalPolicy.is_active.is_(True),
-            ApprovalPolicy.effective_from <= on_date,
-        )
-        .order_by(ApprovalPolicy.effective_from.desc())
-        .limit(1)
-    ).first()
+    return policy_on(policy_candidates(session, tenant_id, action_kind, currency), on_date)
 
 
 def requires_approval(
@@ -115,10 +139,18 @@ def requires_approval(
     action_kind: str,
     amount: Decimal,
     currency: str,
-    on_date: datetime.date,
+    on_date: datetime.date | None = None,
 ) -> ApprovalPolicy | None:
-    """The policy that makes this action need approval, or None if it may proceed."""
-    policy = policy_for(session, tenant_id, action_kind, currency, on_date)
+    """The policy that makes this action need approval, or None if it may proceed.
+
+    E39: `on_date` defaults to the tenant's business day, and that day is only resolved once a policy
+    exists to compare it against. A posting in a tenant with no policy for this action and currency —
+    the ordinary case, and the one every write path pays for — reads one table, not two (ADR-0048).
+    """
+    candidates = policy_candidates(session, tenant_id, action_kind, currency)
+    if not candidates:
+        return None
+    policy = policy_on(candidates, on_date or tenant_business_date(session, tenant_id))
     if policy is None or amount < policy.threshold_amount:
         return None
     return policy
@@ -160,7 +192,7 @@ def require_approval(
         action_kind=action_kind,
         amount=amount,
         currency=currency,
-        on_date=on_date or tenant_business_date(session, tenant_id),
+        on_date=on_date,
     )
     if policy is None:
         return None
@@ -580,7 +612,9 @@ __all__ = [
     "list_policies",
     "list_requests",
     "pending_for",
+    "policy_candidates",
     "policy_for",
+    "policy_on",
     "reject",
     "request",
     "require_approval",

@@ -62,7 +62,8 @@ including 8 writers on one projection row. No deadlocks, no serialisation errors
 
 - **The target is not met, and it never was measured.** On 2 vCPU a tenant posts ~160/s with p95 104 ms at 8 writers.
   The architecture's ≥ 200/s is now an honest "unverified at production size" (**D-107**) rather than a claim with no
-  run behind it. The ADR does not move the target to fit the box — a target that follows the measurement measures
+  run behind it. *(D-107 was closed in E39/ADR-0048: at 300,849 entries the deployed two-writer shape sustains 226
+  postings/s, p50 8.50 ms, p95 11.19 ms — the CPU, not the counter, is the ceiling at this size.)* The ADR does not move the target to fit the box — a target that follows the measurement measures
   nothing.
 - **Nothing is optimised.** 160/s is 576,000 entries an hour; the pilot profile posts tens. Pooling pre-allocated
   numbers would trade gaplessness — an audit requirement — for throughput nobody needs. The three options (gapless,

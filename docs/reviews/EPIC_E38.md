@@ -92,7 +92,7 @@ No migration: the fix is in one service function and the guard is a test. No rou
 | ID | Defect | Status |
 |---|---|---|
 | **D-122** | **The approval kernel had a second door.** A manual journal created with `post=true` — the schema's default — reached the ledger without the `JOURNAL_POST` gate that the same journal drafted and posted had to clear. Found while instrumenting the write path for D-107; reproduced before it was fixed. | **Closed**: both doors gate (ADR-0047), the refusal is a 409 with a way through, the cost is measured (2 statements, ~5 % of a posting), and a structural test keeps the door list honest |
-| **D-107** | The write path's ≥ 200 postings/s target is unverified at production size. | **Open** — deferred by evidence, not by preference: a control bypass is a wrong ledger, a throughput number is a forecast. This epic's instrument is the harness that will measure it |
+| **D-107** | The write path's ≥ 200 postings/s target is unverified at production size. | **Closed in E39** (ADR-0048) — measured at 300,849 entries: 226 postings/s, p50 8.50 ms, p95 11.19 ms with the deployed two-writer shape; a posting does not grow with the book, and the write path lost the read-back and one of the gate's two reads |
 | **D-121** | Two API tests assert a `500` "because there is no database" and fail against a live `ERP_DATABASE_URL`. | **Open, Low** — unchanged |
 
 ## 7. What is next
