@@ -1,0 +1,47 @@
+# What the batch door buys — raw output (epic E40, ADR-0049)
+# captured 2026-11-22T03:00:31Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# 2 vCPU, one local PostgreSQL, the real service (guards, projection triggers, audit) in every cell
+
+== building the books (reused when they are already there) ==
+  write-small: reusing the book in place (4,173 entries; asked for 2,000)
+  write-large: reusing the book in place (306,237 entries; asked for 300,000)
+
+== vouchers per second by shape ==
+# 'vouchers per call' 1 is the single door (POST /finance/entries); 50 and 200 are POST /finance/entries/batch
+  write-small: 4,173 entries, 1 writer(s), batch 1 -> 122 vouchers/s, p50 7.83 ms (median of 2 runs)
+  write-small: 4,173 entries, 2 writer(s), batch 1 -> 195 vouchers/s, p50 9.74 ms (median of 2 runs)
+  write-small: 4,173 entries, 1 writer(s), batch 50 -> 581 vouchers/s, p50 84.06 ms (median of 2 runs)
+  write-small: 4,173 entries, 2 writer(s), batch 50 -> 712 vouchers/s, p50 129.55 ms (median of 2 runs)
+  write-small: 4,173 entries, 1 writer(s), batch 200 -> 730 vouchers/s, p50 293.43 ms (median of 2 runs)
+  write-small: 4,173 entries, 2 writer(s), batch 200 -> 719 vouchers/s, p50 544.72 ms (median of 2 runs)
+  write-large: 306,237 entries, 1 writer(s), batch 1 -> 111 vouchers/s, p50 8.50 ms (median of 2 runs)
+  write-large: 306,237 entries, 2 writer(s), batch 1 -> 198 vouchers/s, p50 9.70 ms (median of 2 runs)
+  write-large: 306,237 entries, 1 writer(s), batch 50 -> 674 vouchers/s, p50 67.26 ms (median of 2 runs)
+  write-large: 306,237 entries, 2 writer(s), batch 50 -> 751 vouchers/s, p50 119.94 ms (median of 2 runs)
+  write-large: 306,237 entries, 1 writer(s), batch 200 -> 721 vouchers/s, p50 292.09 ms (median of 2 runs)
+  write-large: 306,237 entries, 2 writer(s), batch 200 -> 698 vouchers/s, p50 568.84 ms (median of 2 runs)
+| entries in the book | writer processes | vouchers per call | vouchers/s | p50 per call (ms) | ms per voucher | p95 per call (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 4,173 | 1 | 1 | 122 | 7.83 | 7.83 | 10.86 |
+| 4,173 | 2 | 1 | 195 | 9.74 | 9.74 | 13.77 |
+| 4,173 | 1 | 50 | 581 | 84.06 | 1.68 | 112.66 |
+| 4,173 | 2 | 50 | 712 | 129.55 | 2.59 | 208.88 |
+| 4,173 | 1 | 200 | 730 | 293.43 | 1.47 | 293.85 |
+| 4,173 | 2 | 200 | 719 | 544.72 | 2.72 | 579.04 |
+| 306,237 | 1 | 1 | 111 | 8.50 | 8.50 | 14.07 |
+| 306,237 | 2 | 1 | 198 | 9.70 | 9.70 | 13.76 |
+| 306,237 | 1 | 50 | 674 | 67.26 | 1.35 | 88.61 |
+| 306,237 | 2 | 50 | 751 | 119.94 | 2.40 | 193.52 |
+| 306,237 | 1 | 200 | 721 | 292.09 | 1.46 | 300.41 |
+| 306,237 | 2 | 200 | 698 | 568.84 | 2.84 | 614.42 |
+
+RESULT: measured
+
+== the shape is a test, not a stopwatch ==
+  20 tests, 0 failures, 0 errors, 0 skipped
+
+== the ledger afterwards: numbers gapless, projection agreeing with the lines ==
+  write-small: 16,479 entries, numbers 1..16479, distinct 16,479, gapless=True, counter=16480 (one past the last), projection consistent=True (drift 0)
+  write-large: 318,543 entries, numbers 1..318543, distinct 318,543, gapless=True, counter=318544 (one past the last), projection consistent=True (drift 0)
+
+RESULT: measured

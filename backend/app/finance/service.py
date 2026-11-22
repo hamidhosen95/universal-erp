@@ -9,6 +9,7 @@ correct — that is the whole point of the split.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 import uuid
 from decimal import Decimal
@@ -18,6 +19,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.platform.approval import service as approval
+from app.platform.approval.models import ApprovalPolicy
 from app.platform.approval.schemas import ActionKind
 from app.platform.audit import service as audit
 from app.platform.clock import tenant_business_date
@@ -28,6 +30,7 @@ from app.platform.ids import uuid7
 from app.finance.models import Account, FiscalPeriod, JournalEntry, JournalLine, RdProject
 from app.finance.schemas import (
     AccountCreate,
+    JournalEntryBatchCreate,
     JournalEntryCreate,
     JournalLineIn,
     PeriodCreate,
@@ -358,23 +361,30 @@ def list_rd_projects(tenant_id: uuid.UUID) -> list[RdProject]:
 
 
 # ------------------------------------------------------------------------ posting
-def _next_entry_no(session: Session, tenant_id: uuid.UUID) -> int:
-    """Allocate the next entry number for this tenant inside the current transaction.
+def _next_entry_nos(session: Session, tenant_id: uuid.UUID, count: int) -> int:
+    """Allocate `count` consecutive entry numbers inside the current transaction; return the first.
 
-    The counter moves in the same transaction as the entry, so a rolled-back attempt leaves
-    no gap (ADR-0009).
+    The counter moves in the same transaction as the entries, so a rolled-back attempt leaves no gap (ADR-0009), and it
+    moves **once** for a batch: epic E40 measured the counter as the ledger's serialization point (E30/ADR-0039), so a
+    batch takes the row lock once and hands out a contiguous range instead of queueing for it per voucher. One number is
+    the single-voucher case of the same statement, which is why this is the only allocator in the product.
     """
     value = session.execute(
         text(
-            "INSERT INTO fin.entry_sequence (tenant_id, next_no) VALUES (:t, 2) "
-            "ON CONFLICT (tenant_id) DO UPDATE SET next_no = fin.entry_sequence.next_no + 1 "
-            "RETURNING next_no - 1"
+            "INSERT INTO fin.entry_sequence (tenant_id, next_no) VALUES (:t, :n + 1) "
+            "ON CONFLICT (tenant_id) DO UPDATE SET next_no = fin.entry_sequence.next_no + :n "
+            "RETURNING next_no - :n"
         ),
-        {"t": str(tenant_id)},
+        {"t": str(tenant_id), "n": count},
     ).scalar()
     if value is None:  # pragma: no cover - RETURNING always yields a row here
         raise AppError(ErrorCode.INTERNAL, "could not allocate an entry number")
     return int(value)
+
+
+def _next_entry_no(session: Session, tenant_id: uuid.UUID) -> int:
+    """The single entry's number — the same allocation, one wide."""
+    return _next_entry_nos(session, tenant_id, 1)
 
 
 def _write_lines(
@@ -415,10 +425,15 @@ def _write_lines(
         )
 
 
-def _resolve_refs(
-    session: Session, tenant_id: uuid.UUID, cmd: JournalEntryCreate
+def _resolve_batch_refs(
+    session: Session, tenant_id: uuid.UUID, wanted: list[JournalEntryCreate]
 ) -> tuple[dict[str, Account], dict[str, RdProject]]:
-    codes = {line.account_code for line in cmd.lines}
+    """Every account and R&D project the vouchers name, read once — one query each however many vouchers.
+
+    Epic E40: a batch of two hundred vouchers on the same two accounts used to be two hundred account reads. The
+    union is the same query with a bigger `IN` list, so the single entry's path is this function with one element.
+    """
+    codes = {line.account_code for cmd in wanted for line in cmd.lines}
     accounts = {
         a.code: a
         for a in session.scalars(
@@ -429,7 +444,7 @@ def _resolve_refs(
     if missing:
         raise AppError(ErrorCode.FIN_ACCOUNT_UNKNOWN, f"unknown account code(s): {', '.join(missing)}")
 
-    project_codes = {line.rd_project_code for line in cmd.lines if line.rd_project_code}
+    project_codes = {line.rd_project_code for cmd in wanted for line in cmd.lines if line.rd_project_code}
     projects: dict[str, RdProject] = {}
     if project_codes:
         projects = {
@@ -444,6 +459,12 @@ def _resolve_refs(
                 ErrorCode.FIN_RD_PROJECT_UNKNOWN, f"unknown R&D project code(s): {', '.join(unknown)}"
             )
     return accounts, projects
+
+
+def _resolve_refs(
+    session: Session, tenant_id: uuid.UUID, cmd: JournalEntryCreate
+) -> tuple[dict[str, Account], dict[str, RdProject]]:
+    return _resolve_batch_refs(session, tenant_id, [cmd])
 
 
 def _load_entry(session: Session, tenant_id: uuid.UUID, entry_id: uuid.UUID) -> JournalEntry:
@@ -491,6 +512,53 @@ MANUAL_POST_GUIDANCE = (
 )
 
 
+def _over_threshold(
+    candidates: list[ApprovalPolicy], on_date: datetime.date, amount: Decimal
+) -> ApprovalPolicy | None:
+    """The policy this amount crosses, or None — the gate's one rule, shared by every door.
+
+    Epic E40: the batch door judges each voucher with the same two lines the single door uses, so a rule cannot drift
+    between the route that carries one voucher and the route that carries two hundred.
+    """
+    policy = approval.policy_on(candidates, on_date)
+    if policy is None or amount < policy.threshold_amount:
+        return None
+    return policy
+
+
+def _manual_post_refusal(
+    amount: Decimal,
+    currency: str,
+    policy: ApprovalPolicy,
+    *,
+    index: int | None = None,
+) -> AppError:
+    """The 409 a gated manual post receives: the policy, the threshold, the amount, and the way through.
+
+    `index` names the voucher inside a batch; a single create has no position to name.
+    """
+    extra: dict[str, object] = {
+        "action_kind": ActionKind.JOURNAL_POST.value,
+        "amount": str(amount),
+        "currency": currency,
+        "threshold_amount": str(policy.threshold_amount),
+        "policy_currency": policy.currency,
+        "effective_from": policy.effective_from.isoformat(),
+        "guidance": MANUAL_POST_GUIDANCE,
+    }
+    position = ""
+    if index is not None:
+        extra["voucher_index"] = index
+        position = f"voucher {index} of the batch: "
+    return AppError(
+        ErrorCode.APPROVAL_REQUIRED,
+        f"{position}this tenant requires approval for a manual journal of {amount} {currency} "
+        f"(threshold {policy.threshold_amount} {policy.currency} from {policy.effective_from}); "
+        f"{MANUAL_POST_GUIDANCE}",
+        extra=extra,
+    )
+
+
 def _assert_manual_post_clears_the_gate(
     session: Session, tenant_id: uuid.UUID, cmd: JournalEntryCreate
 ) -> None:
@@ -506,31 +574,14 @@ def _assert_manual_post_clears_the_gate(
     """
     if not cmd.post or cmd.source_type != MANUAL_SOURCE:
         return
+    candidates = approval.policy_candidates(session, tenant_id, ActionKind.JOURNAL_POST.value, cmd.currency)
+    if not candidates:
+        return
     amount = sum((line.debit for line in cmd.lines), Decimal("0"))
-    policy = approval.requires_approval(
-        session,
-        tenant_id=tenant_id,
-        action_kind=ActionKind.JOURNAL_POST.value,
-        amount=amount,
-        currency=cmd.currency,
-    )
+    policy = _over_threshold(candidates, tenant_business_date(session, tenant_id), amount)
     if policy is None:
         return
-    raise AppError(
-        ErrorCode.APPROVAL_REQUIRED,
-        f"this tenant requires approval for a manual journal of {amount} {cmd.currency} "
-        f"(threshold {policy.threshold_amount} {policy.currency} from {policy.effective_from}); "
-        f"{MANUAL_POST_GUIDANCE}",
-        extra={
-            "action_kind": ActionKind.JOURNAL_POST.value,
-            "amount": str(amount),
-            "currency": cmd.currency,
-            "threshold_amount": str(policy.threshold_amount),
-            "policy_currency": policy.currency,
-            "effective_from": policy.effective_from.isoformat(),
-            "guidance": MANUAL_POST_GUIDANCE,
-        },
-    )
+    raise _manual_post_refusal(amount, cmd.currency, policy)
 
 
 def post_entry(
@@ -620,11 +671,210 @@ def post_entry(
         return _detached(session, entry)
 
 
-def _post_in_session(session: Session, entry: JournalEntry, actor: Principal) -> None:
-    """Flip a draft to POSTED; the database validates balance and period at this moment."""
+@dataclasses.dataclass(frozen=True)
+class PostedVoucher:
+    """One voucher's receipt: the entry, and whether this call wrote it (`False` = an idempotent replay)."""
+
+    entry: JournalEntry
+    created: bool
+
+
+def _assert_manual_batch_clears_the_gate(
+    session: Session, tenant_id: uuid.UUID, vouchers: list[tuple[int, JournalEntryCreate]]
+) -> None:
+    """The gate on the batch door — the same rule as the single door, judged before anything is written.
+
+    Two differences, both deliberate (epic E40):
+
+    * the policies are read **once per currency in the batch**, not once per voucher, and the tenant's business day is
+      resolved at most once — a batch of two hundred manual journals over one threshold is one read, not four hundred;
+    * the refusal names the `voucher_index`, because "your batch was refused" is not actionable when the client sent
+      two hundred of them.
+
+    `vouchers` carries each voucher's position in the request, so a refusal after the replays were matched still points
+    at the right line of the caller's payload.
+    """
+    gated = [(index, cmd) for index, cmd in vouchers if cmd.post and cmd.source_type == MANUAL_SOURCE]
+    if not gated:
+        return
+    policies = {
+        currency: approval.policy_candidates(session, tenant_id, ActionKind.JOURNAL_POST.value, currency)
+        for currency in sorted({cmd.currency for _, cmd in gated})
+    }
+    if not any(policies.values()):
+        return  # the ordinary tenant: no policy in any currency in play, so no calendar read at all
+    on_date = tenant_business_date(session, tenant_id)
+    for index, cmd in gated:
+        amount = sum((line.debit for line in cmd.lines), Decimal("0"))
+        policy = _over_threshold(policies[cmd.currency], on_date, amount)
+        if policy is not None:
+            raise _manual_post_refusal(amount, cmd.currency, policy, index=index)
+
+
+def _hand_back(
+    session: Session, wanted: list[JournalEntryCreate], receipts: dict[int, PostedVoucher]
+) -> list[PostedVoucher]:
+    """The receipts in the caller's order, detached — a batch's rows are in hand, none needs re-reading."""
+    ordered: list[PostedVoucher] = []
+    for index in range(len(wanted)):
+        receipt = receipts[index]
+        session.expunge(receipt.entry)
+        ordered.append(receipt)
+    return ordered
+
+
+def post_batch(
+    tenant_id: uuid.UUID,
+    cmd: JournalEntryBatchCreate,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> list[PostedVoucher]:
+    """Create and post many vouchers as **one act**: one transaction, one number range, or nothing at all.
+
+    Epic E40, closing D-123. After E39 a posting cost nine statements and ~7.5 ms, of which four are round trips and
+    ORM bookkeeping around the same handful of reads — so the way to carry more vouchers is to stop paying per voucher,
+    not to make a voucher cheaper. A batch therefore hoists everything a batch can share:
+
+    * **one transaction** for the whole batch, so a batch is committed or it is not. There is no partial success to
+      interpret and no half-loaded book to reconcile;
+    * **one allocation** of consecutive numbers from the counter (ADR-0009 is unchanged: the counter moves in the same
+      transaction, so a rollback leaves no gap) — measured by E30 as the ledger's serialization point, it is now taken
+      once per batch instead of once per voucher;
+    * **one read** for the accounts and R&D projects the batch names, one per distinct entry date's period, one per
+      currency's approval policy, and one for the idempotency keys;
+    * **the write in three flushes** — the entries and their lines, the `POSTED` transitions, the audit rows — however
+      many vouchers the batch carries.
+
+    What is *not* shared is anything that belongs to an entry: the database's per-row guarantees still run per row
+    (balance on the transition, immutability, the projection trigger), and **audit is per entry**, because an entry's
+    history is the entry's. A voucher that fails validation fails the batch: the caller is told which one by index.
+
+    Idempotency is per voucher, as on the single door: a key that already exists returns that entry with
+    `created=False` and writes nothing, so a retried batch is safe. A key that appears twice *inside* one batch is
+    refused — the client is telling us two different things about one voucher.
+    """
+    wanted = list(cmd.entries)
+    with tenant_session(tenant_id) as session:
+        receipts: dict[int, PostedVoucher] = {}
+        keys = [c.idempotency_key for c in wanted if c.idempotency_key]
+        repeated = sorted({key for key in keys if keys.count(key) > 1})
+        if repeated:
+            raise AppError(
+                ErrorCode.CONFLICT,
+                f"the batch repeats the idempotency key {repeated[0]!r}; a voucher may appear once",
+                extra={"idempotency_key": repeated[0]},
+            )
+        if keys:
+            by_key = {
+                entry.idempotency_key: entry
+                for entry in session.scalars(
+                    select(JournalEntry).where(
+                        JournalEntry.tenant_id == tenant_id,
+                        JournalEntry.idempotency_key.in_(keys),
+                    )
+                )
+            }
+            for index, candidate in enumerate(wanted):
+                already = by_key.get(candidate.idempotency_key or "")
+                if already is not None:
+                    receipts[index] = PostedVoucher(entry=already, created=False)
+        pending = [(index, candidate) for index, candidate in enumerate(wanted) if index not in receipts]
+        if not pending:
+            return _hand_back(session, wanted, receipts)
+
+        _assert_manual_batch_clears_the_gate(session, tenant_id, pending)
+
+        accounts, projects = _resolve_batch_refs(session, tenant_id, [cmd_ for _, cmd_ in pending])
+        periods: dict[datetime.date, FiscalPeriod] = {}
+        for _, candidate in pending:
+            if candidate.entry_date not in periods:
+                periods[candidate.entry_date] = _find_period(session, tenant_id, candidate.entry_date)
+
+        first_no = _next_entry_nos(session, tenant_id, len(pending))
+        written: list[tuple[int, JournalEntryCreate, JournalEntry]] = []
+        for offset, (index, candidate) in enumerate(pending):
+            entry = JournalEntry(
+                id=uuid7(),
+                tenant_id=tenant_id,
+                entry_no=first_no + offset,
+                entry_date=candidate.entry_date,
+                period_id=periods[candidate.entry_date].id,
+                currency=candidate.currency,
+                fx_rate=candidate.fx_rate,
+                description=candidate.description.strip(),
+                source_type=candidate.source_type,
+                source_id=candidate.source_id,
+                status="DRAFT",
+                idempotency_key=candidate.idempotency_key,
+                correlation_id=correlation_id,
+                created_by=actor.user_id,
+            )
+            session.add(entry)
+            _write_lines(
+                session,
+                tenant_id=tenant_id,
+                entry=entry,
+                lines=candidate.lines,
+                accounts=accounts,
+                projects=projects,
+            )
+            written.append((index, candidate, entry))
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            if _is_duplicate(exc):
+                raise AppError(
+                    ErrorCode.CONFLICT, "a voucher in this batch already exists (idempotency key)"
+                ) from exc
+            raise _translate(exc) from exc
+
+        for _index, candidate, entry in written:
+            if candidate.post:
+                _post_in_session(session, entry, actor, flush=False)
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+
+        for _index, candidate, entry in written:
+            audit.record(
+                session,
+                tenant_id=tenant_id,
+                principal=actor,
+                action="finance.entry.post" if candidate.post else "finance.entry.draft",
+                entity_type="fin.journal_entry",
+                entity_id=entry.id,
+                correlation_id=correlation_id,
+                detail={
+                    "entry_no": entry.entry_no,
+                    "currency": entry.currency,
+                    "lines": len(candidate.lines),
+                    "debits": str(sum((line.debit for line in candidate.lines), Decimal("0"))),
+                    "rd_projects": sorted(
+                        {line.rd_project_code for line in candidate.lines if line.rd_project_code}
+                    ),
+                    "batch_size": len(pending),
+                },
+            )
+        session.flush()
+
+        for index, _candidate, entry in written:
+            receipts[index] = PostedVoucher(entry=entry, created=True)
+        return _hand_back(session, wanted, receipts)
+
+
+def _post_in_session(session: Session, entry: JournalEntry, actor: Principal, *, flush: bool = True) -> None:
+    """Flip a draft to POSTED; the database validates balance and period at this moment.
+
+    `flush=False` lets a batch mark every voucher and flush once: the transition is this function's (E38's door list
+    pins that), the round trip is the caller's choice.
+    """
     entry.status = "POSTED"
     entry.posted_at = datetime.datetime.now(datetime.UTC)
     entry.posted_by = actor.user_id
+    if not flush:
+        return
     try:
         session.flush()
     except DBAPIError as exc:

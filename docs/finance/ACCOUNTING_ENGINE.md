@@ -95,6 +95,25 @@ Stage rules:
 - the automated rule test suite (every rule must have at least one simulation fixture),
 - AI assistants (ADR-0008: the Finance Assistant *may* simulate, and may *not* post).
 
+### 3.2 The batch door: many vouchers, one act (epic E40, ADR-0049)
+
+`POST /api/v1/finance/entries/batch` carries **1–200 vouchers in one request**, and the accounting contract is the
+pipeline above, unchanged, applied *n* times inside one transaction:
+
+| property | what it means for the book |
+|---|---|
+| **All or nothing** | The batch commits once. A voucher that fails — unknown account, unbalanced, locked period, approval gate — refuses the whole batch and names the voucher by its index in the payload. A half-loaded day is never a state the ledger can be left in |
+| **One contiguous range** | `fin.entry_sequence` moves once, by exactly the number of vouchers written, in the same transaction as the rows (ADR-0009). The numbers are `n_0 … n_0+k-1`, unique and gapless, and a rolled-back batch leaves no gap because the counter rolls back with it. Concurrent batches queue at that row and each takes its own range |
+| **One audit row per voucher** | `platform.audit_event` gets an entry per voucher (carrying `batch_size`), not one per batch: an entry's history has to be attached to the entry, which is how the trace and provenance routes resolve it |
+| **The gate, per voucher** | A manual voucher that arrives already posted must clear `JOURNAL_POST` exactly as it would alone. The policy is read **once per currency in the batch** and the tenant's business day once, then each voucher is judged by amount; the refusal carries `voucher_index` |
+| **Idempotency, per voucher** | A `idempotency_key` that already exists returns that entry with `created=false` and writes nothing (a retried batch is safe); the same key twice inside one batch is `CONFLICT` |
+| **A receipt, not the entries** | The response reports `requested`, `created`, the first and last entry number and one `{id, entry_no, status, created}` per voucher in the caller's order. Reading the entries is a read route — returning them here would reintroduce the per-voucher read-back that the batch exists to remove |
+| **Same authority** | A batch of drafts needs `finance.entry.draft`; a batch that posts anything needs `finance.entry.post`. Posting is a different authority from drafting on both doors |
+
+Nothing in §3 changes for a document posting: an AP bill, an AR invoice, a closing run and a reversal each still post
+their own journal through their own service call and their own gate. The batch door is for clients that hold many
+**vouchers** — a payroll run, an import, an integration's catch-up — not a way to make one document cheaper.
+
 ## 4. Posting-rule engine
 
 ### 4.1 Rule shape
@@ -367,7 +386,7 @@ Every rejection is typed, stable and translated: `POST-BAL-UNBALANCED`, `POST-PE
 |---|---|---|
 | Posting latency | Single transaction per document; sequence row lock only for the numbering step | **10 ms** at 1,020,002 lines, guards and projection triggers on (target < 120 ms — met) |
 | The approval gate on a posting | A tenant declares `JOURNAL_POST` above an amount; the same ledger movement has two doors (draft→post, or create with `post=true`) | **Both doors gate (E38, ADR-0047).** `post_entry` asks the policy before it writes anything — two statements (the business day, then the policy), ~5 % of a posting — and refuses with `APPROVAL-REQUIRED` plus the workflow: draft it, request approval, post the draft. Nothing is written and no entry number is burned by a refusal; journals from documents, closings and reversals keep their own gates; a reversal is exempt with the reason recorded. `test_posting_doors.py` pins the door list (one function flips a journal to POSTED, its callers are the reviewed ones, no raw SQL does it), so a third door fails the suite (D-122) |
-| Posting throughput | One posting is one transaction; the gapless counter (ADR-0009) serialises a tenant, and the API's pool (5 + 5) sits in front of it | **Measured on 2 vCPU (E30, ADR-0039)**: 117/s with one writer, ~160/s with eight (p50 42 ms, p95 104 ms, zero failures). Four tenants × 4 writers bought only 1.2× — this box saturates before the ledger does. At production size (E39, ADR-0048): nine statements and **8.50 ms p50 / 11.19 ms p95**, **226 postings/s** on a 300,849-entry book with two writers (133/s with one) — the ≥ 200/s target is met by the deployed shape, and a posting does not grow with the book (8.61 ms at 300,808 entries vs 9.48 ms at 2,808) |
+| Posting throughput | One posting is one transaction; the gapless counter (ADR-0009) serialises a tenant, and the API's pool (5 + 5) sits in front of it | **Measured on 2 vCPU (E30, ADR-0039)**: 117/s with one writer, ~160/s with eight (p50 42 ms, p95 104 ms, zero failures). Four tenants × 4 writers bought only 1.2× — this box saturates before the ledger does. At production size (E39, ADR-0048): nine statements and **8.50 ms p50 / 11.19 ms p95**, **226 postings/s** on a 300,849-entry book with two writers (133/s with one) — the ≥ 200/s target is met by the deployed shape, and a posting does not grow with the book (8.61 ms at 300,808 entries vs 9.48 ms at 2,808). **E40 (ADR-0049)** adds the batch door: one transaction for 1–200 vouchers, one contiguous range of entry numbers, **nine statements whatever the batch carries** — 674 vouchers/s on one writer with batches of 50 against 111/s through the single door (1.35 ms per voucher against 8.50) |
 | Ledger size | `journal_line` is **unpartitioned**; a range partition prunes only a bounded query, and a cumulative balance has no lower bound | 100M lines/tenant is the design assumption; **no run has ever been performed at that size** (D-103 keeps the question open on measurement, not on taste) |
 | Trial balance | `fin.account_rollup` — one row per account per day per ledger flavour, maintained by triggers on `journal_entry` and `journal_line`, read by every statement, the close checklist, the notes and the GR/IR control | **3 ms** at 1,020,002 lines (1,202 projected rows), against 1,726 ms from the lines (target p95 < 400 ms — met by three orders of magnitude) |
 | Statements | Read from the projection, never from `journal_line` scans | **not measured end to end**: the balance sheet still cannot render on the load instrument's chart (`FIN-MAPPING-INCOMPLETE`), so the movement query is measured through the trial balance, not the statement |

@@ -20,6 +20,9 @@ from app.finance import reporting, service, trace as trace_api
 from app.finance.schemas import (
     AccountCreate,
     AccountRollupCheckOut,
+    BatchVoucherRead,
+    JournalEntryBatchCreate,
+    JournalEntryBatchRead,
     ApAllocationCreate,
     ApAllocationRead,
     ApDocumentCreate,
@@ -219,6 +222,49 @@ def create_entry(
         principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
     )
     return _entry_response(principal.tenant_id, entry)
+
+
+@router.post(
+    "/entries/batch",
+    response_model=JournalEntryBatchRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create and post many vouchers as one act — all of them, or none (epic E40)",
+)
+def create_entries_batch(
+    cmd: JournalEntryBatchCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_DRAFT))],
+) -> JournalEntryBatchRead:
+    """One transaction, one number range, one read per shared reference.
+
+    Posting is a different authority from drafting, exactly as on the single door: a batch that posts anything needs
+    `ENTRY_POST`, and a batch of drafts needs only `ENTRY_DRAFT`.
+    """
+    assert principal.tenant_id is not None
+    ensure_permission(
+        principal,
+        Permission.ENTRY_POST if any(entry.post for entry in cmd.entries) else Permission.ENTRY_DRAFT,
+        request,
+    )
+    receipts = service.post_batch(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+    created = [receipt.entry for receipt in receipts if receipt.created]
+    return JournalEntryBatchRead(
+        requested=len(receipts),
+        created=len(created),
+        first_entry_no=created[0].entry_no if created else None,
+        last_entry_no=created[-1].entry_no if created else None,
+        entries=[
+            BatchVoucherRead(
+                id=receipt.entry.id,
+                entry_no=receipt.entry.entry_no,
+                status=receipt.entry.status,
+                created=receipt.created,
+            )
+            for receipt in receipts
+        ],
+    )
 
 
 @router.post(
