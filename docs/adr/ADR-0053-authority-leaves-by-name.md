@@ -1,9 +1,9 @@
 # ADR-0053 — Authority leaves by name: retirement, revocation by a person, and one sweep for the whole installation
 
-**Status:** accepted (epic E44). **Closes:** D-113, D-114, D-115. **Builds on:** E34/ADR-0043 (the reconciler and its
-fourth rule, that nothing is ever revoked), E02/ADR-0008 (the human-only boundary), E11/ADR-0030 (the scheduler whose
-handler the reconciler became), ADR-0038 (the projection whose `SECURITY DEFINER` function is the precedent for the
-one door this record adds).
+**Status:** accepted (epic E44), extended by the E44 follow-up (sections 8 and 9, revision `0027`). **Closes:**
+D-113, D-114, D-115. **Builds on:** E34/ADR-0043 (the reconciler and its fourth rule, that nothing is ever revoked),
+E02/ADR-0008 (the human-only boundary), E11/ADR-0030 (the scheduler whose handler the reconciler became), ADR-0038
+(the projection whose `SECURITY DEFINER` function is the precedent for the one door this record adds).
 
 ## Context
 
@@ -126,19 +126,56 @@ than colliding.
 schema, and editing a merged migration would make them diverge — the repo has never amended a merged migration, and
 this epic does not start. The one-shot backfill is history; every backfill from here on is chunked.
 
+### 8. The chunked variant reaches the upgrade path by being appended (D-115, follow-up)
+
+The primitive above was not enough on its own. `0024` was — and remains — a single unchunked batch, because a merged
+migration is never amended, and `0026` (this epic's own revision) added no permission, so it had nothing to backfill.
+That left the upgrade path itself still holding the old shape, which is where D-115 was filed against.
+
+So the chunked variant arrives the only way it can: **appended**. Revision `0027` adds no schema at all. It runs the
+backfill — the catalogue's missing grants, in batches, idempotently — as a step in the upgrade:
+
+* every tenant's **system** roles are compared against the catalogue and only the **missing** grants are inserted;
+* the writes are split into batches, so no statement holds every tenant at once;
+* a permission the installation has **withdrawn** is expected of nobody and is never granted (the database refuses
+  such a grant, and a backfill that tried would fail the whole upgrade over a code retired on purpose);
+* nothing is ever revoked.
+
+The downgrade does nothing. A backfill grants authority, and a downgrade never takes authority away: an installation
+that rolls back keeps working roles, and a migration that de-authorised a tenant's owners on the way out of an upgrade
+would be the worst possible failure mode for a rollback.
+
+### 9. The database's word about a withdrawal is the last word
+
+The authority split this record already states — *the Python catalogue is the authority for what is live, the database
+is the authority for what was withdrawn* — is now applied everywhere a grant could be written or removed, because the
+two halves had not been made to agree:
+
+* a **withdrawn** permission is expected of nobody. It is not reported as a missing grant, a repair does not try to
+  grant it, and the backfill skips it. The database refuses such a grant anyway; the point is that no control asks
+  for one, so no control fails on one.
+* a grant that **is** held of a withdrawn permission is stale authority **whatever the build's catalogue says** — it is
+  reported as retired, and a person may remove it by naming it. Before this, a code that was both live in the build
+  and withdrawn in the installation was invisible to the reconciler, and the removal door refused it as "live".
+* the retirement mark now rides along with the grants in the **same statement** (`platform.permission` is a global
+  catalogue with no row-level policy, so the join is free). The cost line below is therefore improved rather than
+  worsened: the extra statement the retirement list used to need is gone.
+
 ## What it costs
 
 - **One column, one trigger, one function, one table of truth.** `platform.permission.retired_at`; a trigger that
   refuses a retired grant; `platform.revoke_retired_grant`; the retirement mark.
-- **Three routes** (`143` in the smoke inventory, up from `140`): the revocation door, the operator sweep, the
+- **Three routes** (`145` in the smoke inventory, up from `142`): the revocation door, the operator sweep, the
   operator's cross-tenant repair.
 - **One new error code** (`PERMISSION-NOT-RETIRED`, 422) and one contract extension: the drift answer now carries
   `retired` and `unknown` per gap, and the counts `unexpected_grants`, `retired_grants`, `unknown_grants`.
-- **`plan` reads one more statement** when something is stale (the retirement list is only read then), and its scope
-  widened: stale grants are now looked for across the tenant's **custom** roles too, because a retired permission is
-  the platform's word wherever it sits. A custom role's *missing* grants are still nobody's business but the tenant's.
-- **No new permission, no new role, no changed default.** E44 adds no permission, so there is nothing to backfill on
-  upgrade and no tenant is missing anything because of this release.
+- **`plan` reads no more statement than E34's did** — the retirement mark arrives with the grants, in the same
+  query, so the extra read the retirement list needed is gone — and its scope widened: stale grants are now looked
+  for across the tenant's **custom** roles too, because a retired permission is the platform's word wherever it sits.
+  A custom role's *missing* grants are still nobody's business but the tenant's.
+- **No new permission, no new role, no changed default.** E44 adds no permission, so no tenant is missing anything
+  because of this release — and the revision that puts the chunked backfill on the upgrade path (`0027`) adds no schema
+  either. It is a data step, and it changes nothing that a downgrade would have to undo.
 
 ## Alternatives rejected
 

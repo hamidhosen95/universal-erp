@@ -82,6 +82,18 @@ class BackfillOutcome:
     tenants_checked: int
     grants_inserted: int
     batches: int
+    #: Grants this installation has withdrawn, and which therefore were not made. A retired permission is expected of
+    #: nobody, and the database refuses to grant it again — so a backfill that tried would fail the whole migration.
+    skipped: int = 0
+
+    def describe(self) -> str:
+        text = (
+            f"{self.grants_inserted} grant(s) added across {self.tenants_checked} tenant(s) "
+            f"in {self.batches} batch(es)"
+        )
+        if self.skipped:
+            text += f"; {self.skipped} withdrawn grant(s) skipped"
+        return text
 
 
 def _chunks(items: Sequence[uuid.UUID], size: int) -> Iterator[list[uuid.UUID]]:
@@ -144,6 +156,10 @@ def grant_missing_on_connection(conn: Connection, *, batch_size: int = DEFAULT_B
     is read from `SYSTEM_ROLES` — the Python dictionary *is* the catalogue — so there is no second definition of the
     product's authority waiting to disagree with the first.
 
+    A permission this installation has **withdrawn** is expected of nobody, so it is never granted: the database
+    refuses such a grant, and a backfill that tried would fail the whole migration on a code that was retired on
+    purpose. The skipped count is in the outcome, so the caller can say what it did not do.
+
     Idempotent: `ON CONFLICT DO NOTHING`, so a migration that is run twice grants nothing the second time.
     """
     from app.platform.identity.permissions import SYSTEM_ROLES
@@ -159,13 +175,25 @@ def grant_missing_on_connection(conn: Connection, *, batch_size: int = DEFAULT_B
             sa_text("SELECT role_id, permission_code FROM platform.role_permission")
         ).all()
     }
-    missing = [
-        {"role_id": str(role_id), "tenant_id": str(tenant_id), "permission": str(permission)}
+    withdrawn = {
+        str(code)
+        for (code,) in conn.execute(
+            sa_text("SELECT code FROM platform.permission WHERE retired_at IS NOT NULL")
+        ).all()
+    }
+    wanted = [
+        (role_id, code, tenant_id, str(permission))
         for role_id, code, tenant_id in roles
         if code in SYSTEM_ROLES
         for permission in SYSTEM_ROLES[code][1]
         if (role_id, str(permission)) not in held
     ]
+    missing = [
+        {"role_id": str(role_id), "tenant_id": str(tenant_id), "permission": permission}
+        for role_id, _code, tenant_id, permission in wanted
+        if permission not in withdrawn
+    ]
+    skipped = len(wanted) - len(missing)
     tenants = {str(row["tenant_id"]) for row in missing}
     granted = 0
     batches = 0
@@ -180,7 +208,12 @@ def grant_missing_on_connection(conn: Connection, *, batch_size: int = DEFAULT_B
         )
         granted += len(batch)
         batches += 1
-    return BackfillOutcome(tenants_checked=len(tenants), grants_inserted=granted, batches=batches)
+    return BackfillOutcome(
+        tenants_checked=len(tenants),
+        grants_inserted=granted,
+        batches=batches,
+        skipped=skipped,
+    )
 
 
 def all_tenant_ids() -> list[uuid.UUID]:

@@ -94,7 +94,7 @@ And the backfill, in chunks:
 | Can the installation be asked at once? | no — one tenant per call | `GET /platform/role-drift`: one answer, tenant by tenant, over the operator door |
 | Can the installation be repaired at once? | no — one tenant per call | `POST /platform/role-drift/reconcile`: chunked, audited per tenant, never revoking |
 | Is the upgrade one transaction? | yes — Alembic's default | `transaction_per_migration`: one transaction per migration |
-| Is the backfill one statement batch? | yes | chunked, idempotent, resumable — `python -m app.platform.identity.backfill` |
+| Is the backfill one statement batch? | yes | chunked, idempotent, resumable — `python -m app.platform.identity.backfill`, and (follow-up) on the upgrade path itself, as `0027` |
 
 **The doors.** Three routes, `145` operations in the smoke inventory (up from `142`):
 
@@ -134,11 +134,12 @@ ADR-0053 records them in full; the short form:
    untouched.
 6. **A repair across tenants adds authority and never takes it away**, in chunks, audited per tenant.
 7. **A backfill is chunked and is not one transaction** — and `0024` is **not amended**: an installation that already
-   ran it and one that has not must converge on the same schema.
+   ran it and one that has not must converge on the same schema. (Follow-up: the chunked variant reaches the upgrade
+   path by being **appended** — `0027` — because `0024` is merged and may not be touched.)
 
 ## 5. What it costs
 
-- **145** operations (up from **142**), **53** ADRs (up from **52**), one migration (`0026`), one SQL file (`112`).
+- **145** operations (up from **142**), **53** ADRs (up from **52**), two migrations (`0026`, `0027` — the second is the follow-up's chunked backfill, and adds no schema), one SQL file (`112`).
 - **No new permission, no new role, no changed default.** E44 adds no permission, so no tenant is missing anything
   because of this release and there is nothing to backfill on upgrade.
 - One new error code: `PERMISSION-NOT-RETIRED` (422).
@@ -149,9 +150,11 @@ ADR-0053 records them in full; the short form:
 
 ## 6. The tests
 
-**751 pass without a database** (up from 732 — nineteen new: the arithmetic, the wording and the two guards), **606
-pass on PostgreSQL 16.2** (up from 589 — seventeen new: the retirement, the trigger, the function, the sweep, the
-chunking and the failure isolation), Ruff and mypy strict green.
+**752 pass without a database** (up from 732 — twenty new: the arithmetic, the wording and the two guards), **611
+pass on PostgreSQL 16.2** (up from 589 — twenty-two new: the retirement, the trigger, the function, the sweep, the
+chunking, the failure isolation, and the upgrade path itself), Ruff and mypy strict green.
+
+The follow-up adds `tests/integration/test_role_backfill_chunked.py` (5) and one unit test.
 
 | file | what it proves |
 |---|---|
@@ -160,8 +163,68 @@ chunking and the failure isolation), Ruff and mypy strict green.
 | `tests/api/test_role_sweep_authorisation.py` (6) | the sweep and the repair are operator doors: no key, a wrong key and a tenant's token are all refused |
 | `tests/integration/test_role_retirement.py` (11) | retired and unknown are different answers; the reconciler still revokes nothing; a person removes what they name; a live permission and an unknown code are refused; one impossible grant removes nothing; the database refuses to grant a retired permission and to remove another tenant's role |
 | `tests/integration/test_role_sweep.py` (6) | the sweep asks every tenant and says how many; the repair is chunked, audited and idempotent; one tenant's failure does not stop the others; the migration-shaped backfill writes in batches |
+| `tests/integration/test_role_backfill_chunked.py` (5, follow-up) | the real revision `0027` runs on a live connection: it grants what is missing, grants nothing the second time, never grants a withdrawn permission, and the reconciler agrees that a withdrawn permission is expected of nobody and that a grant held of one is stale |
 
-## 7. What is next
+## 7. The follow-up (E44 → E44 follow-up)
+
+Two things were true when E44 was merged that were not quite right, and both are corrected here.
+
+**The route count in ADR-0053 was wrong.** It said `143` in the smoke inventory, up from `140`; the measured
+inventory is **145**, up from **142**. A record that miscounts its own product is the first thing a reader stops
+trusting.
+
+**The chunked backfill never reached the upgrade path.** E44 built the primitive (`grant_missing_on_connection`,
+chunked `INSERT`s inside the caller's transaction) and made Alembic run one transaction per migration, but the
+upgrade itself still held `0024`'s single unchunked batch — because `0024` is merged and a merged migration is never
+amended, and because `0026` added no permission and so had nothing to backfill. D-115 was filed against the upgrade
+path, so the upgrade path is where the answer had to land.
+
+It lands **appended**, as `0027`: no schema at all, a data step that grants what the catalogue says is missing, in
+batches, idempotently, and never revoking. A permission the installation has **withdrawn** is expected of nobody and
+is never granted — the database refuses such a grant, and a backfill that tried would fail an upgrade over a code
+that was retired on purpose. The downgrade does nothing: a backfill grants authority, and a rollback never takes it
+away.
+
+The follow-up also made the two halves of the authority split agree, because they had not:
+
+| | before | after |
+|---|---|---|
+| A withdrawn permission that the tenant lacks | reported as missing; the repair tried and the database refused | expected of nobody: not reported, not tried, skipped by the backfill |
+| A grant held of a withdrawn permission the build still lists | invisible to the reconciler; the removal door refused it as "live" | stale: reported as retired, and removable by a person who names it |
+| The retirement list | a separate statement, read only when something was stale | rides along with the grants in the same query — `plan` reads **no more** than E34's did |
+
+The tests: **five new** integration tests (`tests/integration/test_role_backfill_chunked.py`) and **one new** unit
+test. The integration file runs the real revision — `0027.upgrade()`, through Alembic's own `Operations` context on a
+live connection — and asks it what it did: it grants what is missing, it grants nothing the second time, it never
+grants a withdrawn permission, and the reconciler agrees about what a withdrawn permission is.
+
+And the instrument says it out loud, from the running product (`evidence/platform/role_sweep.txt`):
+
+```text
+## 5. D-115 (follow-up) — the upgrade path, appended
+   made it an older installation again: deleted 5 grant(s)
+    0027 backfilled: 5 grant(s) added across 1 tenant(s) in 1 batch(es)
+   first run: revision 0027 (the appended chunked backfill)
+    0027 backfilled: 0 grant(s) added across 0 tenant(s) in 0 batch(es)
+   run again: revision 0027 (the appended chunked backfill)
+
+## 6. D-113 (follow-up) — a withdrawn permission is expected of nobody
+   withdrew finance.entry.post (the installation's word) — this build still lists the code
+   GET /api/v1/identity/roles/drift  —  HTTP 200
+     0 missing grant(s), 2 stale grant(s) (2 retired, 0 unknown) across 2 role(s) of 4 checked
+         OWNER: missing — · retired finance.entry.post · unknown —
+         ADMIN: missing — · retired finance.entry.post · unknown —
+     the grants still held of finance.entry.post are stale, and are reported as retired: the database's
+     word about a withdrawal is the last word, whatever the running build lists
+   removed this tenant's grants of finance.entry.post
+   GET /api/v1/identity/roles/drift  —  HTTP 200
+     consistent: 4 system role(s), 49 permission(s)
+     finance.entry.post is in nobody's missing list: a withdrawn permission is expected of nobody, and the database refuses to grant it again
+   the chunked backfill: 0 grant(s) added, 2 withdrawn grant(s) skipped — it never asks for what was withdrawn
+   un-withdrawn and backfilled again: 2 grant(s) restored
+```
+
+## 8. What is next
 
 Closed: **D-113**, **D-114**, **D-115**. Nothing filed.
 

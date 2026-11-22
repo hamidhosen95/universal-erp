@@ -136,3 +136,14 @@ def test_a_backfill_report_says_what_it_did_and_what_it_could_not() -> None:
     )
     assert failed.complete is False
     assert "1 tenant(s) failed" in failed.describe()
+
+
+def test_a_migration_shaped_backfill_says_what_it_did_and_what_it_did_not() -> None:
+    """A withdrawn permission is expected of nobody, and the backfill says how many it left alone."""
+    plain = backfill.BackfillOutcome(tenants_checked=3, grants_inserted=5, batches=2)
+    assert "5 grant(s) added across 3 tenant(s) in 2 batch(es)" in plain.describe()
+    assert "skipped" not in plain.describe()
+
+    with_withdrawn = backfill.BackfillOutcome(tenants_checked=3, grants_inserted=4, batches=2, skipped=1)
+    assert "4 grant(s) added across 3 tenant(s) in 2 batch(es)" in with_withdrawn.describe()
+    assert "1 withdrawn grant(s) skipped" in with_withdrawn.describe()
