@@ -226,12 +226,71 @@ def role_reconcile(tenant_id: uuid.UUID) -> dict[str, Any]:
     ) from None
 
 
+def ledger_stats_check(tenant_id: uuid.UUID) -> dict[str, Any]:
+    """Does the planner hold statistics for the tables the reports read? (epic E41, ADR-0050)
+
+    D-110 was filed by E32 as a variance in the drill-down and closed here as a deployment fact: with no statistics for
+    `fin.journal_entry` the same query plans as a nested loop driven by every entry the tenant owns — 550,000 probes
+    for 2,000 rows — and costs **1,132 ms** against **33.7 ms** on the same book (600,000 entries / 1,200,000 lines,
+    `evidence/platform/stats_freshness.txt`). `pg_dump` does not carry statistics, and nothing in this product runs
+    `ANALYZE` after a load, so the state is reachable by two routine operations: a bulk import, and restoring a copy to
+    read from.
+
+    It **reports and fails; it never repairs.** Repair is `ANALYZE fin.journal_entry, fin.journal_line,
+    fin.account_rollup` — the deployment runbook, `DEPLOYMENT.md` — which needs a role that may analyse the tables and
+    a person who decided to. A handler that gathers its own statistics runs a maintenance operation on a timer inside
+    the application's transaction budget, and would hide the fact that the book had arrived without them.
+
+    The healthy detail still says what was examined. And the answer is a property of the *database*, not of the tenant:
+    every tenant shares these three tables, so a tenant whose run fails is being told about the installation. That is
+    stated rather than worked around — a control that reported per tenant would have to pretend the tables were per
+    tenant too.
+    """
+    from app.finance import reporting
+
+    try:
+        tables = reporting.book_statistics(tenant_id)
+    except LookupError as missing:
+        raise HandlerFailure("STATS-UNAVAILABLE", f"cannot examine the book: {missing}") from None
+
+    unmeasured = [table for table in tables if table.unmeasured]
+    behind = [table for table in tables if table.behind]
+    result: dict[str, Any] = {
+        "tables_examined": [table.table for table in tables],
+        "rows_examined": sum(table.live_rows for table in tables),
+        "never_analyzed": [table.table for table in tables if not table.analyzed],
+        # Reported, not failed on: E41 measured this state at 10× and 100× under-count and found no cost. A run that
+        # failed here would be a guess the measurement refused.
+        "behind": [
+            {
+                "table": table.table,
+                "modified_since_analyze": table.modified_since_analyze,
+                "autovacuum_allows": table.owes_analyze,
+            }
+            for table in behind
+        ],
+    }
+    if not unmeasured:
+        return result
+
+    result["unmeasured"] = [table.table for table in unmeasured]
+    raise HandlerFailure(
+        "STATS-MISSING",
+        f"{len(unmeasured)} table(s) the reports read have never been analysed: "
+        + "; ".join(table.describe() for table in unmeasured)
+        + ". The drill-down is planned from them, and E41 measured that state at 30-36x its analysed cost "
+        "(1,132 ms against 33.7 ms on 600,000 entries). Repair is ANALYZE on those tables "
+        '(DEPLOYMENT.md, "After a bulk load or a restore") — an operator\'s act, which this run does not perform.',
+    )
+
+
 HANDLERS: dict[str, Callable[[uuid.UUID], dict[str, Any]]] = {
     "CONTROL_RECONCILE": control_reconcile,
     "NOTIFY_DELIVER": notify_deliver,
     "WATCH_SCHEDULE": watch_schedule,
     "LEDGER_PROJECTION_CHECK": ledger_projection_check,
     "ROLE_RECONCILE": role_reconcile,
+    "LEDGER_STATS_CHECK": ledger_stats_check,
 }
 
 
@@ -248,6 +307,7 @@ __all__ = [
     "control_reconcile",
     "handler_for",
     "ledger_projection_check",
+    "ledger_stats_check",
     "notify_deliver",
     "role_reconcile",
     "watch_schedule",

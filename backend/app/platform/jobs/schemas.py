@@ -35,6 +35,10 @@ class JobAction(StrEnum):
     #: Compare every system role against the permission catalogue and fail the run when a grant is missing
     #: (epic E34, closing D-106). The defect it watches for arrives with a release, not with a mistake.
     ROLE_RECONCILE = "ROLE_RECONCILE"
+    #: Ask whether the planner holds statistics for the tables the reports read and fail the run when it does not
+    #: (epic E41, closing D-110). The state arrives with a bulk load or a restore, both of which leave the book
+    #: without the statistics the drill-down is planned from — and a restored copy nobody writes to never gains them.
+    LEDGER_STATS_CHECK = "LEDGER_STATS_CHECK"
 
 
 class ScheduleKind(StrEnum):

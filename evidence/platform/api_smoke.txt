@@ -1,24 +1,24 @@
 ## GET /health
 HTTP/1.1 200 OK
-date: Sun, 22 Nov 2026 03:23:29 GMT
+date: Sun, 22 Nov 2026 05:54:36 GMT
 server: uvicorn
 content-length: 33
 content-type: application/json
-x-correlation-id: 0bb14392-648f-4ba8-b8e2-6803f764f7e6
+x-correlation-id: 6940a5b4-c140-4649-b662-e61a10896fe7
 
 {"status":"ok","version":"0.2.0"}
 ## GET /health/ready  (no database in this environment)
 HTTP/1.1 200 OK
-date: Sun, 22 Nov 2026 03:23:29 GMT
+date: Sun, 22 Nov 2026 05:54:36 GMT
 server: uvicorn
 content-length: 68
 content-type: application/json
-x-correlation-id: 182f6cfd-0c2a-479d-a39b-e5d67d29526d
+x-correlation-id: f5f2570e-c588-4e13-95e9-e23fab555d5e
 
 {"status":"unavailable","database":false,"error":"OperationalError"}
 ## GET /api/v1/tenancy/settings  (no token)
 HTTP/1.1 401 Unauthorized
-date: Sun, 22 Nov 2026 03:23:29 GMT
+date: Sun, 22 Nov 2026 05:54:36 GMT
 server: uvicorn
 content-length: 230
 content-type: application/problem+json
@@ -27,31 +27,31 @@ x-correlation-id: smoke-001
 {"type":"https://errors.universal-erp.example/AUTH-MISSING","title":"Auth Missing","status":401,"detail":"a bearer access token is required","instance":"/api/v1/tenancy/settings","code":"AUTH-MISSING","correlation_id":"smoke-001"}
 ## GET /api/v1/tenancy/settings  (forged token)
 HTTP/1.1 401 Unauthorized
-date: Sun, 22 Nov 2026 03:23:29 GMT
+date: Sun, 22 Nov 2026 05:54:36 GMT
 server: uvicorn
 content-length: 267
 content-type: application/problem+json
-x-correlation-id: ff35ae10-1789-4758-80d0-36799150de05
+x-correlation-id: d34485fa-2d09-4395-a8b2-b0df1af794ac
 
-{"type":"https://errors.universal-erp.example/AUTH-TOKEN-INVALID","title":"Auth Token Invalid","status":401,"detail":"access token is not valid","instance":"/api/v1/tenancy/settings","code":"AUTH-TOKEN-INVALID","correlation_id":"ff35ae10-1789-4758-80d0-36799150de05"}
+{"type":"https://errors.universal-erp.example/AUTH-TOKEN-INVALID","title":"Auth Token Invalid","status":401,"detail":"access token is not valid","instance":"/api/v1/tenancy/settings","code":"AUTH-TOKEN-INVALID","correlation_id":"d34485fa-2d09-4395-a8b2-b0df1af794ac"}
 ## POST /api/v1/platform/tenants  (no operator key)
 HTTP/1.1 401 Unauthorized
-date: Sun, 22 Nov 2026 03:23:29 GMT
+date: Sun, 22 Nov 2026 05:54:36 GMT
 server: uvicorn
 content-length: 260
 content-type: application/problem+json
-x-correlation-id: 5bfebb69-9cdb-488b-bd41-a4ac73d102a6
+x-correlation-id: f76c2963-2941-41d1-8eb4-9a8e2b2601fc
 
-{"type":"https://errors.universal-erp.example/AUTH-MISSING","title":"Auth Missing","status":401,"detail":"platform admin bearer token required","instance":"/api/v1/platform/tenants","code":"AUTH-MISSING","correlation_id":"5bfebb69-9cdb-488b-bd41-a4ac73d102a6"}
+{"type":"https://errors.universal-erp.example/AUTH-MISSING","title":"Auth Missing","status":401,"detail":"platform admin bearer token required","instance":"/api/v1/platform/tenants","code":"AUTH-MISSING","correlation_id":"f76c2963-2941-41d1-8eb4-9a8e2b2601fc"}
 ## POST /auth/login  (invalid payload -> problem+json validation document)
 HTTP/1.1 422 Unprocessable Entity
-date: Sun, 22 Nov 2026 03:23:29 GMT
+date: Sun, 22 Nov 2026 05:54:36 GMT
 server: uvicorn
 content-length: 411
 content-type: application/problem+json
-x-correlation-id: 54a05bd5-1ce9-4c6b-8d87-280d1a67b720
+x-correlation-id: 321104c6-d456-4117-ba32-e85d10fe6963
 
-{"type":"https://errors.universal-erp.example/VALIDATION-FAILED","title":"Request validation failed","status":422,"detail":"One or more fields are invalid.","instance":"/api/v1/auth/login","code":"VALIDATION-FAILED","correlation_id":"54a05bd5-1ce9-4c6b-8d87-280d1a67b720","errors":[{"loc":["body","email"],"msg":"value is not a valid email address: An email address must have an @-sign.","type":"value_error"}]}
+{"type":"https://errors.universal-erp.example/VALIDATION-FAILED","title":"Request validation failed","status":422,"detail":"One or more fields are invalid.","instance":"/api/v1/auth/login","code":"VALIDATION-FAILED","correlation_id":"321104c6-d456-4117-ba32-e85d10fe6963","errors":[{"loc":["body","email"],"msg":"value is not a valid email address: An email address must have an @-sign.","type":"value_error"}]}
 ## route inventory (from /openapi.json)
 GET /api/v1/audit/events
 POST /api/v1/auth/change-password

@@ -71,6 +71,11 @@ answer and no interleaved two-tenant read crossed the boundary.
   measured 105 ms instead of 34 ms because the book had just been loaded and `journal_entry` had never been analysed;
   on identical data the same query plans as a hash join over the whole entry table at 95–105 ms and as an index-only
   nested loop at 17–26 ms. `ANALYZE` after a bulk load is now in the deployment runbook, with the numbers.
+- **D-110 is retired by E41 (ADR-0050), and its mechanism was wrong.** The direction was right — statistics decide this
+  plan — but the state that hurts is *absent* statistics, not old ones, and the plan it produces is not a hash join:
+  the planner estimates one row, so it reads every entry the tenant owns and probes the line table 550,000 times
+  (1,132 ms against 33.7 ms on 600,000 entries; a restored copy behaves identically, because `pg_dump` carries no
+  statistics). Statistics describing a tenth of the book cost nothing. `evidence/platform/stats_freshness.txt`.
 - **The instrument stops doubling its own book.** `load_readers.py` filled "to" a target by adding that many entries
   again, and counted a populated book as empty because the count ran under RLS without a tenant set. Both fixed: the
   fill is `target - present`, counted as the admin role. A load instrument that changes the book between runs cannot

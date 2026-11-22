@@ -21,7 +21,7 @@ PASS  a DELETE is refused before any row is reached  [permission denied for tabl
 PASS  the scheduler admits the watchdog  [{"ok":true,"no":false}]
 PASS  and a WATCH_SCHEDULE job can be declared  [{"action":"WATCH_SCHEDULE"}]
 PASS  while an action this build does not implement is refused by the trigger  [JOB-ACTION-UNKNOWN: SEND_INVOICES is not an action this build implements]
-PASS  and the constraint names all three, for when the trigger is gone  [{"def":"CHECK ((action = ANY (ARRAY['CONTROL_RECONCILE'::text, 'NOTIFY_DELIVER'::text, 'WATCH_SCHEDULE'::text, 'LEDGER_PROJECTION_CHECK'::text, 'ROLE_RECONCILE'::text])))"}]
+PASS  and the constraint names all three, for when the trigger is gone  [{"def":"CHECK ((action = ANY (ARRAY['CONTROL_RECONCILE'::text, 'NOTIFY_DELIVER'::text, 'WATCH_SCHEDULE'::text, 'LEDGER_PROJECTION_CHECK'::text, 'ROLE_RECONCILE'::text, 'LEDGER_STATS_CHECK'::text])))"}]
 PASS  the overdue message is seeded, warning and global  [{"severity":"WARNING","locale":"en"}]
 PASS  and the fleet has an index for the question asked of it  [{"indexdef":"CREATE INDEX runner_liveness_idx ON platform.runner USING btree (last_seen_at DESC)"}]
 PASS  the newest beat is one indexed lookup  [{"n":2}]

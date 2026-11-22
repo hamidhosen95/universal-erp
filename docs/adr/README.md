@@ -53,6 +53,7 @@ Decisions are immutable once accepted. To change a decision, write a new ADR tha
 | [0047](ADR-0047-the-gate-is-on-every-door.md) | The gate is on every door | ACCEPTED | No |
 | [0048](ADR-0048-a-write-pays-for-the-answer-it-uses.md) | A write pays for the answer it uses: the gate asks whether before when, the write path stops re-reading what it just wrote, and throughput is measured at the deployed process shape on a production book | ACCEPTED | No |
 | [0049](ADR-0049-a-batch-is-one-act.md) | A batch is one act: one transaction, one contiguous range of entry numbers from the counter, one gate read per currency, one audit row per voucher, a bounded receipt instead of five hundred hydrated entries — measured at 4–6× the single door, and all-or-nothing so an import cannot half-load a day | ACCEPTED | No |
+| [0050](ADR-0050-the-planner-reads-a-book-it-has-been-told-about.md) | The planner reads a book it has been told about: absent statistics (a load, a restore) cost the drill-down 30–36× — one row estimated, 550,000 probes — while merely old statistics cost nothing; so a scheduled control reports the absence, `ANALYZE` stays an operator's act, and the fact is read from the public counters because RLS hides `pg_stats` from the runtime role | ACCEPTED | No |
 
 ## Status vocabulary
 
