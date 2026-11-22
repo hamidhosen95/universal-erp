@@ -138,7 +138,10 @@ the run's own status, so the monitors above already cover it: alert on `DEAD` ru
 
 **Add worker processes, not connections** (E35, ADR-0044). The pool is per process, so a deployment's connection
 budget is `workers × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)` and it must fit inside PostgreSQL's `max_connections`
-with room for migrations and an operator's psql. E33 measured where the ceiling lands (on 2 vCPU with 5 + 5 the API
+with room for migrations and an operator's psql. **That arithmetic was wrong by half, and E43 corrected it** (ADR-0052):
+a worker opens **two** pools — the runtime engine *and* the admin engine — each `pool + overflow` wide, so the real
+figure is `workers × 2 × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)`: **twenty** connections per worker at the default
+5 + 5, not ten. The check below uses the corrected arithmetic and refuses a start that cannot fit. E33 measured where the ceiling lands (on 2 vCPU with 5 + 5 the API
 plateaued at eleven connections and the trial balance rose from 12 ms at one client to 251 ms at thirty-two, ADR-0042);
 E35 measured what to do about it, five configurations in two runs (`evidence/platform/capacity.txt`):
 
@@ -158,6 +161,65 @@ exactly like one that was applied. `ERP_DB_POOL_TIMEOUT` (1–120 s, default **1
 before it is answered `503 PLATFORM-BUSY` with a `Retry-After` — before E33 it waited SQLAlchemy's 30 seconds and then
 said `500 INTERNAL`, which is a lie about whose fault it was. Alert on the rate of `PLATFORM-BUSY`: it is the one
 signal that says "add capacity" using the API's own vocabulary.
+
+**The connection budget is checked, and a start that cannot fit is refused** (E43, ADR-0052). A worker process opens
+**two** pools — the runtime engine and the admin engine — each `ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW` wide, so the
+deployment's budget is:
+
+```text
+needed  = ERP_WORKER_PROCESSES × 2 × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)
+available = max_connections − superuser_reserved_connections − 5   (the operator's reserve)
+```
+
+At the default (one worker, 5 + 5) that is **20 of 97** on a server with PostgreSQL's default `max_connections = 100`:
+two workers need 40, four need 80, **eight need 160 and do not fit**. The API reads the server's own
+`max_connections` and `superuser_reserved_connections` at startup and **refuses to start** when the configuration does
+not fit, rather than starting healthy and failing at the first burst:
+
+```text
+PLATFORM-DB-BUDGET: this configuration cannot fit the database's connections — 16 worker(s) x 160 connections per
+worker (runtime pool 40 + 40 overflow, and the same again for the admin engine) = 2560, plus 5 kept for operators,
+against 97 available (100 max_connections - 3 superuser-reserved). Lower ERP_DB_POOL_SIZE/ERP_DB_MAX_OVERFLOW,
+lower ERP_WORKER_PROCESSES, or raise max_connections (DEPLOYMENT.md).
+```
+
+Two settings carry this, and **they must agree with the command line**:
+
+* `ERP_WORKER_PROCESSES` (1–64, default **1**) — how many worker processes the deployment runs. The process cannot see
+  uvicorn's `--workers` flag, so it is declared here; **pass the same number to `--workers`**, or the check is
+  describing a deployment that does not exist. On a 2 vCPU box that is `--workers 2` with `ERP_WORKER_PROCESSES=2`.
+* `ERP_DB_BUDGET_CHECK` (default **true**) — set it to `false` only to start a process you know is over budget. A
+  database that cannot be asked (a managed service that hides `max_connections`) reports `known: false` and starts
+  regardless; a capacity check must never become the outage it was written to prevent.
+
+**Ask the process what it is carrying** (E43, ADR-0052). `GET /health/capacity` now answers with a `load` block as
+well as the limits it always answered with:
+
+```json
+"load": {
+  "requests": { "in_flight": 1 },
+  "handlers": { "busy": 1, "waiting": 0, "limit": 40 },
+  "pool": { "checked_out": 0, "in_use": 0, "overflow_in_use": 0, "available": 5 }
+},
+"budget": { "known": true, "worker_processes": 1, "per_worker": 20, "needed": 20,
+            "available": 97, "max_connections": 100, "superuser_reserved": 3,
+            "operator_reserve": 5, "fits": true }
+```
+
+That is a process at rest — and it is already one request in flight, because the route that reports the load is a
+request like any other. The three numbers answer three different questions, and the difference between them is where
+a queue lives: `requests.in_flight` is what the process has accepted, `handlers.busy` is how many of those hold a
+thread, and `pool.checked_out` is how many of the process's own connections are in use (`in_use` is the part of that
+inside the pool's own size, `overflow_in_use` the part beyond it). **`handlers.busy` above `pool.checked_out` means
+requests are holding a thread while waiting for a connection** — the state E35 had to infer from outside, now reported
+by the process itself: at thirty-two clients against the default pool the API reported 33 in flight, 33 busy, 10
+checked out, while `pg_stat_activity` counted 11 connections for the same process
+(`evidence/platform/capacity_gauge.txt`, reproduced by `./tools/run_gauge_checks.sh`).
+
+**A number the process cannot see is reported as `null`, not as `0`.** A process that has not been told its handler
+limit says so; a database that cannot be asked for `max_connections` is reported as `budget.known: false` and the
+process starts. "I cannot see" and "nothing is happening" are different answers, and an operator would act
+differently on each.
 
 **Every authenticated request pays for one query, not three** (E36, ADR-0045). Before a route opens its session, the
 API resolves who the token belongs to — deliberately against the database, so a revoked role stops working on the next

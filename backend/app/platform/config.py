@@ -43,6 +43,16 @@ class Settings(BaseSettings):
     #: values it was given; the planning cost the write path pays instead is measured in `evidence/platform/plan_cache.txt`.
     #: `auto` exists so that measurement can be reproduced, not so a deployment can choose the cliff.
     db_plan_cache_mode: Literal["auto", "force_custom_plan", "force_generic_plan"] = "force_custom_plan"
+    #: How many worker processes this deployment runs (epic E43, ADR-0052). The application cannot see uvicorn's
+    #: `--workers` flag, so a deployment states it — and the connection budget D-118 could not check depends on it:
+    #: every worker opens its own runtime pool *and* its own admin pool, so `--workers 4` with the default 5 + 5 is
+    #: forty connections before anything has been asked of the server. `DEPLOYMENT.md` sizes this at one per vCPU.
+    worker_processes: int = Field(default=1, ge=1, le=64)
+    #: Refuse to start when the connection budget above cannot fit the server's `max_connections` (epic E43, D-118).
+    #: The default is to refuse, because the alternative is a process that starts healthy and fails under load; an
+    #: installation whose database cannot be asked (`max_connections` hidden by a managed service) gets `known: false`
+    #: and starts regardless. Set it to false only to start a process you know is over budget.
+    db_budget_check: bool = True
     #: How many request handlers may run at once (epic E35, ADR-0044). Every route is a sync function, so Starlette
     #: runs it on anyio's worker threads, whose limit is 40 unless the application says otherwise — and this one never
     #: did, which meant a ten-connection pool was being fed by forty handlers. **0 keeps anyio's default**, and that is

@@ -25,20 +25,20 @@ PASS  with the trigger dropped, the grant succeeds  [granted]
 
 # control D: the period lock, and the one door E17 opened
 
-PASS  baseline — a trading entry cannot enter a locked period  [FIN-PERIOD-CLOSED: period bcd99ab8-c280-45b7-a5dd-36192c7d40cb is clos]
+PASS  baseline — a trading entry cannot enter a locked period  [FIN-PERIOD-CLOSED: period e71c12ad-c04d-44e4-b730-c11fd8e580ca is clos]
 PASS  the transfer of a result may enter a locked period (E17)  [accepted]
-PASS  a closing entry dated anywhere but the period end is still refused  [FIN-PERIOD-CLOSED: period bcd99ab8-c280-45b7-a5dd-36192c7d40cb is clos]
-PASS  a closing entry naming a different period is still refused  [FIN-PERIOD-CLOSED: period bcd99ab8-c280-45b7-a5dd-36192c7d40cb is clos]
+PASS  a closing entry dated anywhere but the period end is still refused  [FIN-PERIOD-CLOSED: period e71c12ad-c04d-44e4-b730-c11fd8e580ca is clos]
+PASS  a closing entry naming a different period is still refused  [FIN-PERIOD-CLOSED: period e71c12ad-c04d-44e4-b730-c11fd8e580ca is clos]
 PASS  the open period still admits trading, so the guard is not refusing everything  [accepted]
 PASS  with the lock replaced by a permissive function, the trading entry posts  [posted]
-PASS  after rollback the lock is back and refuses again  [FIN-PERIOD-CLOSED: period bcd99ab8-c280-45b7-a5dd-36192c7d40cb is clos]
+PASS  after rollback the lock is back and refuses again  [FIN-PERIOD-CLOSED: period e71c12ad-c04d-44e4-b730-c11fd8e580ca is clos]
 
 # control E: the second door — recording a reversal (E21)
 
 PASS  baseline — a mark that names nothing is refused  [FIN-ENTRY-IMMUTABLE: entry 301 can only be marked reversed by the posted reversa]
 PASS  baseline — the evidenced mark is admitted into the locked month (E21)  [recorded]
 PASS  with the guard off, the lock still admits the reversal mark, because the door is the lock  [admitted]
-PASS  with the guard off, the lock still refuses a mark that rewrites the description  [FIN-PERIOD-CLOSED: period b2b55a11-6bae-4813-b3a5-ec98834a3d1a is closed]
+PASS  with the guard off, the lock still refuses a mark that rewrites the description  [FIN-PERIOD-CLOSED: period df16b0ff-6a09-46fb-8803-f79f4877c1e8 is closed]
 PASS  after rollback the guard is back and an unevidenced mark is refused again  [FIN-ENTRY-IMMUTABLE: entry 300 can only be marked reversed by the posted reversa]
 
 RESULT: PASS (every guard is load-bearing)
