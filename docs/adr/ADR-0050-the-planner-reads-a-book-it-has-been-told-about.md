@@ -128,10 +128,13 @@ added. The drift test that reads the Python enum against the canonical SQL keeps
 * **The answer is per database, not per tenant.** Every tenant reports the same fact, because every tenant shares
   these three tables. A tenant whose run fails is being told about the installation; the alternative — pretending the
   book is per tenant — is a lie in the detail.
-* **D-124 is now the bigger number on this path** (`~620 ms` against `~28 ms`, on a connection that has run the query
+* **D-124 is the bigger number on this path** (`~620 ms` against `~28 ms`, on a connection that has run the query
   five times) and it is *not* fixed here: it changes the plan cache for every query in the product and needs its own
   measurement, its own decision (per-statement? per-engine? `plan_cache_mode`?), and its own evidence. Filed with the
   numbers so it cannot be re-litigated from memory.
+* **D-124 is closed** (E42, ADR-0051). Every connection the product opens now carries `plan_cache_mode =
+  force_custom_plan`, so the generic plan this epic filed is not reachable; the measurement stands as filed, and on the
+  parallel-seq-scan custom plan the same defect reads ~610 against ~112 ms.
 * **A three-fold variance remains between analysed books** (33.7 to 103.3 ms for the same query on the same shape,
   across the cells and runs above): the planner has more than one acceptable plan and picks between them on data
   layout. Any future claim about this path should quote a range and its protocol, which is why the instrument prints

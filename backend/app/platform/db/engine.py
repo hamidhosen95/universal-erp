@@ -37,7 +37,13 @@ def _build_engine(url: str, settings: Settings) -> Engine:
         pool_timeout=settings.db_pool_timeout,
         future=True,
         connect_args={
-            "options": f"-c statement_timeout={settings.db_statement_timeout_ms}",
+            "options": (
+                f"-c statement_timeout={settings.db_statement_timeout_ms}"
+                # E42: a generic plan is a plan for the average parameter value, and the drill-down's average value
+                # does not exist (ADR-0051). Set on every connection, admin included, because the defect is a property
+                # of the connection rather than of a route.
+                f" -c plan_cache_mode={settings.db_plan_cache_mode}"
+            ),
             "application_name": f"universal-erp-api/{settings.env}",
         },
     )

@@ -121,6 +121,10 @@ E41 did instead is make its own numbers honest: every sample opens its own conne
 set `plan_cache_mode = force_custom_plan`; `tools/stats_freshness.py measure` prints the setting it measured under, so
 the evidence file says which question it answered.
 
+**Closed in E42** (ADR-0051): every connection the product opens now carries `plan_cache_mode =
+force_custom_plan`, so the generic plan filed here is not reachable, and `evidence/platform/plan_cache.txt` is
+its measurement. The finding below is unchanged — it is why the instrument here takes one connection per sample.
+
 Two smaller numbers recorded so they are not mistaken for something else:
 
 * **The analysed books disagree with each other by 3×.** The four analysed cells above read 33.7, 41.6, 103.8 and —
@@ -159,5 +163,6 @@ Two smaller numbers recorded so they are not mistaken for something else:
 | who notices | a runbook paragraph | a scheduled control that fails the run and names the table |
 | what repairs it | `ANALYZE` in a paragraph | `ANALYZE`, unchanged, now the answer to an alarm rather than a note |
 
-**Open defect filed:** **D-124** — after five executions on a connection, the drill-down is planned generically and
-costs ~620 ms instead of ~28 ms. Medium, and the largest single item left on this read path.
+**Defect filed, and since closed:** **D-124** — after five executions on a connection, the drill-down is planned
+generically and costs ~620 ms instead of ~28 ms. That was the largest single item on this read path, and E42
+(ADR-0051) fixed it in the connection rather than in the query.

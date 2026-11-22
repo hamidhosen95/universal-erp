@@ -212,6 +212,17 @@ curl -sX POST "$API/api/v1/platform/jobs" -H "Authorization: Bearer $TOKEN" -H '
        "schedule_kind":"CRON","cron":"45 2 * * *"}'
 ```
 
+**Leave `ERP_DB_PLAN_CACHE_MODE` alone.** Every connection the product opens sets
+`plan_cache_mode = force_custom_plan` as a libpq startup parameter (E42, ADR-0051), and that default is the fix for a
+defect that needs no configuration to arrive: psycopg3 prepares a statement after five executions on a connection, and
+PostgreSQL's `auto` then prefers a **generic** plan — planned without the parameter values — whenever its *estimate* is
+cheaper. On the drill-down it estimates **3 rows** where the answer has 2,000, walks every entry the tenant owns by
+date and probes the line table once per entry, so the eleventh report through a long-lived connection costs
+**624–697 ms against 97–108 ms** (`evidence/platform/plan_cache.txt`). Setting the variable to `auto` restores that,
+and `tests/integration/test_plan_cache.py` fails when it is set, which is deliberate: the only reason the knob exists
+is to reproduce the measurement. Nothing about it costs a statement per request — it is in the startup packet — and
+the write path's throughput is unchanged in three alternating runs per mode.
+
 **The drill-down's index on a large book.** Migration `0023` creates `fin.entry_drill_idx` with a plain `CREATE INDEX`
 (ADR-0014 makes the SQL file the single source of truth and the isolation harness applies it inside a transaction,
 where `CONCURRENTLY` is refused). On an installation where a write-blocking build matters, create it ahead of the
