@@ -257,9 +257,13 @@ numbers to plan with, and two of them are ceilings before the ledger is:
 
 The posting path is now measured at production size (E39, ADR-0048): on a 300,849-entry book, **one worker sustains 133
 postings/s and two sustain 226** (p50 8.50 ms, p95 11.19 ms) — the ≥ 200/s promise is reached by the shape this document
-already requires (`workers = vCPU`), not by a bigger worker. The remaining cost is per-voucher round trips (**D-123**: no
-bulk-posting door), and the gapless counter is still the thing to look at before any single tenant is asked to go far
-beyond ~200 postings a second — ADR-0039 lists the three options, and it is an owner decision, not a tuning exercise.
+already requires (`workers = vCPU`), not by a bigger worker. **E40 (ADR-0049) closed D-123** by adding the batch door (`POST /finance/entries/batch`): one transaction and one
+contiguous number range for up to 200 vouchers, **nine statements whatever the batch carries**. On the same 306,237-entry
+book, batches of 50 sustain **674 vouchers/s on one worker** (751 on two) — 4–6× the single door — so one process now
+comfortably clears the ≥ 200/s promise and the second worker is buying tail, not throughput. Size batches at ~50: at 200
+a second writer queues behind the counter row (p50 292 → 569 ms), because a batch holds it for its whole duration. The
+gapless counter is still the serialisation point, and ADR-0039's three options remain an owner decision rather than a
+tuning exercise.
 
 **Runbooks required before v1.0** (each with steps, verification and rollback): install, upgrade, rollback, backup/restore, tenant provisioning, tenant suspension, licence renewal, incident response, data-export request, certificate rotation, migration wave halt, reconciliation breach, sequence gap investigation.
 

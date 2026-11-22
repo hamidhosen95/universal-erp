@@ -34,6 +34,9 @@ DOORS: dict[str, str | None] = {
     "post_draft": "require_approval",
     # A journal that arrives already posted (the hole E38 closed): it may not skip the approval with the draft.
     "post_entry": "_assert_manual_post_clears_the_gate",
+    # Many journals in one transaction (epic E40): the same gate, judged before anything is written, with the policy
+    # read once for the batch and the refusal naming the voucher's index.
+    "post_batch": "_assert_manual_batch_clears_the_gate",
     # A reversal of something already on the ledger: gating it would let a wrong entry stand until a human approves
     # undoing a mistake, and the reversal moves no new obligation — it answers an entry that was already posted.
     "reverse_entry": None,

@@ -37,7 +37,7 @@ from app.platform.db import engine as engine_mod
 from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
 from app.finance import service as fin
-from app.finance.schemas import JournalEntryCreate, JournalLineIn
+from app.finance.schemas import JournalEntryBatchCreate, JournalEntryCreate, JournalLineIn
 from tools.load_ledger import ASSET_CODES, CURRENCY, LIABILITY_CODES
 
 
@@ -61,8 +61,14 @@ def _tenant(admin_url: str, slug: str) -> tuple[uuid.UUID, uuid.UUID, int]:
     return tenant_id, user_id, int(entries)
 
 
-def _worker(slug: str, postings: int, start_at: float, out: str) -> None:  # pragma: no cover - subprocess
-    """Post `postings` entries into one tenant, starting when the clock says so. Writes JSON to `out`."""
+def _worker(
+    slug: str, postings: int, batch: int, start_at: float, out: str
+) -> None:  # pragma: no cover - subprocess
+    """Post `postings` vouchers into one tenant, `batch` at a time, starting when the clock says so.
+
+    `postings` is counted in **vouchers**, not calls, so the two shapes are comparable: 100 vouchers one at a time and
+    100 vouchers in batches of 50 are the same work offered two ways.
+    """
     settings = get_settings()
     engine_mod.init_engines(settings)
     tenant_id, user_id, _ = _tenant(str(settings.database_admin_url), slug)
@@ -83,23 +89,33 @@ def _worker(slug: str, postings: int, start_at: float, out: str) -> None:  # pra
         description="throughput probe",
         lines=lines,
     )
-    # A warm-up posting outside the measured window: first-call plan caching, pool checkout, and the
-    # tenant's region read are one-off costs, not what a running ledger pays per entry.
-    fin.post_entry(tenant_id, cmd, actor=actor)
+    calls = postings // batch
+    batch_cmd = JournalEntryBatchCreate(entries=[cmd] * batch)
+
+    def send() -> None:
+        if batch == 1:
+            fin.post_entry(tenant_id, cmd, actor=actor)
+        else:
+            fin.post_batch(tenant_id, batch_cmd, actor=actor)
+
+    # A warm-up outside the measured window: first-call plan caching, pool checkout, and the tenant's region read are
+    # one-off costs, not what a running ledger pays per voucher.
+    send()
     while time.time() < start_at:
         pass
     started = time.perf_counter()
     samples: list[float] = []
-    for _ in range(postings):
+    for _ in range(calls):
         at = time.perf_counter()
-        fin.post_entry(tenant_id, cmd, actor=actor)
+        send()
         samples.append((time.perf_counter() - at) * 1000)
     elapsed = time.perf_counter() - started
     Path(out).write_text(
         json.dumps(
             {
                 "pid": os.getpid(),
-                "postings": postings,
+                "postings": calls * batch,
+                "batch": batch,
                 "seconds": elapsed,
                 "p50": statistics.median(samples),
                 "p95": sorted(samples)[max(0, int(0.95 * len(samples)) - 1)],
@@ -108,11 +124,11 @@ def _worker(slug: str, postings: int, start_at: float, out: str) -> None:  # pra
     )
 
 
-def _measure(slug: str, processes: int, postings: int, lead: float) -> dict[str, Any]:
+def _measure(slug: str, processes: int, postings: int, batch: int, lead: float) -> dict[str, Any]:
     start_at = time.time() + lead
     with tempfile.TemporaryDirectory() as tmp:
         outs = [os.path.join(tmp, f"w{i}.json") for i in range(processes)]
-        procs = [mp.Process(target=_worker, args=(slug, postings, start_at, out)) for out in outs]
+        procs = [mp.Process(target=_worker, args=(slug, postings, batch, start_at, out)) for out in outs]
         for proc in procs:
             proc.start()
         for proc in procs:
@@ -127,6 +143,7 @@ def _measure(slug: str, processes: int, postings: int, lead: float) -> dict[str,
     return {
         "slug": slug,
         "processes": processes,
+        "batch": batch,
         "postings": total,
         "aggregate": total / swept,
         "p50": statistics.median([r["p50"] for r in results]),
@@ -141,39 +158,53 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--postings", type=int, default=100, help="postings per writer")
     parser.add_argument("--lead", type=float, default=1.5, help="seconds to let workers warm up")
     parser.add_argument("--repeat", type=int, default=1, help="runs per cell; the table reports the median")
+    parser.add_argument(
+        "--batch",
+        nargs="+",
+        type=int,
+        default=[1],
+        help="vouchers per call: 1 is the single door, 10/50/200 are the batch door (epic E40)",
+    )
     args = parser.parse_args(argv)
 
     settings = get_settings()
     rows: list[dict[str, Any]] = []
     for slug in args.tenants:
         _, _, entries = _tenant(str(settings.database_admin_url), slug)
-        for processes in args.processes:
-            runs = [_measure(slug, processes, args.postings, args.lead) for _ in range(args.repeat)]
-            row = {
-                "slug": slug,
-                "processes": processes,
-                "entries": entries,
-                "postings": sum(r["postings"] for r in runs),
-                "aggregate": statistics.median([r["aggregate"] for r in runs]),
-                # The slowest run's tail: a p95 that flatters the worst window is not a p95.
-                "p50": statistics.median([r["p50"] for r in runs]),
-                "p95": max(r["p95"] for r in runs),
-            }
-            rows.append(row)
-            print(
-                f"  {slug}: {entries:,} entries, {processes} writer(s) -> "
-                f"{row['aggregate']:.0f} postings/s, p50 {row['p50']:.2f} ms"
-                + (f" (median of {args.repeat} runs)" if args.repeat > 1 else ""),
-                file=sys.stderr,
-                flush=True,
-            )
+        for batch in args.batch:
+            for processes in args.processes:
+                runs = [
+                    _measure(slug, processes, args.postings, batch, args.lead) for _ in range(args.repeat)
+                ]
+                row = {
+                    "slug": slug,
+                    "processes": processes,
+                    "batch": batch,
+                    "entries": entries,
+                    "postings": sum(r["postings"] for r in runs),
+                    "aggregate": statistics.median([r["aggregate"] for r in runs]),
+                    # The slowest run's tail: a p95 that flatters the worst window is not a p95.
+                    "p50": statistics.median([r["p50"] for r in runs]),
+                    "p95": max(r["p95"] for r in runs),
+                }
+                rows.append(row)
+                print(
+                    f"  {slug}: {entries:,} entries, {processes} writer(s), batch {batch} -> "
+                    f"{row['aggregate']:.0f} vouchers/s, p50 {row['p50']:.2f} ms"
+                    + (f" (median of {args.repeat} runs)" if args.repeat > 1 else ""),
+                    file=sys.stderr,
+                    flush=True,
+                )
 
-    print("| entries in the book | writer processes | postings/s | p50 (ms) | p95 (ms) |")
-    print("|---:|---:|---:|---:|---:|")
+    print(
+        "| entries in the book | writer processes | vouchers per call | vouchers/s | p50 per call (ms) "
+        "| ms per voucher | p95 per call (ms) |"
+    )
+    print("|---:|---:|---:|---:|---:|---:|---:|")
     for row in rows:
         print(
-            f"| {row['entries']:,} | {row['processes']} | {row['aggregate']:.0f} | "
-            f"{row['p50']:.2f} | {row['p95']:.2f} |"
+            f"| {row['entries']:,} | {row['processes']} | {row['batch']} | {row['aggregate']:.0f} | "
+            f"{row['p50']:.2f} | {row['p50'] / row['batch']:.2f} | {row['p95']:.2f} |"
         )
     print("\nRESULT: measured")
     return 0

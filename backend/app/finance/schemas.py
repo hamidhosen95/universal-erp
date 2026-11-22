@@ -150,6 +150,38 @@ class JournalEntryCreate(BaseModel):
         return lines
 
 
+#: The most vouchers one batch may carry (epic E40, ADR-0049). A bound, not a target: the batch is one transaction, so
+#: this is the size a client can retry after a timeout, and the size the tenant's counter row is held for.
+BATCH_LIMIT = 200
+
+
+class JournalEntryBatchCreate(BaseModel):
+    """Many vouchers, posted as one act: all of them land, or none does."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entries: Annotated[list[JournalEntryCreate], Field(min_length=1, max_length=BATCH_LIMIT)]
+
+
+class BatchVoucherRead(BaseModel):
+    """One voucher's receipt: what it is, and whether this call wrote it."""
+
+    id: uuid.UUID
+    entry_no: int
+    status: str
+    created: bool
+
+
+class JournalEntryBatchRead(BaseModel):
+    """The batch's receipt. `entries` is in the order the caller sent it, replays included."""
+
+    requested: int
+    created: int
+    first_entry_no: int | None
+    last_entry_no: int | None
+    entries: list[BatchVoucherRead]
+
+
 class JournalLineRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
