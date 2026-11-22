@@ -69,6 +69,8 @@ def test_reading_drift_names_the_roles_and_the_permissions(client: TestClient, a
             "role": "OWNER",
             "missing": ["finance.ledger.verify", "platform.notification.replay"],
             "unexpected": [],
+            "retired": [],
+            "unknown": [],
         }
     ]
     assert body["repaired"] is False

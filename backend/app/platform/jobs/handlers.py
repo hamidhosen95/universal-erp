@@ -210,19 +210,37 @@ def role_reconcile(tenant_id: uuid.UUID) -> dict[str, Any]:
         "roles_checked": report.roles_checked,
         "permissions_expected": report.permissions_expected,
         "missing_grants": report.missing_count,
+        "unexpected_grants": report.unexpected_count,
+        "retired_grants": report.retired_count,
+        "unknown_grants": report.unknown_count,
     }
     if report.consistent:
         return result
 
     result["gaps"] = [
-        {"role": gap.role_code, "missing": list(gap.missing), "unexpected": list(gap.unexpected)}
+        {
+            "role": gap.role_code,
+            "missing": list(gap.missing),
+            "unexpected": list(gap.unexpected),
+            "retired": list(gap.retired),
+            "unknown": list(gap.unknown),
+        }
         for gap in report.gaps
     ]
+    if report.missing_count:
+        raise HandlerFailure(
+            "ROLE-DRIFT",
+            f"{report.missing_count} catalogue permission(s) missing from this tenant's system roles: "
+            f"{report.describe()}. An upgraded installation keeps the grants it was provisioned with; repair is an "
+            "operator's act (POST /identity/roles/reconcile, identity.role.manage).",
+        ) from None
     raise HandlerFailure(
         "ROLE-DRIFT",
-        f"{report.missing_count} catalogue permission(s) missing from this tenant's system roles: "
-        f"{report.describe()}. An upgraded installation keeps the grants it was provisioned with; repair is an "
-        "operator's act (POST /identity/roles/reconcile, identity.role.manage).",
+        f"{report.unexpected_count} stale grant(s) on this tenant's roles: {report.describe()}. "
+        f"{report.retired_count} of them name a permission this installation retired, and only a person may remove "
+        "those (POST /identity/roles/revoke-grants, identity.role.manage); "
+        f"{report.unknown_count} name a code this build has never heard of, which usually belongs to a newer "
+        "release and is not removed on this build's word.",
     ) from None
 
 

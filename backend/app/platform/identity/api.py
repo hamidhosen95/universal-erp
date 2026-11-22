@@ -5,16 +5,17 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Request, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 
 from app.platform.api.deps import (
+    OperatorDep,
     PrincipalDep,
     SettingsDep,
     correlation_of,
     require_permission,
 )
 from app.platform.errors import AppError, ErrorCode
-from app.platform.identity import reconcile, service
+from app.platform.identity import reconcile, service, sweep
 from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
 from app.platform.identity.schemas import (
@@ -24,10 +25,17 @@ from app.platform.identity.schemas import (
     MeResponse,
     PermissionRead,
     RefreshRequest,
+    RevokeGrantsRequest,
+    RevokeGrantsResponse,
+    RevokedGrantRead,
     RoleAssign,
     RoleDriftRead,
+    RoleDriftSweepRead,
+    RoleDriftSweepRepairRead,
+    RoleDriftSweepRepairRequest,
     RoleGapRead,
     RoleRead,
+    TenantRoleDriftRead,
     TokenResponse,
     UserCreate,
     UserRead,
@@ -274,10 +282,139 @@ def _drift_response(report: reconcile.DriftReport, *, repaired: bool) -> RoleDri
         permissions_expected=report.permissions_expected,
         missing_grants=report.missing_count,
         gaps=[
-            RoleGapRead(role=gap.role_code, missing=list(gap.missing), unexpected=list(gap.unexpected))
+            RoleGapRead(
+                role=gap.role_code,
+                missing=list(gap.missing),
+                unexpected=list(gap.unexpected),
+                retired=list(gap.retired),
+                unknown=list(gap.unknown),
+            )
             for gap in report.gaps
         ],
         repaired=repaired,
+        unexpected_grants=report.unexpected_count,
+        retired_grants=report.retired_count,
+        unknown_grants=report.unknown_count,
+    )
+
+
+@router.post(
+    "/identity/roles/revoke-grants",
+    response_model=RevokeGrantsResponse,
+    summary="Remove named grants of retired permissions (human-only)",
+)
+def revoke_role_grants(
+    payload: RevokeGrantsRequest,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ROLE_MANAGE))],
+) -> RevokeGrantsResponse:
+    """D-113's answer: a grant of a **retired** permission leaves, and only because a person named it (ADR-0053).
+
+    Human-only by permission (`identity.role.manage`), audited one grant at a time with the person on the row, and
+    all-or-nothing: every named grant is checked before the first one is removed, so a request that names one
+    impossible grant removes nothing at all.
+
+    Two things are refused, on purpose. A **live** permission is not removed through this door — the catalogue still
+    grants it, and taking it away is a decision about what the role should hold, not about cleaning up after a
+    retirement. A code this build has **never heard of** may belong to a newer release, and an old build that deletes
+    it is a rolling-deploy outage.
+    """
+    assert principal.tenant_id is not None
+    revoked = reconcile.revoke_grants(
+        principal.tenant_id,
+        [(grant.role, grant.permission) for grant in payload.grants],
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    return RevokeGrantsResponse(
+        revoked=[RevokedGrantRead(role=item.role_code, permission=item.permission_code) for item in revoked],
+        revoked_count=len(revoked),
+    )
+
+
+# --------------------------------------------------------------- operator surface
+
+
+@router.get(
+    "/platform/role-drift",
+    response_model=RoleDriftSweepRead,
+    summary="Ask every tenant whether its system roles hold what the catalogue grants them",
+)
+def role_drift_sweep(
+    operator: OperatorDep,
+    limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> RoleDriftSweepRead:
+    """The installation's answer, tenant by tenant (epic E44, ADR-0053, closing D-114).
+
+    An **operator** door: the platform key, the same audience that provisions tenants and bootstraps their owners. A
+    tenant's security is the tenant's own, so no tenant can see another tenant's drift and the per-tenant nightly
+    `ROLE_RECONCILE` job is untouched. Each tenant is planned inside its own tenant context, so the numbers are the
+    tenant's own, and `tenants_checked` is in the answer because a sweep that examined nothing must not look like a
+    sweep that found nothing.
+    """
+    _ = operator
+    report = sweep.sweep(limit=limit, offset=offset)
+    return RoleDriftSweepRead(
+        consistent=report.consistent,
+        tenants_checked=report.tenants_checked,
+        tenants_consistent=report.tenants_consistent,
+        tenants_with_missing=report.tenants_with_missing,
+        tenants_with_unexpected=report.tenants_with_unexpected,
+        grants_missing=report.grants_missing,
+        grants_unexpected=report.grants_unexpected,
+        grants_retired=report.grants_retired,
+        grants_unknown=report.grants_unknown,
+        tenants=[
+            TenantRoleDriftRead(
+                tenant_id=row.tenant_id,
+                slug=row.slug,
+                status=row.status,
+                consistent=row.consistent,
+                roles_checked=row.roles_checked,
+                permissions_expected=row.permissions_expected,
+                missing_grants=row.missing_grants,
+                unexpected_grants=row.unexpected_grants,
+                retired_grants=row.retired_grants,
+                unknown_grants=row.unknown_grants,
+            )
+            for row in report.tenants
+        ],
+        failures=list(report.failures),
+    )
+
+
+@router.post(
+    "/platform/role-drift/reconcile",
+    response_model=RoleDriftSweepRepairRead,
+    summary="Grant the missing catalogue permissions across the named tenants (or all of them)",
+)
+def role_drift_sweep_repair(
+    payload: RoleDriftSweepRepairRequest,
+    request: Request,
+    operator: OperatorDep,
+) -> RoleDriftSweepRepairRead:
+    """The cross-tenant repair, in chunks, audited per tenant (epic E44, ADR-0053, closing D-114).
+
+    Only *missing* grants are added, only on system roles, and nothing is ever revoked: this door adds what the
+    catalogue says a role should hold and takes nothing away. Each tenant is granted in its own transaction, so a
+    failure at tenant 400 leaves the 399 before it granted, and every grant is audited with the operator on the row.
+    """
+    tenant_ids = payload.tenant_ids
+    if tenant_ids is None:
+        tenant_ids = [tenant_id for tenant_id, _slug, _status in sweep.installation_tenants()]
+    report = sweep.repair(
+        list(tenant_ids),
+        actor=operator,
+        chunk_size=payload.chunk_size,
+        correlation_id=correlation_of(request),
+    )
+    return RoleDriftSweepRepairRead(
+        tenants_checked=report.tenants_checked,
+        tenants_granted=report.tenants_granted,
+        grants_inserted=report.grants_inserted,
+        chunks=report.chunks,
+        failures=[f"{failure.tenant_id}: {failure.error}" for failure in report.failures],
     )
 
 
