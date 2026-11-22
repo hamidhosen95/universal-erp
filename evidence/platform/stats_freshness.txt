@@ -1,0 +1,438 @@
+# Planner statistics — raw output (epic E41, ADR-0050; closes D-110)
+# captured 2026-11-22T05:37:19Z · engine: postgres (PostgreSQL) 16.2
+# measured on this machine, not a target: a shared CI box and a laptop disagree by 2-3x
+
+The same drill-down (one account, one year), the same trial balance, on the same book, before and after the
+runbook step. `tools/run_stats_checks.sh` builds every database from scratch. Every sample opens its own
+connection and `plan_cache_mode = force_custom_plan` is set on the database, so the numbers measure the
+planner's knowledge of the book and not psycopg3's prepared statements (D-124).
+
+## 1. A book that has just been loaded
+
+# filling the book: 0 entries present, 600,000 to add, no ANALYZE
+
+generated 600000 entries / 1200000 lines in 50.3s
+projected them into 600 rollup rows (triggers were off; the rebuild is the runbook)
+**book:** 600,000 entries, 1,200,000 lines, tenant `stats-freshness`
+
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | no estimate | never | 600 | planned from |
+| `fin.journal_entry` | 600,000 | no estimate | never | 600,000 | **never analysed** |
+| `fin.journal_line` | 1,200,000 | no estimate | never | 1,200,000 | **never analysed** |
+
+the control would **FAIL** the run (STATS-MISSING): fin.journal_entry: 600,000 rows and the planner has never been told about it — it plans the table as if it held one row; fin.journal_line: 1,200,000 rows and the planner has never been told about it — it plans the table as if it held one row
+
+### before: the load ends, nothing analyses
+
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | no estimate | never | 600 | planned from |
+| `fin.journal_entry` | 600,000 | no estimate | never | 600,000 | **never analysed** |
+| `fin.journal_line` | 1,200,000 | no estimate | never | 1,200,000 | **never analysed** |
+
+the control would **FAIL** the run (STATS-MISSING): fin.journal_entry: 600,000 rows and the planner has never been told about it — it plans the table as if it held one row; fin.journal_line: 1,200,000 rows and the planner has never been told about it — it plans the table as if it held one row
+
+# plan_cache_mode = force_custom_plan; one connection per sample; 11 samples after one warm-up
+
+| path | samples | min ms | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|---:|---:|
+| account ledger (drill-down) | 11 | 1089.5 | 1132.3 | 1216.8 | 1216.8 |
+| trial balance | 11 | 2.6 | 2.8 | 3.6 | 3.6 |
+| drill-down returns | 2000 rows for account 1001, 2026-01-01..2026-11-22 | | | | |
+
+plan of `_LEDGER_SQL` (EXPLAIN ANALYZE, BUFFERS):
+
+```
+Limit  (cost=21.54..21.55 rows=1 width=210) (actual time=1142.178..1142.356 rows=2000 loops=1)
+  Buffers: shared hit=2206457
+  ->  Sort  (cost=21.54..21.55 rows=1 width=210) (actual time=1142.176..1142.243 rows=2000 loops=1)
+        Sort Key: e.entry_date, e.entry_no, l.line_no
+        Sort Method: top-N heapsort  Memory: 362kB
+        Buffers: shared hit=2206457
+        ->  Nested Loop Left Join  (cost=1.00..21.53 rows=1 width=210) (actual time=108.005..1138.654 rows=6000 loops=1)
+              Buffers: shared hit=2206448
+              ->  Nested Loop  (cost=0.85..21.35 rows=1 width=210) (actual time=107.985..1136.957 rows=6000 loops=1)
+                    Buffers: shared hit=2206448
+                    ->  Index Scan using entry_status_date_idx on journal_entry e  (cost=0.42..12.89 rows=1 width=140) (actual time=0.028..377.042 rows=550000 loops=1)
+                          Index Cond: ((tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid) AND (status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date >= '2026-01-01'::date) AND (entry_date <= '2026-11-22'::date))
+                          Buffers: shared hit=550448
+                    ->  Index Scan using line_account_entry_idx on journal_line l  (cost=0.43..8.45 rows=1 width=102) (actual time=0.001..0.001 rows=0 loops=550000)
+                          Index Cond: ((tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid) AND (account_id = '740369fa-b26a-4c22-ac69-7b5c3749f154'::uuid) AND (entry_id = e.id))
+                          Buffers: shared hit=1656000
+              ->  Index Scan using rd_project_pkey on rd_project p  (cost=0.15..0.17 rows=1 width=64) (actual time=0.000..0.000 rows=0 loops=6000)
+                    Index Cond: (id = l.rd_project_id)
+                    Filter: (tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid)
+Planning:
+  Buffers: shared hit=553
+Planning Time: 1.102 ms
+Execution Time: 1142.645 ms
+```
+
+### the runbook step
+
+# ANALYZE run on fin.journal_entry, fin.journal_line, fin.account_rollup — an operator's act, not the control's
+
+
+### after: the same book, analysed
+
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | 600 | 2026-11-22T05:38:35Z | 0 | planned from |
+| `fin.journal_entry` | 600,000 | 600,000 | 2026-11-22T05:38:35Z | 0 | planned from |
+| `fin.journal_line` | 1,200,000 | 1,200,000 | 2026-11-22T05:38:35Z | 0 | planned from |
+
+the control would **pass** the run: every table the reports read has statistics the planner can use
+
+# plan_cache_mode = force_custom_plan; one connection per sample; 11 samples after one warm-up
+
+| path | samples | min ms | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|---:|---:|
+| account ledger (drill-down) | 11 | 32.1 | 33.7 | 63.8 | 63.8 |
+| trial balance | 11 | 2.2 | 2.5 | 2.9 | 2.9 |
+| drill-down returns | 2000 rows for account 1001, 2026-01-01..2026-11-22 | | | | |
+
+plan of `_LEDGER_SQL` (EXPLAIN ANALYZE, BUFFERS):
+
+```
+Limit  (cost=23115.97..23345.97 rows=2000 width=149) (actual time=14.047..15.809 rows=2000 loops=1)
+  Buffers: shared hit=24092
+  ->  Gather Merge  (cost=23115.97..23487.42 rows=3230 width=149) (actual time=14.045..15.694 rows=2000 loops=1)
+        Workers Planned: 1
+        Workers Launched: 1
+        Buffers: shared hit=24092
+        ->  Sort  (cost=22115.96..22124.03 rows=3230 width=149) (actual time=12.143..12.201 rows=1256 loops=2)
+              Sort Key: e.entry_date, e.entry_no, l.line_no
+              Sort Method: quicksort  Memory: 548kB
+              Buffers: shared hit=24092
+              Worker 0:  Sort Method: quicksort  Memory: 442kB
+              ->  Hash Left Join  (cost=10.38..21927.69 rows=3230 width=149) (actual time=0.100..10.139 rows=3000 loops=2)
+                    Hash Cond: (l.rd_project_id = p.id)
+                    Buffers: shared hit=24069
+                    ->  Nested Loop  (cost=0.85..21909.68 rows=3230 width=149) (actual time=0.048..9.674 rows=3000 loops=2)
+                          Buffers: shared hit=24018
+                          ->  Parallel Index Scan using line_account_entry_idx on journal_line l  (cost=0.43..9508.11 rows=3521 width=102) (actual time=0.020..1.430 rows=3000 loops=2)
+                                Index Cond: ((tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid) AND (account_id = '740369fa-b26a-4c22-ac69-7b5c3749f154'::uuid))
+                                Buffers: shared hit=6015
+                          ->  Index Only Scan using entry_drill_idx on journal_entry e  (cost=0.42..3.52 rows=1 width=79) (actual time=0.002..0.002 rows=1 loops=6000)
+                                Index Cond: (id = l.entry_id)
+                                Filter: ((status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date >= '2026-01-01'::date) AND (entry_date <= '2026-11-22'::date) AND (tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid))
+                                Heap Fetches: 0
+                                Buffers: shared hit=18003
+                    ->  Hash  (cost=9.50..9.50 rows=2 width=64) (actual time=0.003..0.006 rows=0 loops=2)
+                          Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                          Buffers: shared hit=4
+                          ->  Bitmap Heap Scan on rd_project p  (cost=4.16..9.50 rows=2 width=64) (actual time=0.003..0.003 rows=0 loops=2)
+                                Recheck Cond: (tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid)
+                                Buffers: shared hit=4
+                                ->  Bitmap Index Scan on rd_project_code_uniq  (cost=0.00..4.16 rows=2 width=0) (actual time=0.002..0.002 rows=0 loops=2)
+                                      Index Cond: (tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid)
+                                      Buffers: shared hit=4
+Planning:
+  Buffers: shared hit=573 read=13
+Planning Time: 1.331 ms
+Execution Time: 16.122 ms
+```
+
+## 2. A book that was restored from a backup
+
+`pg_dump` does not carry statistics. The dump above was taken from the **analysed** book, so everything the
+restore could have inherited, it did inherit — except the one thing the reports are planned from.
+
+### before: the restore completes, nothing analyses
+
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | 600 | never | 600 | planned from |
+| `fin.journal_entry` | 600,000 | 600,000 | never | 600,000 | **never analysed** |
+| `fin.journal_line` | 1,200,000 | 1,200,000 | never | 1,200,000 | **never analysed** |
+
+the control would **FAIL** the run (STATS-MISSING): fin.journal_entry: 600,000 rows and the planner has never been told about it — it plans the table as if it held one row; fin.journal_line: 1,200,000 rows and the planner has never been told about it — it plans the table as if it held one row
+
+# plan_cache_mode = force_custom_plan; one connection per sample; 11 samples after one warm-up
+
+| path | samples | min ms | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|---:|---:|
+| account ledger (drill-down) | 11 | 1201.6 | 1245.3 | 1363.2 | 1363.2 |
+| trial balance | 11 | 19.4 | 20.2 | 22.6 | 22.6 |
+| drill-down returns | 2000 rows for account 1001, 2026-01-01..2026-11-22 | | | | |
+
+plan of `_LEDGER_SQL` (EXPLAIN ANALYZE, BUFFERS):
+
+```
+Limit  (cost=23.13..23.13 rows=1 width=304) (actual time=1373.185..1373.365 rows=2000 loops=1)
+  Buffers: shared hit=2756500
+  ->  Sort  (cost=23.13..23.13 rows=1 width=304) (actual time=1373.184..1373.252 rows=2000 loops=1)
+        Sort Key: e.entry_date, e.entry_no, l.line_no
+        Sort Method: top-N heapsort  Memory: 362kB
+        Buffers: shared hit=2756500
+        ->  Nested Loop Left Join  (cost=1.12..23.12 rows=1 width=304) (actual time=122.820..1369.370 rows=6000 loops=1)
+              Buffers: shared hit=2756491
+              ->  Nested Loop  (cost=0.98..21.47 rows=1 width=304) (actual time=122.798..1367.457 rows=6000 loops=1)
+                    Buffers: shared hit=2756491
+                    ->  Index Scan using entry_status_date_idx on journal_entry e  (cost=0.42..12.89 rows=1 width=140) (actual time=0.031..475.824 rows=550000 loops=1)
+                          Index Cond: ((tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid) AND (status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date >= '2026-01-01'::date) AND (entry_date <= '2026-11-22'::date))
+                          Buffers: shared hit=550491
+                    ->  Index Scan using line_account_entry_idx on journal_line l  (cost=0.55..8.57 rows=1 width=196) (actual time=0.001..0.001 rows=0 loops=550000)
+                          Index Cond: ((tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid) AND (account_id = '740369fa-b26a-4c22-ac69-7b5c3749f154'::uuid) AND (entry_id = e.id))
+                          Buffers: shared hit=2206000
+              ->  Index Scan using rd_project_pkey on rd_project p  (cost=0.15..1.63 rows=1 width=64) (actual time=0.000..0.000 rows=0 loops=6000)
+                    Index Cond: (id = l.rd_project_id)
+                    Filter: (tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid)
+Planning:
+  Buffers: shared hit=539 read=13
+Planning Time: 1.149 ms
+Execution Time: 1373.658 ms
+```
+
+### the runbook step
+
+# ANALYZE run on fin.journal_entry, fin.journal_line, fin.account_rollup — an operator's act, not the control's
+
+
+### after: the same book, analysed
+
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | 600 | 2026-11-22T05:39:21Z | 0 | planned from |
+| `fin.journal_entry` | 600,000 | 600,000 | 2026-11-22T05:39:21Z | 0 | planned from |
+| `fin.journal_line` | 1,200,000 | 1,200,000 | 2026-11-22T05:39:21Z | 0 | planned from |
+
+the control would **pass** the run: every table the reports read has statistics the planner can use
+
+# plan_cache_mode = force_custom_plan; one connection per sample; 11 samples after one warm-up
+
+| path | samples | min ms | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|---:|---:|
+| account ledger (drill-down) | 11 | 39.4 | 41.6 | 91.2 | 91.2 |
+| trial balance | 11 | 2.6 | 2.8 | 3.1 | 3.1 |
+| drill-down returns | 2000 rows for account 1001, 2026-01-01..2026-11-22 | | | | |
+
+plan of `_LEDGER_SQL` (EXPLAIN ANALYZE, BUFFERS):
+
+```
+Limit  (cost=27241.26..27474.61 rows=2000 width=149) (actual time=23.629..26.021 rows=2000 loops=1)
+  Buffers: shared hit=24255
+  ->  Gather Merge  (cost=27241.26..27774.23 rows=4568 width=149) (actual time=23.628..25.905 rows=2000 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=24255
+        ->  Sort  (cost=26241.24..26246.95 rows=2284 width=149) (actual time=16.055..16.107 rows=902 loops=3)
+              Sort Key: e.entry_date, e.entry_no, l.line_no
+              Sort Method: quicksort  Memory: 410kB
+              Buffers: shared hit=24255
+              Worker 0:  Sort Method: quicksort  Memory: 130kB
+              Worker 1:  Sort Method: quicksort  Memory: 475kB
+              ->  Hash Left Join  (cost=95.76..26113.82 rows=2284 width=149) (actual time=0.237..14.260 rows=2000 loops=3)
+                    Hash Cond: (l.rd_project_id = p.id)
+                    Buffers: shared hit=24209
+                    ->  Nested Loop  (cost=86.23..26098.30 rows=2284 width=149) (actual time=0.164..13.843 rows=2000 loops=3)
+                          Buffers: shared hit=24109
+                          ->  Parallel Bitmap Heap Scan on journal_line l  (cost=85.80..12900.98 rows=2495 width=102) (actual time=0.131..0.425 rows=2000 loops=3)
+                                Recheck Cond: ((tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid) AND (account_id = '740369fa-b26a-4c22-ac69-7b5c3749f154'::uuid))
+                                Heap Blocks: exact=39
+                                Buffers: shared hit=107
+                                ->  Bitmap Index Scan on line_account_idx  (cost=0.00..84.31 rows=5988 width=0) (actual time=0.313..0.314 rows=6000 loops=1)
+                                      Index Cond: ((tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid) AND (account_id = '740369fa-b26a-4c22-ac69-7b5c3749f154'::uuid))
+                                      Buffers: shared hit=8
+                          ->  Index Scan using journal_entry_pkey on journal_entry e  (cost=0.42..5.29 rows=1 width=79) (actual time=0.006..0.006 rows=1 loops=6000)
+                                Index Cond: (id = l.entry_id)
+                                Filter: ((status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date >= '2026-01-01'::date) AND (entry_date <= '2026-11-22'::date) AND (tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid))
+                                Buffers: shared hit=24002
+                    ->  Hash  (cost=9.50..9.50 rows=2 width=64) (actual time=0.013..0.015 rows=0 loops=3)
+                          Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                          Buffers: shared hit=6
+                          ->  Bitmap Heap Scan on rd_project p  (cost=4.16..9.50 rows=2 width=64) (actual time=0.013..0.014 rows=0 loops=3)
+                                Recheck Cond: (tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid)
+                                Buffers: shared hit=6
+                                ->  Bitmap Index Scan on rd_project_code_uniq  (cost=0.00..4.16 rows=2 width=0) (actual time=0.012..0.012 rows=0 loops=3)
+                                      Index Cond: (tenant_id = '01a201c2-4e96-79ad-bdc9-d309108bb968'::uuid)
+                                      Buffers: shared hit=6
+Planning:
+  Buffers: shared hit=585 read=14
+Planning Time: 1.317 ms
+Execution Time: 26.336 ms
+```
+
+## 3. A book whose statistics describe a tenth of it
+
+The state D-110 described as "stale": a book that has grown tenfold since the last `ANALYZE`. Built here
+rather than argued about — 60,000 entries analysed, then 540,000 more loaded on top with no `ANALYZE`.
+
+# filling the book: 0 entries present, 60,000 to add, no ANALYZE
+
+generated 60000 entries / 120000 lines in 5.8s
+projected them into 600 rollup rows (triggers were off; the rebuild is the runbook)
+**book:** 60,000 entries, 120,000 lines, tenant `stats-freshness`
+
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | no estimate | never | 600 | planned from |
+| `fin.journal_entry` | 60,000 | no estimate | never | 60,000 | **never analysed** |
+| `fin.journal_line` | 120,000 | no estimate | never | 120,000 | **never analysed** |
+
+the control would **FAIL** the run (STATS-MISSING): fin.journal_entry: 60,000 rows and the planner has never been told about it — it plans the table as if it held one row; fin.journal_line: 120,000 rows and the planner has never been told about it — it plans the table as if it held one row
+# ANALYZE run on fin.journal_entry, fin.journal_line, fin.account_rollup — an operator's act, not the control's
+
+# filling the book: 60,000 entries present, 540,000 to add, no ANALYZE
+
+generated 540000 entries / 1080000 lines in 43.5s
+projected them into 600 rollup rows (triggers were off; the rebuild is the runbook)
+**book:** 600,000 entries, 1,200,000 lines, tenant `stats-freshness`
+
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | 600 | 2026-11-22T05:39:35Z | 1,200 | behind |
+| `fin.journal_entry` | 600,000 | 60,000 | 2026-11-22T05:39:35Z | 540,000 | behind |
+| `fin.journal_line` | 1,200,000 | 120,000 | 2026-11-22T05:39:35Z | 1,080,000 | behind |
+
+the control would **pass** the run: every table the reports read has statistics the planner can use
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | 600 | 2026-11-22T05:39:35Z | 1,200 | behind |
+| `fin.journal_entry` | 600,000 | 60,000 | 2026-11-22T05:39:35Z | 540,000 | behind |
+| `fin.journal_line` | 1,200,000 | 120,000 | 2026-11-22T05:39:35Z | 1,080,000 | behind |
+
+the control would **pass** the run: every table the reports read has statistics the planner can use
+
+# plan_cache_mode = force_custom_plan; one connection per sample; 11 samples after one warm-up
+
+| path | samples | min ms | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|---:|---:|
+| account ledger (drill-down) | 11 | 99.8 | 107.3 | 211.1 | 211.1 |
+| trial balance | 11 | 2.3 | 2.4 | 3.4 | 3.4 |
+| drill-down returns | 2000 rows for account 1001, 2026-01-01..2026-11-22 | | | | |
+
+plan of `_LEDGER_SQL` (EXPLAIN ANALYZE, BUFFERS):
+
+```
+Limit  (cost=30544.92..30778.27 rows=2000 width=148) (actual time=104.007..106.258 rows=2000 loops=1)
+  Buffers: shared hit=7698 read=12301 written=89
+  ->  Gather Merge  (cost=30544.92..31077.66 rows=4566 width=148) (actual time=104.006..106.137 rows=2000 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=7698 read=12301 written=89
+        ->  Sort  (cost=29544.90..29550.61 rows=2283 width=148) (actual time=98.892..98.942 rows=968 loops=3)
+              Sort Key: e.entry_date, e.entry_no, l.line_no
+              Sort Method: quicksort  Memory: 250kB
+              Buffers: shared hit=7698 read=12301 written=89
+              Worker 0:  Sort Method: quicksort  Memory: 247kB
+              Worker 1:  Sort Method: quicksort  Memory: 494kB
+              ->  Hash Left Join  (cost=9552.73..29417.55 rows=2283 width=148) (actual time=7.243..91.185 rows=2000 loops=3)
+                    Hash Cond: (l.rd_project_id = p.id)
+                    Buffers: shared hit=7652 read=12301 written=89
+                    ->  Parallel Hash Join  (cost=9543.20..29402.02 rows=2283 width=148) (actual time=7.213..90.791 rows=2000 loops=3)
+                          Hash Cond: (e.id = l.entry_id)
+                          Buffers: shared hit=7646 read=12301 written=89
+                          ->  Parallel Seq Scan on journal_entry e  (cost=0.00..18957.29 rows=236828 width=78) (actual time=0.052..62.359 rows=183333 loops=3)
+                                Filter: ((status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date >= '2026-01-01'::date) AND (entry_date <= '2026-11-22'::date) AND (tenant_id = '01a201c4-376c-7af7-b7dc-002ccd10f4ba'::uuid))
+                                Rows Removed by Filter: 16667
+                                Buffers: shared hit=1488 read=12301 written=89
+                          ->  Parallel Hash  (cost=9499.25..9499.25 rows=3516 width=102) (actual time=4.305..4.306 rows=2000 loops=3)
+                                Buckets: 8192  Batches: 1  Memory Usage: 640kB
+                                Buffers: shared hit=6064
+                                ->  Parallel Index Scan using line_account_entry_idx on journal_line l  (cost=0.43..9499.25 rows=3516 width=102) (actual time=0.023..5.465 rows=3000 loops=2)
+                                      Index Cond: ((tenant_id = '01a201c4-376c-7af7-b7dc-002ccd10f4ba'::uuid) AND (account_id = '2888f13f-70f6-4c68-b985-e07e4155b21a'::uuid))
+                                      Buffers: shared hit=6064
+                    ->  Hash  (cost=9.50..9.50 rows=2 width=64) (actual time=0.009..0.010 rows=0 loops=3)
+                          Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                          Buffers: shared hit=6
+                          ->  Bitmap Heap Scan on rd_project p  (cost=4.16..9.50 rows=2 width=64) (actual time=0.008..0.009 rows=0 loops=3)
+                                Recheck Cond: (tenant_id = '01a201c4-376c-7af7-b7dc-002ccd10f4ba'::uuid)
+                                Buffers: shared hit=6
+                                ->  Bitmap Index Scan on rd_project_code_uniq  (cost=0.00..4.16 rows=2 width=0) (actual time=0.007..0.007 rows=0 loops=3)
+                                      Index Cond: (tenant_id = '01a201c4-376c-7af7-b7dc-002ccd10f4ba'::uuid)
+                                      Buffers: shared hit=6
+Planning:
+  Buffers: shared hit=586
+Planning Time: 1.197 ms
+Execution Time: 106.577 ms
+```
+
+### the runbook step, for completeness
+
+# ANALYZE run on fin.journal_entry, fin.journal_line, fin.account_rollup — an operator's act, not the control's
+
+
+| table | rows the collector counts | rows the planner estimates | last analysed | modifications since | verdict |
+|---|---:|---:|---|---:|---|
+| `fin.account_rollup` | 600 | 600 | 2026-11-22T05:40:28Z | 0 | planned from |
+| `fin.journal_entry` | 600,000 | 600,000 | 2026-11-22T05:40:28Z | 0 | planned from |
+| `fin.journal_line` | 1,200,000 | 1,200,000 | 2026-11-22T05:40:28Z | 0 | planned from |
+
+the control would **pass** the run: every table the reports read has statistics the planner can use
+
+# plan_cache_mode = force_custom_plan; one connection per sample; 11 samples after one warm-up
+
+| path | samples | min ms | p50 ms | p95 ms | max ms |
+|---|---:|---:|---:|---:|---:|
+| account ledger (drill-down) | 11 | 100.4 | 103.8 | 135.1 | 135.1 |
+| trial balance | 11 | 2.4 | 2.6 | 3.9 | 3.9 |
+| drill-down returns | 2000 rows for account 1001, 2026-01-01..2026-11-22 | | | | |
+
+plan of `_LEDGER_SQL` (EXPLAIN ANALYZE, BUFFERS):
+
+```
+Limit  (cost=30327.33..30560.68 rows=2000 width=149) (actual time=106.776..109.164 rows=2000 loops=1)
+  Buffers: shared hit=9074 read=10925
+  ->  Gather Merge  (cost=30327.33..30858.90 rows=4556 width=149) (actual time=106.774..109.048 rows=2000 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=9074 read=10925
+        ->  Sort  (cost=29327.31..29333.00 rows=2278 width=149) (actual time=101.602..101.649 rows=970 loops=3)
+              Sort Key: e.entry_date, e.entry_no, l.line_no
+              Sort Method: quicksort  Memory: 227kB
+              Buffers: shared hit=9074 read=10925
+              Worker 0:  Sort Method: quicksort  Memory: 424kB
+              Worker 1:  Sort Method: quicksort  Memory: 388kB
+              ->  Hash Left Join  (cost=9532.59..29200.27 rows=2278 width=149) (actual time=6.630..97.311 rows=2000 loops=3)
+                    Hash Cond: (l.rd_project_id = p.id)
+                    Buffers: shared hit=9028 read=10925
+                    ->  Parallel Hash Join  (cost=9523.06..29184.76 rows=2278 width=149) (actual time=6.589..96.852 rows=2000 loops=3)
+                          Hash Cond: (e.id = l.entry_id)
+                          Buffers: shared hit=9022 read=10925
+                          ->  Parallel Seq Scan on journal_entry e  (cost=0.00..18789.00 rows=229175 width=79) (actual time=0.027..61.279 rows=183333 loops=3)
+                                Filter: ((status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date >= '2026-01-01'::date) AND (entry_date <= '2026-11-22'::date) AND (tenant_id = '01a201c4-376c-7af7-b7dc-002ccd10f4ba'::uuid))
+                                Rows Removed by Filter: 16667
+                                Buffers: shared hit=2864 read=10925
+                          ->  Parallel Hash  (cost=9479.21..9479.21 rows=3508 width=102) (actual time=4.227..4.228 rows=2000 loops=3)
+                                Buckets: 8192  Batches: 1  Memory Usage: 672kB
+                                Buffers: shared hit=6064
+                                ->  Parallel Index Scan using line_account_entry_idx on journal_line l  (cost=0.43..9479.21 rows=3508 width=102) (actual time=0.022..5.438 rows=3000 loops=2)
+                                      Index Cond: ((tenant_id = '01a201c4-376c-7af7-b7dc-002ccd10f4ba'::uuid) AND (account_id = '2888f13f-70f6-4c68-b985-e07e4155b21a'::uuid))
+                                      Buffers: shared hit=6064
+                    ->  Hash  (cost=9.50..9.50 rows=2 width=64) (actual time=0.017..0.018 rows=0 loops=3)
+                          Buckets: 1024  Batches: 1  Memory Usage: 8kB
+                          Buffers: shared hit=6
+                          ->  Bitmap Heap Scan on rd_project p  (cost=4.16..9.50 rows=2 width=64) (actual time=0.017..0.017 rows=0 loops=3)
+                                Recheck Cond: (tenant_id = '01a201c4-376c-7af7-b7dc-002ccd10f4ba'::uuid)
+                                Buffers: shared hit=6
+                                ->  Bitmap Index Scan on rd_project_code_uniq  (cost=0.00..4.16 rows=2 width=0) (actual time=0.015..0.016 rows=0 loops=3)
+                                      Index Cond: (tenant_id = '01a201c4-376c-7af7-b7dc-002ccd10f4ba'::uuid)
+                                      Buffers: shared hit=6
+Planning:
+  Buffers: shared hit=586
+Planning Time: 1.383 ms
+Execution Time: 109.490 ms
+```
+
+## 4. What this settles
+
+* **The direction is not in doubt, and the mechanism is not the one the record guessed at.** With no statistics
+  the planner believes `fin.journal_entry` holds one row, so it drives the join from the entries rather than
+  from the account's lines — 550,000 index probes for a 2,000-row page — and the drill-down costs 30-35x the
+  analysed one (sections 1 and 2). It is not a hash join over the book.
+* **Absent statistics are the defect; old statistics are not.** Section 3's book has statistics describing a
+  tenth of it, and it is no slower than the same book analysed: the planner does not need the count to be right,
+  it needs to have one. That is why the control fails on "never analysed" and only reports "behind".
+* **Two analysed books can disagree by several times** — compare section 1 against section 3 after their
+  `ANALYZE`, same shape, same box, both analysed: the planner has more than one acceptable plan and picks
+  between them on data layout. Quote a range and this protocol, or the number is a coincidence.
+* **The trial balance does not move.** It reads `fin.account_rollup`, one row per account per day, so the
+  book's statistics do not decide its plan. The drill-down is the path that reads the book.
+* **What this file deliberately does not measure: D-124.** On a reused connection psycopg3 prepares
+  `_LEDGER_SQL` after five executions, PostgreSQL plans it generically, and the drill-down costs ~620 ms
+  instead of ~28 ms. Each sample here opens its own connection and `plan_cache_mode = force_custom_plan` is
+  set on the database, which is why these numbers are about statistics. D-124 is filed separately.
+* **The control reports and the runbook repairs.** `LEDGER_STATS_CHECK` fails the run and names the tables;
+  `ANALYZE` is what fixes it, run by an operator (`DEPLOYMENT.md`).

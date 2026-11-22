@@ -212,13 +212,19 @@ def _superuser(engine: Engine) -> bool:
         return bool(conn.execute(text("SELECT current_setting('is_superuser') = 'on'")).scalar())
 
 
-def generate(bulk_dsn: str, app: Engine, *, entries: int, slug: str = SLUG) -> tuple[uuid.UUID, int]:
+def generate(
+    bulk_dsn: str, app: Engine, *, entries: int, slug: str = SLUG, analyze: bool = True
+) -> tuple[uuid.UUID, int]:
     """Write `entries` balanced POSTED journals (two lines each) as fast as the database will take them.
 
     Two roads, and which one is taken is stated rather than assumed. With a superuser load connection the rows go in
     with the entry guards off — the volume is data at rest, and the guards were proved in E04–E12. Without one (a
     deployment where the instrument is run by an ordinary role) the volume is **posted through the engine**, one entry
     at a time: slower, entirely legitimate, and honest about which question it is answering.
+
+    `analyze=False` leaves the planner's statistics describing the book *before* this load — which is the state a bulk
+    import leaves a real ledger in, and the state E41 (ADR-0050) measures. It is off only for that measurement: a load
+    that ships without statistics is a load that ships with somebody else's query plans.
     """
     tenant_id, accounts, person = _tenant(app, keep=True, slug=slug)
     if not _superuser(_engine(bulk_dsn)):
@@ -310,9 +316,10 @@ def generate(bulk_dsn: str, app: Engine, *, entries: int, slug: str = SLUG) -> t
         rebuilt = conn.execute(
             text("SELECT fin.rebuild_account_rollup(:t)"), {"t": str(tenant_id)}
         ).scalar_one()
-        conn.execute(text("ANALYZE fin.journal_entry"))
-        conn.execute(text("ANALYZE fin.journal_line"))
-        conn.execute(text("ANALYZE fin.account_rollup"))
+        if analyze:
+            conn.execute(text("ANALYZE fin.journal_entry"))
+            conn.execute(text("ANALYZE fin.journal_line"))
+            conn.execute(text("ANALYZE fin.account_rollup"))
     if entries:
         _print(f"generated {entries} entries / {entries * 2} lines in {elapsed:.1f}s")
     _print(f"projected them into {rebuilt:,} rollup rows (triggers were off; the rebuild is the runbook)")

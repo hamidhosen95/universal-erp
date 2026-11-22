@@ -174,14 +174,42 @@ recovers from a failed write answering 200 with the write gone. So a request cos
 test now enforces (`tests/integration/test_request_budget.py`: four statements and two transactions per authenticated
 read, and `set_config == commits`) — and if a route needs to be cheaper, the answer is one query, not one transaction.
 
-**After a bulk load, analyse.** The drill-down's plan depends on the planner's statistics being fresh (D-110). With
-`fin.journal_entry` un-analysed — exactly the state of a book that has just been loaded — the same query plans as a
-hash join over every entry the tenant owns and costs **95–105 ms**; analysed, it plans as an index-only nested loop at
-**17–26 ms**. Autovacuum will get there eventually; month-end reports do not wait for eventually, so a load that adds
-more than a few percent to `fin.journal_entry` or `fin.journal_line` ends with:
+**After a bulk load or a restore, analyse.** The drill-down is planned from the planner's statistics, and a book
+that has *no* statistics is planned as if `fin.journal_entry` held **one row** (D-110, closed by E41 — ADR-0050). The
+planner then drives the join from the entries rather than from the account's lines and probes `fin.journal_line` once
+per entry: on 600,000 entries / 1,200,000 lines the same drill-down took **1,132 ms against 33.7 ms** on the same book
+once analysed, with 550,000 index probes for a 2,000-row page
+(`evidence/platform/stats_freshness.txt`, reproduced by `./tools/run_stats_checks.sh`).
+
+Two things the earlier version of this paragraph got wrong, both measured:
+
+* **It is not "stale", it is absent.** Statistics describing a **tenth** of the book cost nothing (107 ms against
+  104 ms): the planner does not need the count to be right, it needs to have one. Do not rebuild statistics because
+  they look old; rebuild them because there are none.
+* **A restore is the likelier way to arrive here than a load.** `pg_dump` does not carry statistics, so a `pg_restore`
+  starts with none even though the source was analysed — measured at **1,245 ms against 41.6 ms** on the restored
+  copy, the same book. A restored book used for reporting is exactly the book nobody re-analyses.
+
+Autovacuum gets there eventually (50 s after a 100,000-entry load on an idle box, longer under load, and never where
+`autovacuum_enabled` is off — the dump carries that reloption with it). Month-end reports do not wait for eventually,
+so a load that adds more than a few percent to `fin.journal_entry` or `fin.journal_line`, and **every restore before
+anybody reads a report from it**, ends with:
 
 ```bash
 psql -c "ANALYZE fin.journal_entry; ANALYZE fin.journal_line; ANALYZE fin.account_rollup;"
+```
+
+**The control that notices.** `LEDGER_STATS_CHECK` (the sixth job action, E41) asks the same question nightly and
+**fails the run** when a table the reports read holds more than 10,000 rows and the planner has never been told about
+it: the run's `error_code` is `STATS-MISSING`, its detail names each table and its row count, and a healthy run's
+detail says which tables were examined. It **never repairs** — the `psql` line above is the repair, and it needs a role
+that owns the tables. A transient absence (a load that finished a minute ago) is retried by the job's own attempts and
+clears itself; a persistent one goes to the dead letter. Declare it beside the other controls:
+
+```bash
+curl -sX POST "$API/api/v1/platform/jobs" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"code":"nightly.stats","name":"Nightly statistics check","action":"LEDGER_STATS_CHECK",
+       "schedule_kind":"CRON","cron":"45 2 * * *"}'
 ```
 
 **The drill-down's index on a large book.** Migration `0023` creates `fin.entry_drill_idx` with a plain `CREATE INDEX`

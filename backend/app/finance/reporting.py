@@ -69,6 +69,7 @@ from app.finance.schemas import (
 )
 from app.platform.audit import service as audit
 from app.platform.clock import tenant_business_date
+from app.platform.db.statistics import TableStatistics, table_statistics
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
@@ -1182,6 +1183,25 @@ def verify_projection(tenant_id: uuid.UUID, *, as_of: datetime.date | None = Non
         drift=drift[:ROLLUP_DRIFT_LIMIT],
         drift_truncated=len(drift) > ROLLUP_DRIFT_LIMIT,
     )
+
+
+# ------------------------------------------------------- what the planner knows (E41, ADR-0050)
+#: The three tables every finance report reads. `fin.journal_entry` and `fin.journal_line` are the book; the
+#: statements and the drill-down's totals read `fin.account_rollup`. If the planner has no statistics for these, it
+#: plans the drill-down as if the book held one entry, and E41 measured that at 1,132 ms against 33.7 ms.
+BOOK_TABLES = ("fin.journal_entry", "fin.journal_line", "fin.account_rollup")
+
+
+def book_statistics(tenant_id: uuid.UUID) -> list[TableStatistics]:
+    """What the planner knows about the tables the reports read (epic E41, ADR-0050).
+
+    Read inside the tenant's transaction like every other service read, although the answer is a property of the
+    database rather than of the tenant: `pg_stats` is not row-level-secured, and every tenant of an installation
+    shares these three tables. A control that reports "the book cannot be planned" therefore reports the same thing
+    to every tenant that asks, which is honest — the degradation is not one tenant's.
+    """
+    with tenant_session(tenant_id) as session:
+        return table_statistics(session, BOOK_TABLES)
 
 
 # --------------------------------------------------------------------- drill-down (E04c)
