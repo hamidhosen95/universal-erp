@@ -327,6 +327,75 @@ def main(argv: Sequence[str] | None = None) -> int:
         conn.commit()
         _print(f"   run again: {second.grants_inserted} grant(s) in {second.batches} batch(es) — idempotent")
 
+    # ------------------------------------------------------------------ 5. the upgrade path
+    _print()
+    _print("## 5. D-115 (follow-up) — the upgrade path, appended")
+    import importlib
+
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    migration = importlib.import_module("migrations.versions.0027_role_backfill_chunked")
+    with engine.connect() as conn:
+        removed = _forget_the_upgrade(conn, tenant_id)
+        _print(f"   made it an older installation again: deleted {removed} grant(s)")
+    for label in ("first run", "run again"):
+        with engine.connect() as conn:
+            context = MigrationContext.configure(conn)
+            with Operations.context(context):
+                migration.upgrade()
+            conn.commit()
+        _print(f"   {label}: revision 0027 (the appended chunked backfill)")
+
+    # ------------------------------------------------------------------ 6. a withdrawn permission
+    _print()
+    _print("## 6. D-113 (follow-up) — a withdrawn permission is expected of nobody")
+    # A permission the drift read does not itself need: withdrawing the reader's own permission would answer
+    # the question with a 403, which is true and not what this run is about.
+    withdrawn = "finance.entry.post"
+    with engine.connect() as conn:
+        _install_permission(conn, withdrawn, retired=True)
+        _print(f"   withdrew {withdrawn} (the installation's word) — this build still lists the code")
+    with httpx.Client(base_url=args.base_url, headers=tenant_headers, timeout=30.0) as client:
+        response = client.get("/api/v1/identity/roles/drift")
+        body = dict(response.json())
+        _print(f"   GET /api/v1/identity/roles/drift  —  HTTP {response.status_code}")
+        for line in _describe_drift(body).splitlines():
+            _print(f"     {line}")
+        _print(
+            f"     the grants still held of {withdrawn} are stale, and are reported as retired: the database's"
+        )
+        _print("     word about a withdrawal is the last word, whatever the running build lists")
+    with engine.connect() as conn:
+        conn.execute(
+            text("DELETE FROM platform.role_permission WHERE tenant_id = :t AND permission_code = :code"),
+            {"t": str(tenant_id), "code": withdrawn},
+        )
+        conn.commit()
+        _print(f"   removed this tenant's grants of {withdrawn}")
+    with httpx.Client(base_url=args.base_url, headers=tenant_headers, timeout=30.0) as client:
+        response = client.get("/api/v1/identity/roles/drift")
+        body = dict(response.json())
+        _print(f"   GET /api/v1/identity/roles/drift  —  HTTP {response.status_code}")
+        for line in _describe_drift(body).splitlines():
+            _print(f"     {line}")
+        _print(
+            f"     {withdrawn} is in nobody's missing list: a withdrawn permission is expected of nobody, "
+            "and the database refuses to grant it again"
+        )
+    with engine.connect() as conn:
+        outcome = backfill.grant_missing_on_connection(conn, batch_size=2)
+        conn.commit()
+        _print(
+            f"   the chunked backfill: {outcome.grants_inserted} grant(s) added, "
+            f"{outcome.skipped} withdrawn grant(s) skipped — it never asks for what was withdrawn"
+        )
+    with engine.connect() as conn:
+        _install_permission(conn, withdrawn, retired=False)
+        restored = backfill.grant_missing_on_connection(conn, batch_size=2)
+        conn.commit()
+        _print(f"   un-withdrawn and backfilled again: {restored.grants_inserted} grant(s) restored")
+
     _print()
     _print(
         "# D-113: closed — a retired permission's grant is reported as retired, and only a person may remove it, by"
@@ -334,7 +403,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     _print(
         "# name, with their name on the audit row. D-114: closed — one sweep answers for the installation."
     )
-    _print("# D-115: closed — the backfill is chunked, idempotent and resumable.")
+    _print(
+        "# D-115: closed — the backfill is chunked, idempotent and resumable, and the upgrade path itself is"
+    )
+    _print("# chunked: revision 0027 runs it, appended, because a merged migration is never amended.")
     engine.dispose()
     return 0
 

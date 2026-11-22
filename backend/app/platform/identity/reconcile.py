@@ -124,26 +124,60 @@ def _expected() -> dict[str, set[str]]:
     }
 
 
-def _roles(session: Session, tenant_id: uuid.UUID) -> dict[str, tuple[uuid.UUID, bool, set[str]]]:
+@dataclass(frozen=True)
+class _RoleState:
+    """One role in the tenant: what it holds, and which of its grants this installation withdrew.
+
+    `retired` is the subset of `permissions` the installation has withdrawn. It rides along with the grant in the
+    same statement — `platform.permission` is a global catalogue with no row-level policy, so a left join costs no
+    extra round trip (epic E44 follow-up, ADR-0053).
+    """
+
+    role_id: uuid.UUID
+    is_system: bool
+    permissions: frozenset[str]
+    retired: frozenset[str]
+
+
+def _roles(session: Session, tenant_id: uuid.UUID) -> dict[str, _RoleState]:
     """Every role in the tenant, whether it is a system one, and the permissions it holds.
 
     The catalogue is compared against the **system** roles only — a custom role belongs to the tenant, and the platform
     has no opinion about what it should hold. A *retired* permission is different: the catalogue withdrew it, so a
     grant naming it is dead authority wherever it sits, and the tenant's own roles are looked at for that too.
     """
-    roles: dict[str, tuple[uuid.UUID, bool, set[str]]] = {}
+    roles: dict[str, _RoleState] = {}
     for role_id, code, is_system in session.execute(
         select(Role.id, Role.code, Role.is_system).where(Role.tenant_id == tenant_id)
     ).all():
-        roles[code] = (role_id, bool(is_system), set())
-    for code, permission in session.execute(
-        select(Role.code, RolePermission.permission_code)
+        roles[code] = _RoleState(
+            role_id=role_id,
+            is_system=bool(is_system),
+            permissions=frozenset(),
+            retired=frozenset(),
+        )
+    held: dict[str, set[str]] = {}
+    withdrawn: dict[str, set[str]] = {}
+    for code, permission, retired_at in session.execute(
+        select(Role.code, RolePermission.permission_code, PermissionRecord.retired_at)
         .join(RolePermission, RolePermission.role_id == Role.id)
+        .outerjoin(PermissionRecord, PermissionRecord.code == RolePermission.permission_code)
         .where(Role.tenant_id == tenant_id)
     ).all():
-        if code in roles:
-            roles[code][2].add(permission)
-    return roles
+        if code not in roles:
+            continue
+        held.setdefault(code, set()).add(str(permission))
+        if retired_at is not None:
+            withdrawn.setdefault(code, set()).add(str(permission))
+    return {
+        code: _RoleState(
+            role_id=state.role_id,
+            is_system=state.is_system,
+            permissions=frozenset(held.get(code, set())),
+            retired=frozenset(withdrawn.get(code, set())),
+        )
+        for code, state in roles.items()
+    }
 
 
 def _retired_codes(session: Session) -> set[str]:
@@ -160,29 +194,45 @@ def _compare(session: Session, tenant_id: uuid.UUID) -> tuple[DriftReport, dict[
     catalogue = {permission for permissions in expected.values() for permission in permissions}
     gaps: list[RoleGap] = []
     role_ids: dict[str, uuid.UUID] = {}
-    for code, (role_id, is_system, permissions) in roles.items():
-        role_ids[code] = role_id
-        want = expected.get(code, set()) if is_system else set()
-        missing = tuple(sorted(want - permissions))
-        unexpected = tuple(sorted(permissions - catalogue))
+    for code, state in roles.items():
+        role_ids[code] = state.role_id
+        want = expected.get(code, set()) if state.is_system else set()
+        missing = tuple(sorted(want - state.permissions))
+        # A grant this installation withdrew is stale authority **whatever the build's catalogue says**: the database
+        # is the authority for what was withdrawn (ADR-0053), so a code that is both live in the build and retired in
+        # the installation is reported as retired, not as expected.
+        stale = (state.permissions - catalogue) | state.retired
+        unexpected = tuple(sorted(stale))
         if missing or unexpected:
-            gaps.append(RoleGap(role_code=code, missing=missing, unexpected=unexpected))
-    # The retirement list is only read when something is stale: a healthy tenant must not pay for it.
-    if any(gap.unexpected for gap in gaps):
-        retired = _retired_codes(session)
-        gaps = [
-            RoleGap(
-                role_code=gap.role_code,
-                missing=gap.missing,
-                unexpected=gap.unexpected,
-                retired=tuple(sorted(code for code in gap.unexpected if code in retired)),
-                unknown=tuple(sorted(code for code in gap.unexpected if code not in retired)),
+            gaps.append(
+                RoleGap(
+                    role_code=code,
+                    missing=missing,
+                    unexpected=unexpected,
+                    retired=tuple(sorted(state.retired)),
+                    unknown=tuple(sorted(stale - state.retired)),
+                )
             )
-            for gap in gaps
-        ]
+    # A withdrawn permission is expected of nobody: it must not be reported as missing, and a repair must not try to
+    # grant it (the database refuses that grant). The retirement list is therefore read only when something is
+    # missing — a healthy tenant pays nothing for it, and the grants' own retirement marks came with the grants.
+    if any(gap.missing for gap in gaps):
+        withdrawn = _retired_codes(session)
+        if withdrawn:
+            gaps = [
+                RoleGap(
+                    role_code=gap.role_code,
+                    missing=tuple(code for code in gap.missing if code not in withdrawn),
+                    unexpected=gap.unexpected,
+                    retired=gap.retired,
+                    unknown=gap.unknown,
+                )
+                for gap in gaps
+            ]
+            gaps = [gap for gap in gaps if gap.missing or gap.unexpected]
     report = DriftReport(
         tenant_id=tenant_id,
-        roles_checked=sum(1 for _role_id, is_system, _perms in roles.values() if is_system),
+        roles_checked=sum(1 for state in roles.values() if state.is_system),
         permissions_expected=len(catalogue),
         gaps=tuple(gaps),
     )
@@ -265,13 +315,15 @@ def revoke_grants(
             role_id = roles.get(role_code)
             if role_id is None:
                 raise AppError(ErrorCode.ROLE_UNKNOWN, f"unknown role: {role_code}")
-            # The build's own catalogue comes first: a permission this build still grants is not stale, whatever the
-            # database says. Then the retirement mark. A code that is neither belongs to a release this build has
-            # never seen, and an old build that deletes it is a rolling-deploy outage.
-            if permission_code in build_catalogue:
-                reason = "live-permission"
-            elif permission_code in retired:
+            # The database's word comes first: a permission this installation withdrew is dead authority, and a
+            # person may remove it whether or not this build still lists the code — the build and the installation
+            # must not be able to disagree about what was withdrawn. Then the build's catalogue: a live permission is
+            # not removed through this door. A code that is neither belongs to a release this build has never seen,
+            # and an old build that deletes it is a rolling-deploy outage.
+            if permission_code in retired:
                 reason = ""
+            elif permission_code in build_catalogue:
+                reason = "live-permission"
             else:
                 reason = "unknown-code"
             if reason:
