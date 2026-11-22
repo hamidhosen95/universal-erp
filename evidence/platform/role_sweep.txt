@@ -1,0 +1,54 @@
+# captured 2026-11-22T09:27:34Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# measured on this machine, not a target: one 2 vCPU box, one uvicorn process, one PostgreSQL
+
+# E44 — the sweep, the retirement and the chunked backfill (D-113, D-114, D-115, ADR-0053)
+# Nothing here is visible on a fresh database: a fresh database has no stale grant and no drift.
+# This run builds the installation the three defects describe.
+
+# database: PostgreSQL 16.2 on x86_64-pc-linux-gnu   tenant: Sweep Trading (sweep-api)
+# person:   owner@acme.test   tenants in the installation: 2
+
+## 1. D-113 — a permission this build has never heard of, granted and then retired
+   granted legacy.thing.removed to OWNER while it was live (the state a retirement leaves behind)
+   retired it: platform.permission.retired_at is the catalogue's word, recorded
+   GET /api/v1/identity/roles/drift
+     0 missing grant(s), 1 stale grant(s) (1 retired, 0 unknown) across 1 role(s) of 4 checked
+         OWNER: missing — · retired legacy.thing.removed · unknown —
+
+   POST /api/v1/identity/roles/revoke-grants  (a person, naming the grant)
+     HTTP 200   {'revoked': [{'role': 'OWNER', 'permission': 'legacy.thing.removed'}], 'revoked_count': 1}
+     a live permission is refused: HTTP 422 PERMISSION-NOT-RETIRED
+   grants of the retired permission left: 0
+   the database refuses to grant it again: (psycopg.errors.CheckViolation) PERMISSION-RETIRED: permission legacy.thing.removed was retired at 2026-11-22 09:27:34.64862+00 and cannot be granted again
+   the audit trail (3 row(s), the person on it):
+     OWNER: legacy.thing.removed — actor owner@acme.test
+     OWNER: legacy.thing.removed — actor owner@acme.test
+     OWNER: legacy.thing.removed — actor owner@acme.test
+
+## 2. D-113 — a code this build has never heard of, and the refusal to guess
+   GET /api/v1/identity/roles/drift
+     0 missing grant(s), 1 stale grant(s) (0 retired, 1 unknown) across 1 role(s) of 4 checked
+         OWNER: missing — · retired — · unknown legacy.thing.removed
+   POST /api/v1/identity/roles/revoke-grants: HTTP 422 PERMISSION-NOT-RETIRED
+     permission 'legacy.thing.removed' is not a retired permission, so this door will not remove it; this build has never heard of the code, and it may belong to a newer release
+
+## 3. D-114 — the installation, asked once, over the operator door
+   made this tenant an older installation: deleted 5 grant(s)
+   GET /api/v1/platform/role-drift
+     2 tenant(s) checked, 1 consistent, 1 missing 5 grant(s), 0 holding 0 stale grant(s)
+     sweep-api: 5 missing, 0 stale (0 retired, 0 unknown)
+
+   POST /api/v1/platform/role-drift/reconcile  (chunked, audited per tenant)
+     HTTP 200   2 tenant(s) in 2 chunk(s), 5 grant(s) added
+     run again: 0 grant(s) — the repair is idempotent
+   the audit trail (1 tenant/actor pair(s) for the cross-tenant repair):
+     01a20294… — actor platform-operator, 9 row(s)
+
+## 4. D-115 — the same grants, in chunks
+   made it an older installation again: deleted 5 grant(s)
+   one pass, batch size 2: 5 grant(s) in 3 batch(es) across 1 tenant(s)
+   run again: 0 grant(s) in 0 batch(es) — idempotent
+
+# D-113: closed — a retired permission's grant is reported as retired, and only a person may remove it, by
+# name, with their name on the audit row. D-114: closed — one sweep answers for the installation.
+# D-115: closed — the backfill is chunked, idempotent and resumable.

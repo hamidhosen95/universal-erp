@@ -122,13 +122,20 @@ class RoleRead(BaseModel):
 
 
 class RoleGapRead(BaseModel):
-    """One system role and the catalogue permissions it does not hold (epic E34, ADR-0043)."""
+    """One system role and the catalogue permissions it does not hold (epic E34, ADR-0043).
+
+    `unexpected` is every grant naming a permission the catalogue does not grant this role. Epic E44 (ADR-0053) splits
+    it: `retired` are the codes this installation withdrew, and `unknown` are the codes this build has never heard of
+    (which usually belong to a newer release). `unexpected` is their union.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     role: str
     missing: list[str]
     unexpected: list[str] = []
+    retired: list[str] = []
+    unknown: list[str] = []
 
 
 class RoleDriftRead(BaseModel):
@@ -146,6 +153,102 @@ class RoleDriftRead(BaseModel):
     missing_grants: int
     gaps: list[RoleGapRead]
     repaired: bool = False
+    unexpected_grants: int = 0
+    retired_grants: int = 0
+    unknown_grants: int = 0
+
+
+class GrantRef(BaseModel):
+    """One grant, named: the role that holds it and the permission it holds."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role: Annotated[str, Field(pattern=r"^[A-Z][A-Z_]*$", max_length=40)]
+    permission: Annotated[str, Field(pattern=r"^[a-z]+\.[a-z_]+\.[a-z_]+$", max_length=80)]
+
+
+class RevokeGrantsRequest(BaseModel):
+    """The grants a person is removing by name (epic E44, ADR-0053)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grants: Annotated[list[GrantRef], Field(min_length=1, max_length=100)]
+
+
+class RevokedGrantRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: str
+    permission: str
+
+
+class RevokeGrantsResponse(BaseModel):
+    """What left, and nothing else: a grant that was not there is not a removal."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revoked: list[RevokedGrantRead]
+    revoked_count: int
+
+
+class TenantRoleDriftRead(BaseModel):
+    """One tenant's answer inside the installation's sweep (epic E44, ADR-0053)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_id: uuid.UUID
+    slug: str
+    status: str
+    consistent: bool
+    roles_checked: int
+    permissions_expected: int
+    missing_grants: int
+    unexpected_grants: int
+    retired_grants: int
+    unknown_grants: int
+
+
+class RoleDriftSweepRead(BaseModel):
+    """The installation's answer, tenant by tenant (epic E44, ADR-0053, closing D-114).
+
+    `tenants_checked` is part of the answer on purpose: a sweep that examined nothing must not look like a sweep that
+    found nothing.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    consistent: bool
+    tenants_checked: int
+    tenants_consistent: int
+    tenants_with_missing: int
+    tenants_with_unexpected: int
+    grants_missing: int
+    grants_unexpected: int
+    grants_retired: int
+    grants_unknown: int
+    tenants: list[TenantRoleDriftRead]
+    failures: list[str] = []
+
+
+class RoleDriftSweepRepairRequest(BaseModel):
+    """Which tenants to repair. Omitted means every tenant in the installation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenant_ids: list[uuid.UUID] | None = None
+    chunk_size: Annotated[int, Field(ge=1, le=500)] = 25
+
+
+class RoleDriftSweepRepairRead(BaseModel):
+    """What the cross-tenant repair added, and what it could not do."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tenants_checked: int
+    tenants_granted: int
+    grants_inserted: int
+    chunks: int
+    failures: list[str] = []
 
 
 class PermissionRead(BaseModel):
@@ -155,3 +258,4 @@ class PermissionRead(BaseModel):
     domain: str
     description: str
     human_only: bool
+    retired_at: datetime.datetime | None = None

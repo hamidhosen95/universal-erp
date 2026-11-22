@@ -1,4 +1,4 @@
-"""Does every system role still hold what the catalogue says it holds? (epic E34, ADR-0043)
+"""Does every system role still hold what the catalogue says it holds? (epic E34, ADR-0043; epic E44, ADR-0053)
 
 E29 found this defect while writing something else and named it D-106: **`seed_system_roles` runs once, at
 provisioning**. A tenant provisioned in February keeps February's grants forever, so the release that adds a
@@ -15,23 +15,34 @@ The defect has two halves and this module is both:
   for it. A repair that changed somebody's authority without naming them is not a repair.
 
 Neither touches a tenant's own roles: a custom role belongs to the tenant, and the platform has no opinion about it.
-`unexpected` — grants that name a permission the catalogue no longer has — is *reported and never removed*: taking an
-authority away from a running tenant is a decision with a person's name on it, not a reconciliation.
+
+**E44 adds the third door, and the classification that makes it possible (D-113).** `unexpected` — a grant naming a
+permission the catalogue does not have — used to be one undifferentiated list, and nothing could act on it. It is now
+two kinds, and the difference is the whole of the decision:
+
+* **retired** — this installation withdrew the code on purpose (`platform.permission.retired_at`), so the grant is dead
+  authority that a person may remove by naming it (`revoke_grants`);
+* **unknown** — this build has never heard of the code, which usually means a *newer* release seeded it. The platform
+  will not remove it: an old build that deletes a permission it has never seen is a rolling-deploy outage.
+
+Neither is ever removed by a reconciliation, a job or a migration. A removal is a decision, it has a person's name on
+it, and it is audited one grant at a time.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.platform.audit import service as audit
-from app.platform.db.engine import admin_session
 from app.platform.db.tenancy import tenant_session
-from app.platform.identity.models import Role, RolePermission
-from app.platform.identity.permissions import SYSTEM_ROLES
+from app.platform.errors import AppError, ErrorCode
+from app.platform.identity.models import PermissionRecord, Role, RolePermission
+from app.platform.identity.permissions import SYSTEM_ROLES, Permission
 from app.platform.identity.principal import Principal
 
 
@@ -42,6 +53,10 @@ class RoleGap:
     role_code: str
     missing: tuple[str, ...]
     unexpected: tuple[str, ...] = ()
+    #: Of `unexpected`: the codes this installation retired (epic E44, ADR-0053).
+    retired: tuple[str, ...] = ()
+    #: Of `unexpected`: the codes this build has never heard of, which may belong to a newer release.
+    unknown: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -65,11 +80,41 @@ class DriftReport:
     def missing_count(self) -> int:
         return sum(len(gap.missing) for gap in self.gaps)
 
+    @property
+    def unexpected_count(self) -> int:
+        """Grants naming a permission the catalogue does not grant this role — retired or unknown."""
+        return sum(len(gap.unexpected) for gap in self.gaps)
+
+    @property
+    def retired_count(self) -> int:
+        """Of the unexpected grants, the ones this installation retired: dead authority, removable by a person."""
+        return sum(len(gap.retired) for gap in self.gaps)
+
+    @property
+    def unknown_count(self) -> int:
+        """Of the unexpected grants, the ones this build has never heard of: not removable on this build's word."""
+        return sum(len(gap.unknown) for gap in self.gaps)
+
     def describe(self) -> str:
         if self.consistent:
             return f"{self.roles_checked} system role(s) hold all {self.permissions_expected} catalogue permission(s)"
         parts = [f"{gap.role_code}: {', '.join(gap.missing)}" for gap in self.gaps if gap.missing]
-        return f"{self.missing_count} missing grant(s) — " + "; ".join(parts)
+        detail = f"{self.missing_count} missing grant(s) — " + "; ".join(parts)
+        stale = [f"{gap.role_code}: {', '.join(gap.retired)}" for gap in self.gaps if gap.retired]
+        if stale:
+            detail += f"; {self.retired_count} retired grant(s) — " + "; ".join(stale)
+        unknown = [f"{gap.role_code}: {', '.join(gap.unknown)}" for gap in self.gaps if gap.unknown]
+        if unknown:
+            detail += f"; {self.unknown_count} unknown grant(s) — " + "; ".join(unknown)
+        return detail
+
+
+@dataclass(frozen=True)
+class RevokedGrant:
+    """One grant that left, by name, because a person asked for it."""
+
+    role_code: str
+    permission_code: str
 
 
 def _expected() -> dict[str, set[str]]:
@@ -79,38 +124,65 @@ def _expected() -> dict[str, set[str]]:
     }
 
 
-def _rows(session: Session, tenant_id: uuid.UUID) -> dict[str, tuple[uuid.UUID, set[str]]]:
-    """The tenant's **system** roles and the permissions they hold, from the database."""
-    held: dict[str, tuple[uuid.UUID, set[str]]] = {}
-    for role_id, code in session.execute(
-        select(Role.id, Role.code).where(Role.tenant_id == tenant_id, Role.is_system.is_(True))
+def _roles(session: Session, tenant_id: uuid.UUID) -> dict[str, tuple[uuid.UUID, bool, set[str]]]:
+    """Every role in the tenant, whether it is a system one, and the permissions it holds.
+
+    The catalogue is compared against the **system** roles only — a custom role belongs to the tenant, and the platform
+    has no opinion about what it should hold. A *retired* permission is different: the catalogue withdrew it, so a
+    grant naming it is dead authority wherever it sits, and the tenant's own roles are looked at for that too.
+    """
+    roles: dict[str, tuple[uuid.UUID, bool, set[str]]] = {}
+    for role_id, code, is_system in session.execute(
+        select(Role.id, Role.code, Role.is_system).where(Role.tenant_id == tenant_id)
     ).all():
-        held[code] = (role_id, set())
+        roles[code] = (role_id, bool(is_system), set())
     for code, permission in session.execute(
         select(Role.code, RolePermission.permission_code)
         .join(RolePermission, RolePermission.role_id == Role.id)
-        .where(Role.tenant_id == tenant_id, Role.is_system.is_(True))
+        .where(Role.tenant_id == tenant_id)
     ).all():
-        held.setdefault(code, (uuid.uuid4(), set()))[1].add(permission)
-    return held
+        if code in roles:
+            roles[code][2].add(permission)
+    return roles
+
+
+def _retired_codes(session: Session) -> set[str]:
+    """The codes this installation has retired (epic E44, ADR-0053)."""
+    rows = session.execute(
+        select(PermissionRecord.code).where(PermissionRecord.retired_at.is_not(None))
+    ).all()
+    return {str(code) for (code,) in rows}
 
 
 def _compare(session: Session, tenant_id: uuid.UUID) -> tuple[DriftReport, dict[str, uuid.UUID]]:
     expected = _expected()
-    held = _rows(session, tenant_id)
+    roles = _roles(session, tenant_id)
     catalogue = {permission for permissions in expected.values() for permission in permissions}
     gaps: list[RoleGap] = []
     role_ids: dict[str, uuid.UUID] = {}
-    for code, (role_id, permissions) in held.items():
+    for code, (role_id, is_system, permissions) in roles.items():
         role_ids[code] = role_id
-        want = expected.get(code, set())
+        want = expected.get(code, set()) if is_system else set()
         missing = tuple(sorted(want - permissions))
         unexpected = tuple(sorted(permissions - catalogue))
         if missing or unexpected:
             gaps.append(RoleGap(role_code=code, missing=missing, unexpected=unexpected))
+    # The retirement list is only read when something is stale: a healthy tenant must not pay for it.
+    if any(gap.unexpected for gap in gaps):
+        retired = _retired_codes(session)
+        gaps = [
+            RoleGap(
+                role_code=gap.role_code,
+                missing=gap.missing,
+                unexpected=gap.unexpected,
+                retired=tuple(sorted(code for code in gap.unexpected if code in retired)),
+                unknown=tuple(sorted(code for code in gap.unexpected if code not in retired)),
+            )
+            for gap in gaps
+        ]
     report = DriftReport(
         tenant_id=tenant_id,
-        roles_checked=len(held),
+        roles_checked=sum(1 for _role_id, is_system, _perms in roles.values() if is_system),
         permissions_expected=len(catalogue),
         gaps=tuple(gaps),
     )
@@ -124,22 +196,10 @@ def plan(tenant_id: uuid.UUID) -> DriftReport:
     return report
 
 
-def plan_all() -> list[DriftReport]:
-    """Every tenant, for a backfill or an operator's sweep. Runs as the provisioning role."""
-    with admin_session() as session:
-        tenants = [row[0] for row in session.execute(select(Role.tenant_id).distinct()).all()]
-    reports: list[DriftReport] = []
-    for tenant_id in sorted(set(tenants)):
-        with tenant_session(tenant_id) as session:
-            report, _ids = _compare(session, tenant_id)
-        reports.append(report)
-    return reports
-
-
 def apply(
     tenant_id: uuid.UUID,
     *,
-    actor: Principal,
+    actor: Principal | None = None,
     correlation_id: str | None = None,
 ) -> DriftReport:
     """Grant every missing catalogue permission to the tenant's system roles, and audit each one.
@@ -170,4 +230,82 @@ def apply(
     return report
 
 
-__all__ = ["DriftReport", "RoleGap", "apply", "plan", "plan_all"]
+def revoke_grants(
+    tenant_id: uuid.UUID,
+    grants: Sequence[tuple[str, str]],
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> list[RevokedGrant]:
+    """Remove named grants of **retired** permissions, and audit each one (epic E44, ADR-0053, closing D-113).
+
+    The person names what goes; the platform decides whether it may. A grant of a live permission is refused (that is
+    not this door), a code this build has never heard of is refused (it may belong to a newer release), and a grant that
+    is not there is reported as absent rather than treated as a failure. The deletion itself is the database's:
+    `platform.revoke_retired_grant` is the only place in the product where a grant is deleted, and the runtime role
+    holds no DELETE of its own.
+
+    All or nothing: every named grant is checked before the first one is removed, so a request that names one
+    impossible grant removes nothing at all.
+    """
+    if not grants:
+        return []
+    with tenant_session(tenant_id) as session:
+        roles = {
+            code: role_id
+            for role_id, code in session.execute(
+                select(Role.id, Role.code).where(Role.tenant_id == tenant_id)
+            ).all()
+        }
+        retired = _retired_codes(session)
+        build_catalogue = {str(permission) for permission in Permission}
+
+        planned: list[tuple[str, uuid.UUID, str]] = []
+        for role_code, permission_code in grants:
+            role_id = roles.get(role_code)
+            if role_id is None:
+                raise AppError(ErrorCode.ROLE_UNKNOWN, f"unknown role: {role_code}")
+            # The build's own catalogue comes first: a permission this build still grants is not stale, whatever the
+            # database says. Then the retirement mark. A code that is neither belongs to a release this build has
+            # never seen, and an old build that deletes it is a rolling-deploy outage.
+            if permission_code in build_catalogue:
+                reason = "live-permission"
+            elif permission_code in retired:
+                reason = ""
+            else:
+                reason = "unknown-code"
+            if reason:
+                raise AppError(
+                    ErrorCode.PERMISSION_NOT_RETIRED,
+                    f"permission '{permission_code}' is not a retired permission, so this door will not remove it"
+                    + (
+                        "; this build has never heard of the code, and it may belong to a newer release"
+                        if reason == "unknown-code"
+                        else "; a live permission is not removed through this door"
+                    ),
+                    extra={"role": role_code, "permission": permission_code, "reason": reason},
+                )
+            planned.append((role_code, role_id, permission_code))
+
+        revoked: list[RevokedGrant] = []
+        for role_code, role_id, permission_code in planned:
+            removed = session.execute(
+                text("SELECT platform.revoke_retired_grant(:tenant, :role, :permission)"),
+                {"tenant": str(tenant_id), "role": str(role_id), "permission": permission_code},
+            ).scalar()
+            if removed:
+                revoked.append(RevokedGrant(role_code=role_code, permission_code=permission_code))
+                audit.record(
+                    session,
+                    tenant_id=tenant_id,
+                    principal=actor,
+                    action="identity.role.grant.revoke",
+                    entity_type="role",
+                    entity_id=role_id,
+                    correlation_id=correlation_id,
+                    detail={"role": role_code, "permission": permission_code},
+                )
+    return revoked
+
+
+__all__ = ["DriftReport", "RevokedGrant", "RoleGap", "apply", "plan", "revoke_grants"]

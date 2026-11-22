@@ -35,8 +35,8 @@ BEGIN
 ]
 PASS  declaring an expense account is refused  [PROC-GRIR-ACCOUNT-INVALID: a GR/IR account must be a LIABILITY account, not EXPENSE]
 PASS  declaring the supplier control account is refused  [PROC-GRIR-ACCOUNT-INVALID: the supplier control account is where bills are posted, not where the dock is accrued]
-PASS  a declaration names the account and the person  [{"account_id":"d1cc73c9-9c46-4ebb-95d8-51cf96b20999","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
-PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-384177130 carries an accrual, but no GR/IR account is declared]
+PASS  a declaration names the account and the person  [{"account_id":"368ca517-3ad1-48e2-b097-f2a562949b03","declared_by":"0192f0ee-0000-7000-8000-0000000000b1"}]
+PASS  an undeclared tenant cannot record a receipt that carries an accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-69145716 carries an accrual, but no GR/IR account is declared]
 PASS  an undeclared tenant still records deliveries, unaccrued
 PASS  a declared tenant cannot record a receipt that carries no accrual  [PROC-GRIR-NOT-DECLARED: receipt GRN-A-0 is not accrued; a tenant that declares a GR/IR account accrues every receipt]
 PASS  a declared tenant accrues a receipt that carries its entry  [0->1]

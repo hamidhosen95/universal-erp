@@ -22,6 +22,11 @@ class PermissionRecord(Base):
     domain: Mapped[str] = mapped_column(String)
     description: Mapped[str] = mapped_column(String)
     human_only: Mapped[bool] = mapped_column(Boolean, default=False)
+    #: When the catalogue withdrew this permission (epic E44, ADR-0053). Not null means retired: the row stays, the
+    #: grants that name it stay, and a person may remove them through `platform.revoke_retired_grant`.
+    retired_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
 
 
 class Role(Base):

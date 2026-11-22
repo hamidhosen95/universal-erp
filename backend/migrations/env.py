@@ -29,7 +29,18 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     engine = create_engine(url, poolclass=pool.NullPool, future=True)
     with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=None)
+        # `transaction_per_migration` (epic E44, ADR-0053): one transaction per migration, not one transaction for the
+        # whole upgrade. Alembic's default holds every pending migration in a single transaction, so on a large
+        # installation the upgrade is one long transaction that takes every lock it needs for its whole length and
+        # rolls back everything if the last migration fails. One transaction per migration means a failure leaves the
+        # migrations before it applied — the version table says where the installation got to, and the next run
+        # continues from there. The canonical SQL is idempotent (`IF NOT EXISTS`, `DROP ... IF EXISTS`, `ON CONFLICT`),
+        # so a migration that is re-run after a failure converges rather than colliding.
+        context.configure(
+            connection=connection,
+            target_metadata=None,
+            transaction_per_migration=True,
+        )
         with context.begin_transaction():
             context.run_migrations()
     engine.dispose()

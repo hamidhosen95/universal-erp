@@ -32,6 +32,9 @@ class ErrorCode(StrEnum):
     # --- authorisation ----------------------------------------------------
     AUTH_FORBIDDEN = "AUTH-FORBIDDEN"
     ROLE_UNKNOWN = "ROLE-UNKNOWN"
+    #: Epic E44 (ADR-0053): a grant may only be removed through the revocation door when the permission it names was
+    #: retired. A live permission is not removed there, and a code this build has never heard of is not either.
+    PERMISSION_NOT_RETIRED = "PERMISSION-NOT-RETIRED"
     # --- tenancy ----------------------------------------------------------
     TENANT_REQUIRED = "TENANT-REQUIRED"
     TENANT_UNKNOWN = "TENANT-UNKNOWN"
@@ -210,6 +213,7 @@ _STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.AUTH_AI_DENIED: 403,
     ErrorCode.AUTH_FORBIDDEN: 403,
     ErrorCode.ROLE_UNKNOWN: 422,
+    ErrorCode.PERMISSION_NOT_RETIRED: 422,
     ErrorCode.TENANT_REQUIRED: 400,
     ErrorCode.TENANT_UNKNOWN: 404,
     ErrorCode.TENANT_HEADER_FORBIDDEN: 400,
