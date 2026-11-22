@@ -19,7 +19,12 @@ from app.platform.notifications.api import router as notifications_router
 from app.platform.supervision.api import health_router as supervision_health_router
 from app.platform.supervision.api import router as supervision_router
 from app.platform.audit.api import router as audit_router
-from app.platform.capacity import apply_handler_limit
+from app.platform.capacity import (
+    apply_handler_limit,
+    check_connection_budget,
+    request_finished,
+    request_started,
+)
 from app.platform.config import get_settings
 from app.platform.db.engine import dispose_engines, init_engines
 from app.platform.errors import (
@@ -41,6 +46,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # E35/ADR-0044: the handler thread pool is part of the deployment's capacity, so it is configured like the rest of
     # it — and applied here, where the event loop that owns the limiter is running.
     apply_handler_limit(settings.handler_threads)
+    # E43/ADR-0052: a configuration whose pools cannot fit the server's max_connections refuses to start, rather than
+    # starting healthy and failing at the first burst (D-118).
+    check_connection_budget(settings)
     try:
         yield
     finally:
@@ -67,7 +75,14 @@ def create_app() -> FastAPI:
     @app.middleware("http")
     async def _correlation(request: Request, call_next):  # type: ignore[no-untyped-def]
         request.state.correlation_id = correlation_id(request)
-        response = await call_next(request)
+        # E43/ADR-0052: what the process is carrying, counted where every request passes (D-117). The route that reads
+        # it is itself a request, so an idle process reports at least one — the number is "requests being handled",
+        # not "requests happily forgotten".
+        request_started()
+        try:
+            response = await call_next(request)
+        finally:
+            request_finished()
         response.headers["X-Correlation-Id"] = request.state.correlation_id
         return response
 

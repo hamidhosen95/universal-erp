@@ -1,0 +1,125 @@
+# What the process is carrying — raw output (epic E43, ADR-0052; closes D-117 and D-118)
+# captured 2026-11-22T08:18:34Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# measured on this machine, not a target: one box, one PostgreSQL, 6 requests per client per cell
+
+Two observers sample the same cell: **inside** is `GET /health/capacity` (E43's `load` block), **outside** is
+`pg_stat_activity` counting the API's own connections — the only view that existed before this epic. The gauge
+polls the API it measures, so it counts itself: an idle process reports **one** request in flight.
+
+The server's own limits: 100 max_connections, 3 superuser_reserved
+
+## 1. At rest — the whole snapshot
+
+# ERP_DB_POOL_SIZE=5 ERP_DB_MAX_OVERFLOW=5 ERP_WORKER_PROCESSES=1, no load
+
+{
+    "status": "ok",
+    "handlers": {
+        "configured": 0,
+        "effective": 40,
+        "connections": 10
+    },
+    "connections": {
+        "pool": 5,
+        "overflow": 5,
+        "total": 10,
+        "timeout_seconds": 10
+    },
+    "load": {
+        "requests": {
+            "in_flight": 1
+        },
+        "handlers": {
+            "busy": 1,
+            "waiting": 0,
+            "limit": 40
+        },
+        "pool": {
+            "checked_out": 0,
+            "in_use": 0,
+            "overflow_in_use": 0,
+            "available": 5
+        }
+    },
+    "budget": {
+        "known": true,
+        "worker_processes": 1,
+        "per_worker": 20,
+        "needed": 20,
+        "available": 97,
+        "max_connections": 100,
+        "superuser_reserved": 3,
+        "operator_reserve": 5,
+        "fits": true
+    }
+}
+
+## 2. Two observers, one cell — does the gauge agree with the server?
+
+# default pool 5 + 5, anyio's 40 handlers, drill-down at 8 and 32 clients
+
+| clients | requests | p50 (ms) | p95 (ms) | in flight | threads busy | threads waiting | pool checked out | server connections | gauge samples | statuses |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 8 | 48 | 59 | 122 | 9 | 9 | 0 | 7 | 9 | 11 | 200×48 |
+| 32 | 192 | 248 | 312 | 33 | 33 | 0 | 10 | 11 | 18 | 200×192 |
+
+`pool checked out` plateauing at the pool's own ceiling while thirty-two clients are in flight is E33's
+ceiling, read from inside the process for the first time. `threads busy` above `pool checked out` is the
+queue between the two: requests holding a handler thread and waiting for a connection.
+
+## 3. Three queues at once — the state E35 could only infer
+
+# ERP_DB_POOL_SIZE=2 ERP_DB_MAX_OVERFLOW=0 ERP_DB_POOL_TIMEOUT=1, 48 clients
+
+| clients | requests | p50 (ms) | p95 (ms) | in flight | threads busy | threads waiting | pool checked out | server connections | gauge samples | statuses |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 48 | 144 | 332 | 556 | 49 | 40 | 9 | 2 | 3 | 37 | 200×144 |
+
+`threads busy` at the limiter's limit, `threads waiting` above zero and `pool checked out` pinned at the
+pool's own size: the handler ceiling, the thread queue and the connection ceiling in one sample. Before E43
+the API could not report any of the three.
+
+## 4. The connection budget — a configuration that cannot fit refuses to boot
+
+# ERP_DB_POOL_SIZE=40 ERP_DB_MAX_OVERFLOW=40 ERP_WORKER_PROCESSES=16 against the server's own numbers:
+# 100 max_connections - 3 superuser-reserved available
+
+```
+RuntimeError: PLATFORM-DB-BUDGET: this configuration cannot fit the database's connections — 16 worker(s) x 160 connections per worker (runtime pool 40 + 40 overflow, and the same again for the admin engine) = 2560, plus 5 kept for operators, against 97 available (100 max_connections - 3 superuser-reserved). Lower ERP_DB_POOL_SIZE/ERP_DB_MAX_OVERFLOW, lower ERP_WORKER_PROCESSES, or raise max_connections (DEPLOYMENT.md).
+```
+
+(printed once per worker process — every one of the 16 refused; the line above is the first)
+
+### what fits on the same server
+
+| worker processes | connections per worker | total needed | available | operators' reserve | fits |
+|---:|---:|---:|---:|---:|---|
+| 1 | 20 | 20 | 97 | 5 | yes |
+| 2 | 20 | 40 | 97 | 5 | yes |
+| 4 | 20 | 80 | 97 | 5 | yes |
+| 8 | 20 | 160 | 97 | 5 | no |
+
+On this server: the default (1 worker, 5 + 5 per engine) needs 20 of 97; 2 workers need 40; 4 workers need 80; 8 workers need 160, which does not fit.
+
+The sentence above the table is this server's arithmetic, not a rule: the last row is the first worker count
+that does not fit, and until this epic it would have started, answered healthy, and exhausted the server under
+enough load.
+
+## 5. What this settles
+
+* **The process can answer what it is carrying.** Requests in flight, handler threads busy and waiting, and its
+  own pool's checked-out count are in one response, and the pool's number agrees with the server's count of the
+  connections it lent out.
+* **The two queues are now visible at the same time.** E35 chose 'add processes' over 'cut the handlers' from
+  outside observation; section 3 shows both queues in a single sample, which is the feedback signal D-117 said
+  was missing.
+* **A budget that cannot fit is refused, not discovered later.** The refusal names the workers, the connections
+  per worker, the operator reserve and the server's own number, so the reader can check the arithmetic that
+  stopped them.
+* **The budget check trusts a declared number, and says so.** A process cannot see uvicorn's `--workers`
+  flag; it knows how many workers the deployment *said* it runs (`ERP_WORKER_PROCESSES`). A start that passes
+  `--workers 4` while declaring one worker is four times over budget and looks fine — which is why the setting
+  and the flag are written side by side in `DEPLOYMENT.md`, and why the refusal names the setting.
+* **What this file does not claim:** that the gauge is free (it is one response, no statement of its own — the
+  budget is read once at startup and the pool is read rather than asked), or that the numbers are a target — they
+  are this box on this day.
