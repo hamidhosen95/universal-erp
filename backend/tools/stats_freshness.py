@@ -16,10 +16,10 @@ Three things this instrument is careful about, because a number that moves for t
 
 * **Every sample opens its own connection.** psycopg3 turns a statement into a server-side prepared statement after
   five executions on a connection, and PostgreSQL then plans it generically; on this book the generic plan for
-  `_LEDGER_SQL` is ~22x slower than the custom plan. That is a real defect and it is **not this one** — it is filed
-  separately (D-124) — so the samples here never reach the fifth execution on a connection, and the measurement
-  database also sets `plan_cache_mode = force_custom_plan` as a second line of defence. `measure` prints the setting
-  it measured under, so the header of every evidence file says which question was answered.
+  `_LEDGER_SQL` is several times slower than the custom plan. That is a real defect and it is **not this one** — D-124,
+  filed here and closed by E42/ADR-0051 — so the samples never reach the fifth execution on a connection, and the
+  measurement database also sets `plan_cache_mode = force_custom_plan` as a second line of defence. `measure` prints
+  the setting it measured under, so the header of every evidence file says which question was answered.
 * **`fill` never analyses.** `load_ledger.generate` ends with `ANALYZE`, which is right for a load instrument and
   fatal for this one: E41's first attempt measured a book that had been analysed on the way in, and produced numbers
   that pointed the wrong way. `fill` passes `analyze=False` and then *shows* the statistics it left behind rather than
@@ -59,7 +59,9 @@ def _runtime_engine(settings: Any):  # type: ignore[no-untyped-def]
         poolclass=NullPool,
         connect_args={
             "application_name": "universal-erp-stats",
-            "options": "-c plan_cache_mode=force_custom_plan",
+            # E42 (ADR-0051) made this the shipped default; stated here as well so this epic's evidence keeps
+            # measuring statistics even if somebody runs the tool against an installation configured otherwise.
+            "options": f"-c plan_cache_mode={settings.db_plan_cache_mode}",
         },
     )
 

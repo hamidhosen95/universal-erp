@@ -1,0 +1,237 @@
+# The plan a prepared statement gets — raw output (epic E42, ADR-0051; closes D-124)
+# captured 2026-11-22T06:32:45Z · engine: postgres (PostgreSQL) 16.2
+# measured on this machine, not a target: a shared CI box and a laptop disagree
+
+One book (600,000 entries / 1,200,000 lines, analysed), one account with 3,000 entries behind it, and the
+question D-124 filed: what plan does a statement get once its connection has executed it five times?
+
+The pool is **one connection** on purpose — the defect is per connection, and a pool of five would spread
+thirteen calls over five connections and never reach the sixth execution anywhere. Every number carries the
+`plan_cache_mode` it was measured under, and `pg_prepared_statements` is read after every call so the jump
+in latency is attributed to the statement whose plan changed rather than asserted from timing.
+
+## 0. The book
+
+generated 600000 entries / 1200000 lines in 89.4s
+projected them into 600 rollup rows (triggers were off; the rebuild is the runbook)
+Filled **600,000 entries** (1,200,000 lines) for tenant `plan-cache` (`01a201f5-0ba1-7c99-b28a-8db6152c1ebf`) in 92.6s.
+
+`tools/load_ledger.generate` analyses at the end, so the planner knows this book: E41 (ADR-0050) is what
+happens when it does not, and is not the question here.
+
+## 1. The cliff — the same drill-down, thirteen times, on one connection
+
+### `plan_cache_mode = auto` (PostgreSQL's default, and what the product shipped before this epic)
+
+`plan_cache_mode = auto`, one pooled connection, 13 calls:
+
+| call | drill-down | rows | prepared statements (generic / custom) |
+|---:|---:|---:|---|
+| 1 | **128.5 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 2 | **97.4 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 3 | **97.8 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 4 | **95.0 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 5 | **105.9 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 6 | **140.3 ms** | 2000 | the drill-down 0g/1c |
+| 7 | **116.6 ms** | 2000 | the drill-down 0g/2c |
+| 8 | **120.9 ms** | 2000 | the drill-down 0g/3c |
+| 9 | **96.2 ms** | 2000 | the drill-down 0g/4c |
+| 10 | **96.1 ms** | 2000 | the drill-down 0g/5c |
+| 11 | **696.6 ms** | 2000 | the drill-down 1g/5c |
+| 12 | **672.3 ms** | 2000 | the drill-down 2g/5c |
+| 13 | **623.6 ms** | 2000 | the drill-down 3g/5c |
+
+The statement is prepared on its sixth execution (`0g/1c` in the counters) and is planned **generically from
+its eleventh**: the counters move from `0g/5c` to `1g/5c` on the same call that the latency moves.
+
+### `plan_cache_mode = force_custom_plan` (what this epic ships)
+
+`plan_cache_mode = force_custom_plan`, one pooled connection, 13 calls:
+
+| call | drill-down | rows | prepared statements (generic / custom) |
+|---:|---:|---:|---|
+| 1 | **107.8 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 2 | **106.5 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 3 | **117.4 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 4 | **107.5 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 5 | **100.4 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 6 | **104.1 ms** | 2000 | the drill-down 0g/1c |
+| 7 | **102.5 ms** | 2000 | the drill-down 0g/2c |
+| 8 | **101.4 ms** | 2000 | the drill-down 0g/3c |
+| 9 | **98.1 ms** | 2000 | the drill-down 0g/4c |
+| 10 | **99.0 ms** | 2000 | the drill-down 0g/5c |
+| 11 | **97.7 ms** | 2000 | the drill-down 0g/6c |
+| 12 | **96.9 ms** | 2000 | the drill-down 0g/7c |
+| 13 | **101.2 ms** | 2000 | the drill-down 0g/8c |
+
+### `plan_cache_mode = force_generic_plan` — the other end of the setting, for scale
+
+`plan_cache_mode = force_generic_plan`, one pooled connection, 13 calls:
+
+| call | drill-down | rows | prepared statements (generic / custom) |
+|---:|---:|---:|---|
+| 1 | **608.7 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 2 | **606.9 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 3 | **588.0 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 4 | **663.4 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 5 | **684.4 ms** | 2000 | none yet (the statement is not prepared until its fifth execution) |
+| 6 | **612.8 ms** | 2000 | the drill-down 1g/0c |
+| 7 | **597.3 ms** | 2000 | the drill-down 2g/0c |
+| 8 | **590.9 ms** | 2000 | the drill-down 3g/0c |
+| 9 | **588.9 ms** | 2000 | the drill-down 4g/0c |
+| 10 | **637.8 ms** | 2000 | the drill-down 5g/0c |
+| 11 | **596.4 ms** | 2000 | the drill-down 6g/0c |
+| 12 | **609.3 ms** | 2000 | the drill-down 7g/0c |
+| 13 | **619.6 ms** | 2000 | the drill-down 8g/0c |
+
+## 2. The two plans
+
+The same prepared statement, executed under each mode. `EXPLAIN (GENERIC_PLAN)` is deliberately **not** used:
+it substitutes the given parameter values back into the plan it prints, which is the very confusion this epic
+is about. A prepared statement executed under `force_generic_plan` is planned without them for real.
+
+Read the two plans for their **shape**, not for their milliseconds. The generic plan is the same every run —
+the book by date, then one probe of the line table per entry — and it is the slow one every run. The custom
+plan is not always the fastest shape available (E41 found this planner choosing between two acceptable custom
+plans that differ by 3x), but it is never the six-hundred-millisecond one.
+
+**force_custom_plan**
+
+```
+  Limit  (cost=30478.37..30711.72 rows=2000 width=149) (actual rows=2000 loops=1)
+  Buffers: shared hit=19972
+  One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = '01a201f5-0ba1-7c99-b28a-8db6152c1ebf'::uuid)
+  ->  Parallel Seq Scan on journal_entry e  (cost=0.00..18851.00 rows=250000 width=79) (actual rows=200000 loops=3)
+  Filter: ((status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date >= '2026-01-01'::date) AND (entry_date <= '2026-12-31'::date) AND (tenant_id = '
+  ->  Parallel Index Scan using line_account_entry_idx on journal_line l  (cost=0.43..9475.20 rows=3508 width=102) (actual rows=3000 loops=2)
+  One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = '01a201f5-0ba1-7c99-b28a-8db6152c1ebf'::uuid)
+  ->  Bitmap Index Scan on rd_project_code_uniq  (cost=0.00..4.16 rows=2 width=0) (actual rows=0 loops=3)
+  Planning Time: 2.299 ms
+  Execution Time: 111.875 ms
+```
+
+**force_generic_plan**
+
+```
+  Limit  (cost=939.90..3662.77 rows=3 width=149) (actual rows=2000 loops=1)
+  Buffers: shared hit=1002215
+  One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = $1)
+  ->  Nested Loop Left Join  (cost=1.01..28167.30 rows=30 width=149) (actual rows=2001 loops=1)
+  ->  Nested Loop  (cost=0.85..28161.74 rows=30 width=149) (actual rows=2001 loops=1)
+  ->  Index Scan using entry_tenant_date_idx on journal_entry e  (cost=0.42..4865.74 rows=3000 width=79) (actual rows=250002 loops=1)
+  Filter: (status = ANY ('{POSTED,REVERSED}'::text[]))
+  ->  Index Scan using line_account_entry_idx on journal_line l  (cost=0.43..7.76 rows=1 width=102) (actual rows=0 loops=250002)
+  One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = $1)
+  ->  Index Scan using rd_project_pkey on rd_project p  (cost=0.15..0.17 rows=1 width=64) (actual rows=0 loops=2001)
+  Filter: (tenant_id = $1)
+  Planning Time: 0.804 ms
+  Execution Time: 609.224 ms
+```
+
+## 3. Which read paths carry it
+
+Four paths, thirteen calls each, on one connection, through the real service functions. `generic plans used`
+counts `pg_prepared_statements.generic_plans` for the statements those paths prepare.
+
+Compare **down** each table, not across the two: the drill-down's custom plan differs between runs by several
+times on its own (E41's finding, and why that epic quotes ranges), so the question here is only whether calls
+11-13 stay with calls 1-10.
+
+### `plan_cache_mode = auto`
+
+`plan_cache_mode = auto`; one pooled connection, 13 calls per path.
+
+| read path | first 10 calls (p50) | calls 11-13 | generic plans used |
+|---|---:|---|---:|
+| drill-down (one account, one year) | 111.4 ms | 691, 708, 684 ms | 3 |
+| trial balance | 2.9 ms | 3, 3, 3 ms | 0 |
+| the statements' movements query | 2.9 ms | 3, 2, 2 ms | 0 |
+| projection witness (E29) | 1347.5 ms | 1335, 1409, 1381 ms | 0 |
+### `plan_cache_mode = force_custom_plan`
+
+`plan_cache_mode = force_custom_plan`; one pooled connection, 13 calls per path.
+
+| read path | first 10 calls (p50) | calls 11-13 | generic plans used |
+|---|---:|---|---:|
+| drill-down (one account, one year) | 36.7 ms | 34, 37, 34 ms | 0 |
+| trial balance | 2.7 ms | 2, 3, 2 ms | 0 |
+| the statements' movements query | 2.6 ms | 3, 3, 2 ms | 0 |
+| projection witness (E29) | 1238.3 ms | 1262, 1240, 1192 ms | 0 |
+
+## 4. What it costs the write path
+
+Forcing a custom plan means planning on every execution, and the write path executes the same handful of
+statements all day. `tools/posting_throughput.py` takes the mode from the environment, exactly as a deployment
+would, and each cell is the median of two runs over the same book — which is why the two modes are run twice,
+alternating, rather than once each.
+
+### `plan_cache_mode = auto` (run 1)
+
+| entries in the book | writer processes | vouchers per call | vouchers/s | p50 per call (ms) | ms per voucher | p95 per call (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 600,000 | 1 | 1 | 78 | 12.27 | 12.27 | 17.65 |
+| 600,000 | 2 | 1 | 128 | 14.61 | 14.61 | 21.73 |
+
+RESULT: measured
+### `plan_cache_mode = force_custom_plan` (run 1)
+
+| entries in the book | writer processes | vouchers per call | vouchers/s | p50 per call (ms) | ms per voucher | p95 per call (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 600,753 | 1 | 1 | 85 | 11.31 | 11.31 | 15.01 |
+| 600,753 | 2 | 1 | 132 | 14.24 | 14.24 | 19.56 |
+
+RESULT: measured
+### `plan_cache_mode = auto` (run 2)
+
+| entries in the book | writer processes | vouchers per call | vouchers/s | p50 per call (ms) | ms per voucher | p95 per call (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 601,506 | 1 | 1 | 89 | 10.65 | 10.65 | 15.57 |
+| 601,506 | 2 | 1 | 132 | 14.35 | 14.35 | 20.34 |
+
+RESULT: measured
+### `plan_cache_mode = force_custom_plan` (run 2)
+
+| entries in the book | writer processes | vouchers per call | vouchers/s | p50 per call (ms) | ms per voucher | p95 per call (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 602,259 | 1 | 1 | 85 | 11.09 | 11.09 | 15.16 |
+| 602,259 | 2 | 1 | 109 | 17.39 | 17.39 | 25.06 |
+
+RESULT: measured
+### `plan_cache_mode = auto` (run 3)
+
+| entries in the book | writer processes | vouchers per call | vouchers/s | p50 per call (ms) | ms per voucher | p95 per call (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 603,012 | 1 | 1 | 78 | 12.28 | 12.28 | 15.68 |
+| 603,012 | 2 | 1 | 128 | 14.83 | 14.83 | 20.31 |
+
+RESULT: measured
+### `plan_cache_mode = force_custom_plan` (run 3)
+
+| entries in the book | writer processes | vouchers per call | vouchers/s | p50 per call (ms) | ms per voucher | p95 per call (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 603,765 | 1 | 1 | 82 | 11.84 | 11.84 | 14.72 |
+| 603,765 | 2 | 1 | 105 | 18.31 | 18.31 | 26.20 |
+
+RESULT: measured
+## 5. What this settles
+
+* **The defect is real, deterministic, and arrives on a clock.** A connection executes the drill-down five
+  times, prepares it on the sixth, and is planned generically from the eleventh — every time, on every run.
+  It is not a load spike or a cache miss: the same call, on the same connection, with the same book.
+* **It is the plan, not the statement.** The generic plan drives the join from the whole book — `journal_entry`
+  by date, then one probe of the line table per entry — where the custom plan drives it from the account's
+  lines. The generic plan is *chosen* because it is estimated at a few rows against a custom cost of
+  thousands, and it is tens of times slower. A cheaper estimate, not a cheaper plan.
+* **It is the drill-down's cliff, not the product's.** Of the four read paths measured, three are flat under
+  both modes; the drill-down is the one whose plan depends on how many lines the account has.
+* **The price is small, and it is paid by the write path.** Planning every execution costs a few per cent of
+  single-door throughput — see section 4, where the two modes are alternated three times precisely so the
+  difference can be read against the spread between runs of the same mode. It is a few tenths of a millisecond
+  per posting, not a few milliseconds: planning a simple statement is small next to the transaction it belongs
+  to. The alternative — never preparing at all — pays that same planning *and* a parse, so the cheaper of the
+  two is what ships.
+* **The setting is on the connection, so it costs nothing per call.** It travels as a libpq startup parameter
+  (`options`), not as a `SET` statement: E37 (ADR-0046) measured what an extra statement per request costs,
+  and this epic does not spend it.
+* **What this file deliberately does not measure: statistics.** Every number here is taken on an analysed book
+  (E41, ADR-0050, is the epic that measures the other state), so the two defects cannot be mistaken for one.

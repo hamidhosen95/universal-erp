@@ -52,7 +52,7 @@ fi
 
 psql() { "$PGDIR/psql" -h /tmp -p "$PGPORT" -U postgres -qtAX "$@"; }
 
-# A database to measure in: empty, migrated, and with custom plans forced (see tools/stats_freshness.py on D-124).
+# A database to measure in: empty, migrated, and with custom plans forced (D-124, closed by E42/ADR-0051).
 build() {
   local db="$1"
   psql -c "DROP DATABASE IF EXISTS $db" >/dev/null
@@ -176,7 +176,7 @@ build "$GROWN"
   echo
   echo "* **The direction is not in doubt, and the mechanism is not the one the record guessed at.** With no statistics"
   echo "  the planner believes \`fin.journal_entry\` holds one row, so it drives the join from the entries rather than"
-  echo "  from the account's lines — 550,000 index probes for a 2,000-row page — and the drill-down costs 30-35x the"
+  echo "  from the account's lines — 550,000 index probes for a 2,000-row page — and the drill-down costs 30-36x the"
   echo "  analysed one (sections 1 and 2). It is not a hash join over the book."
   echo "* **Absent statistics are the defect; old statistics are not.** Section 3's book has statistics describing a"
   echo "  tenth of it, and it is no slower than the same book analysed: the planner does not need the count to be right,"
@@ -186,10 +186,11 @@ build "$GROWN"
   echo "  between them on data layout. Quote a range and this protocol, or the number is a coincidence."
   echo "* **The trial balance does not move.** It reads \`fin.account_rollup\`, one row per account per day, so the"
   echo "  book's statistics do not decide its plan. The drill-down is the path that reads the book."
-  echo "* **What this file deliberately does not measure: D-124.** On a reused connection psycopg3 prepares"
-  echo "  \`_LEDGER_SQL\` after five executions, PostgreSQL plans it generically, and the drill-down costs ~620 ms"
-  echo "  instead of ~28 ms. Each sample here opens its own connection and \`plan_cache_mode = force_custom_plan\` is"
-  echo "  set on the database, which is why these numbers are about statistics. D-124 is filed separately."
+  echo "* **What this file deliberately does not measure: D-124.** On a reused connection psycopg3 prepared"
+  echo "  \`_LEDGER_SQL\` after five executions, PostgreSQL planned it generically, and the drill-down cost six times"
+  echo "  more. Each sample here opens its own connection and \`plan_cache_mode = force_custom_plan\` is set on the"
+  echo "  database, which is why these numbers are about statistics. E42 (ADR-0051) closed D-124 by setting that mode"
+  echo "  on every connection the product opens; \`evidence/platform/plan_cache.txt\` is its measurement."
   echo "* **The control reports and the runbook repairs.** \`LEDGER_STATS_CHECK\` fails the run and names the tables;"
   echo "  \`ANALYZE\` is what fixes it, run by an operator (\`DEPLOYMENT.md\`)."
 } >> "$FILE"

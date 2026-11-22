@@ -35,6 +35,14 @@ class Settings(BaseSettings):
     #: started its first query in ten seconds has not been served, and its client deserves to know.
     db_pool_timeout: int = Field(default=10, ge=1, le=120)
     db_statement_timeout_ms: int = 15_000
+    #: Which plan a prepared statement is executed with (epic E42, ADR-0051). psycopg3 prepares a statement after
+    #: five executions on a connection, and PostgreSQL's `auto` then compares a generic plan — planned without the
+    #: parameter values — with the custom plans it has seen. On this product's drill-down the generic plan costs
+    #: **624–697 ms against 97–108 ms**, and it arrives silently on the eleventh request through any pooled
+    #: connection. `force_custom_plan` keeps the statement prepared (the parse is still saved) and plans it for the
+    #: values it was given; the planning cost the write path pays instead is measured in `evidence/platform/plan_cache.txt`.
+    #: `auto` exists so that measurement can be reproduced, not so a deployment can choose the cliff.
+    db_plan_cache_mode: Literal["auto", "force_custom_plan", "force_generic_plan"] = "force_custom_plan"
     #: How many request handlers may run at once (epic E35, ADR-0044). Every route is a sync function, so Starlette
     #: runs it on anyio's worker threads, whose limit is 40 unless the application says otherwise — and this one never
     #: did, which meant a ten-connection pool was being fed by forty handlers. **0 keeps anyio's default**, and that is
