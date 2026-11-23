@@ -5,7 +5,7 @@
 `backend/tests/unit/test_connection_budget.py` (7) and `backend/tests/integration/test_capacity_gauge.py` (5).
 **Closes D-117 and D-118.** Branch `arena/0d2c3bc0-universal-erp`, cut from `a0e7d1b`.
 
-**E47 follow-up:** D-116, listed as open below, is closed by `EPIC_E47.md` and ADR-0056. The repeated ranges did not
+**E47 follow-up (PR #54; CI green, merge pending):** D-116's closure is recorded in `EPIC_E47.md` and ADR-0056. The repeated ranges did not
 separate any of the matrix's 30 p95 comparisons; E43's cited capacity differences remain historical observations,
 not performance findings. See E47 for the current status of D-112 and the deployment guidance.
 

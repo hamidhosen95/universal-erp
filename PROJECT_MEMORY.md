@@ -6,8 +6,8 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | P1 remains in progress. E01–E46 are delivered; **E47 is being completed on this branch** to close D-116 with repeated capacity observations, median-plus-observed-range reporting, ADR-0056, raw evidence, and corrected deployment guidance. |
-| Next phase | Finish E47 validation and CI before calling it delivered. D-116 closes only with the seven-repeat evidence and ADR-0056 rule. All 30 p95 comparisons in the current sweep overlap; this does not establish equality. D-112 remains unresolved by this evidence; D-108 is provisional operating policy, not a proven latency ranking. Then continue the owner decisions (D-93, ORG-01/D-62, numbering trade-off), D-66, D-73, D-94–D-105, remaining approval-kernel scope, and the 100M-line run. |
+| Current phase | P1 remains in progress. E01–E46 are delivered; **E47 is implemented and validated on PR #54** (all four GitHub CI jobs pass). Merge is pending before D-116 is marked closed. |
+| Next phase | Merge PR #54 to close D-116. Its seven-repeat evidence and ADR-0056 rule are complete; all 30 p95 comparisons overlap, which does not establish equality. D-112 remains unresolved by this evidence; D-108 is provisional operating policy, not a proven latency ranking. Then continue the owner decisions (D-93, ORG-01/D-62, numbering trade-off), D-66, D-73, D-94–D-105, remaining approval-kernel scope, and the 100M-line run. |
 | Branch | `arena/4d5526d6-universal-erp` (active; branched from `main` @ `85644ec8d11938ab6cd45e3a6af4a0465c7c316a`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
@@ -396,14 +396,14 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E47 is in progress — D-116 closure** (`docs/reviews/EPIC_E47.md`, ADR-0056). The five-configuration capacity
+**E47 is ready for merge (PR #54; all four GitHub CI jobs pass) — D-116 closure** (`docs/reviews/EPIC_E47.md`, ADR-0056). The five-configuration capacity
 matrix now runs seven independent repeats per cell; each p50, p95, p99 and throughput median is accompanied by its
 observed min–max range, with all repeats preserved in `evidence/platform/capacity.txt`. The verdict report is
 `evidence/platform/capacity_interval.txt`; 0 of 30 p95 comparisons separated by non-overlapping ranges. This does
 not prove equality and is not a confidence interval or SLA. The E35 latency ranking is withdrawn as a finding:
 D-112 remains unresolved and D-108's settings are provisional operating policy, while ADR-0052's connection-budget
 check remains in force. Reproduce with `ERP_CAP_ENTRIES=300000 ERP_CAP_REPEATS=7 ./tools/run_capacity_checks.sh`.
-Finish full validation and CI before marking E47 delivered.
+Local validation and all four GitHub CI jobs pass; merge PR #54 before marking E47 delivered and D-116 closed.
 
 **E45 is delivered** (`docs/reviews/EPIC_E45.md`, ADR-0054, `evidence/finance/statement_measurements.txt` and
 `evidence/finance/integration_statements_measured.txt`, reproduce with `./tools/run_statement_checks.sh`): **the
@@ -479,9 +479,8 @@ What follows, in the order the evidence argues for it:
 3. **The long tail on the record**: **D-113–D-115 are closed in E44** (unexpected grants, one tenant per `plan`, one
    transaction per backfill), **D-117 and D-118 in E43** (the in-process saturation gauge and the unchecked
    `--workers N` pool), **D-121 is closed in E46** (two API tests asserted the absence of a database; they now assert the route's answer,
-   and CI runs the database-free suite against a live database so the class of test cannot return), **D-116 closes
-   in E47** (seven repeats per capacity cell, median-plus-observed-range reporting, no separated p95 comparisons),
-   while D-112 remains unresolved under the new rule and D-108's sizing stays provisional. Still open: D-66's
+   and CI runs the database-free suite against a live database so the class of test cannot return), **D-116 is addressed by E47** (PR #54; CI green, merge pending: seven repeats per cell, median-plus-observed-range
+   reporting, no separated p95 comparisons), while D-112 remains unresolved under the new rule and D-108's sizing stays provisional. Still open: D-66's
    `/health/scheduler` half (one line in a runbook), D-73, D-94–D-105,
    the approval kernel, and the 100M-line run. **A measurable balance sheet is no longer on that list: E45 measured
    it** — the four statements on a company, at production size, agreeing with each other, with the equation computed
@@ -611,7 +610,7 @@ evidence/phase0/                      ← actual test output
 
 | Date | Change | By |
 |---|---|---|
-| 14 Nov 2026 | E47 implementation and evidence recorded; CI/PR validation pending. D-116 uses seven independent repeats for each of 15 capacity cells and reports p50/p95/p99/RPS medians with observed min–max ranges. `evidence/platform/capacity.txt` preserves repeat-level results; `capacity_interval.txt` finds 0 of 30 separated p95 comparisons. Overlap means inconclusive, not equal; the matrix is not an SLA or confidence interval. ADR-0056 governs; deployment guidance no longer claims the old E35 comparisons establish a latency ranking. D-112 remains unresolved; D-108 is provisional policy; ADR-0052's hard connection budget is unaffected. Local Ruff/format, strict mypy, unit/API tests, six focused interval tests and live-PostgreSQL integration tests passed. Reproduce: `ERP_CAP_ENTRIES=300000 ERP_CAP_ROUNDS=2 ERP_CAP_REPEATS=7 ./tools/run_capacity_checks.sh` | CTO / architect agent |
+| 14 Nov 2026 | E47 implementation and evidence recorded; PR #54 is open, all four GitHub CI jobs pass, merge pending. D-116 uses seven independent repeats for each of 15 capacity cells and reports p50/p95/p99/RPS medians with observed min–max ranges. `evidence/platform/capacity.txt` preserves repeat-level results; `capacity_interval.txt` finds 0 of 30 separated p95 comparisons. Overlap means inconclusive, not equal; the matrix is not an SLA or confidence interval. ADR-0056 governs; deployment guidance no longer claims the old E35 comparisons establish a latency ranking. D-112 remains unresolved; D-108 is provisional policy; ADR-0052's hard connection budget is unaffected. Ruff/format, strict mypy, unit/API tests, six focused interval tests, live-PostgreSQL integration tests, and all four PR CI jobs passed. Reproduce: `ERP_CAP_ENTRIES=300000 ERP_CAP_ROUNDS=2 ERP_CAP_REPEATS=7 ./tools/run_capacity_checks.sh` | CTO / architect agent |
 | 14 Nov 2026 | Phase 0 delivered: 13 ADRs, PRD/FRS/SRS, architecture, DB design, security, deployment, accounting engine, BD localisation, backlog, roadmap, budget, QA strategy, licence register, 187-module machine-readable catalogue + validator (27 tests passing) | CTO / architect agent |
 | 14 Nov 2026 | Catalogue defects found by the validator and fixed: 1 dependency cycle, 4 scheduling contradictions, 6 edition mismatches | CTO / architect agent |
 | 14 Nov 2026 | Phase 0 merged to `main` (PR #1, `53022ec`) after correcting weighted scores and the requirement count | CTO / architect agent |
