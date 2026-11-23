@@ -1,0 +1,22 @@
+# The statements, measured on a company — the integration proof (epic E45, ADR-0054)
+# captured 2026-11-23T04:13:46Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+
+============================= test session starts ==============================
+collecting ... collected 8 items
+
+tests/integration/test_statements_measured.py::test_the_company_chart_is_mapped_and_every_mapping_was_audited PASSED [ 12%]
+tests/integration/test_statements_measured.py::test_the_opening_position_went_through_the_staged_import PASSED [ 25%]
+tests/integration/test_statements_measured.py::test_the_four_statements_render_the_figures_worked_out_by_hand PASSED [ 37%]
+tests/integration/test_statements_measured.py::test_the_statements_agree_with_each_other PASSED [ 50%]
+tests/integration/test_statements_measured.py::test_the_equation_follows_the_account_types_and_not_the_captions PASSED [ 62%]
+tests/integration/test_statements_measured.py::test_an_unmapped_account_stops_the_statements_and_names_itself PASSED [ 75%]
+tests/integration/test_statements_measured.py::test_the_statements_render_on_the_load_instruments_own_chart PASSED [ 87%]
+tests/integration/test_statements_measured.py::test_the_close_moves_the_result_into_retained_earnings_and_the_statements_still_agree PASSED [100%]
+
+=============================== warnings summary ===============================
+../.venv/lib/python3.11/site-packages/starlette/testclient.py:40
+  /home/user/universal-erp/.venv/lib/python3.11/site-packages/starlette/testclient.py:40: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.
+    _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+========================= 8 passed, 1 warning in 9.29s =========================

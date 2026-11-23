@@ -1,0 +1,144 @@
+# The statements, measured on a company — raw output (epic E45, ADR-0054)
+# captured 2026-11-23T04:12:42Z · engine: PostgreSQL 16.2 on x86_64-pc-linux-gnu
+# the numbers below are measured on this machine, not a target: a shared CI box and a laptop disagree by 2-3x
+
+# The ledger under load (epics E28 and E29; ADR-0037, ADR-0038)
+
+# The statements, on a company (epic E45; ADR-0054).
+
+
+**volume:** 1 journal entries, 3 journal lines, one tenant
+
+generated 510000 entries / 1020000 lines in 41.4s
+projected them into 1,262 rollup rows (triggers were off; the rebuild is the runbook)
+
+**volume:** 510,001 journal entries, 1,020,003 journal lines, one tenant
+
+## Latency, through the service layer
+
+| path | what it reads | min ms | median ms | p95 ms | max ms |
+|---|---|---:|---:|---:|---:|
+| a posting, with the guard, at volume | post_entry, 2 lines | 8 | 9 | 10 | 10 |
+| the trial balance as of today | the projection, one row per account per day | 3 | 4 | 4 | 4 |
+| the trial balance at mid-year | the projection, bounded at 30 June | 3 | 3 | 4 | 4 |
+| one account's ledger for the year | its lines; the opening balance is projected | 18 | 19 | 64 | 64 |
+| the entry list, first page | limit 50, offset 0 | 9 | 9 | 9 | 9 |
+| the entry list, page 101 | limit 50, offset 5000 | 11 | 11 | 12 | 12 |
+| the balance sheet | as of today, with its comparatives | 5 | 5 | 5 | 5 |
+| the profit-and-loss statement | the projection, over the year | 4 | 4 | 4 | 4 |
+| the equity statement | the projection, opening and range | 9 | 10 | 10 | 10 |
+| the cash-flow statement | the projection, classified and reconciled | 4 | 4 | 5 | 5 |
+| the trial balance from the lines (pre-E29) | the same rows, without the projection | 736 | 743 | 777 | 777 |
+| the projection's verifier | recompute from the lines and compare | 1014 | 1021 | 1052 | 1052 |
+
+## The cost of isolation
+
+| measurement | result |
+|---|---|
+| the trial balance's SQL as it is written today (E29), `app_rw` | 1.8 ms |
+| the same, policy bypassed | 1.4 ms |
+| **the cost of isolation, today's query** | +0.3 ms (+24%) |
+| the trial balance's SQL as it was written before E29 (the lines), `app_rw` | 648 ms median, 704 ms p95 |
+| the same, policy bypassed | 596 ms median, 643 ms p95 |
+| **the cost of isolation, the pre-E29 query** | +52 ms (+9%) |
+
+## Did the statements grow with the book?
+
+| path | the company, before the volume | at production size | grew with the book? |
+|---|---:|---:|---|
+| the balance sheet | 5.9 ms | 4.7 ms | no |
+| the profit-and-loss statement | 5.0 ms | 3.5 ms | no |
+| the equity statement | 12.7 ms | 8.4 ms | no |
+| the cash-flow statement | 4.9 ms | 3.7 ms | no |
+| one account's ledger (the drill-down) | 2.7 ms | 21.6 ms | yes |
+
+## The statements agree
+
+| what was checked | figures | answer |
+|---|---|---|
+| the balance sheet, by account type | assets 459135560.0000 = liabilities 92026780.0000 + equity 600000.0000 + result 366508780.0000 | yes |
+| the income statement's result is the balance sheet's result | 366508780.0000 = 366508780.0000 | yes |
+| the equity statement's result is the income statement's result | 366508780.0000 = 366508780.0000 | yes |
+| the equity statement reconciles to the ledger | opening 0, closing 600000.0000 | yes |
+| the cash-flow statement reconciles to the movement on cash | net 92628460.0000, movement 92628460.0000 | yes |
+| the cash account | 1010 | — |
+| an account with a balance and no mapping | `FIN-MAPPING-INCOMPLETE` naming 1010 | refused |
+| mapped again, the balance sheet renders | — | yes |
+
+## The plans
+
+**the trial balance (as of today)**
+
+```text
+Finalize GroupAggregate (actual rows=245 loops=1)
+  Group Key: a.code
+  Buffers: shared hit=15012 read=13521 written=11, temp read=7660 written=7688
+  ->  Gather Merge (actual rows=727 loops=1)
+        Workers Planned: 2
+        Workers Launched: 2
+        Buffers: shared hit=15012 read=13521 written=11, temp read=7660 written=7688
+        ->  Sort (actual rows=242 loops=3)
+              Sort Key: a.code
+              Sort Method: quicksort  Memory: 62kB
+              Buffers: shared hit=15012 read=13521 written=11, temp read=7660 written=7688
+              Worker 0:  Sort Method: quicksort  Memory: 63kB
+              Worker 1:  Sort Method: quicksort  Memory: 62kB
+              ->  Partial HashAggregate (actual rows=242 loops=3)
+                    Group Key: a.code
+                    Batches: 1  Memory Usage: 285kB
+                    Buffers: shared hit=14996 read=13521 written=11, temp read=7660 written=7688
+                    Worker 0:  Batches: 1  Memory Usage: 285kB
+                    Worker 1:  Batches: 1  Memory Usage: 285kB
+                    ->  Result (actual rows=311672 loops=3)
+                          One-Time Filter: ((NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid = '01a2069b-30d6-7d05-8325-96676da76af2'::uuid)
+                          Buffers: shared hit=14996 read=13521 written=11, temp read=7660 written=7688
+                          ->  Parallel Hash Join (actual rows=311672 loops=3)
+                                Hash Cond: (l.entry_id = e.id)
+                                Buffers: shared hit=14996 read=13521 written=11, temp read=7660 written=7688
+                                ->  Hash Join (actual rows=340005 loops=3)
+                                      Hash Cond: (l.account_id = a.id)
+                                      Buffers: shared hit=6062 read=10675
+                                      ->  Parallel Seq Scan on journal_line l (actual rows=340005 loops=3)
+                                            Filter: (tenant_id = '01a2069b-30d6-7d05-8325-96676da76af2'::uuid)
+                                            Buffers: shared hit=6047 read=10675
+                                      ->  Hash (actual rows=251 loops=3)
+                                            Buckets: 1024  Batches: 1  Memory Usage: 21kB
+                                            Buffers: shared hit=15
+                                            ->  Seq Scan on account a (actual rows=251 loops=3)
+                                                  Filter: (tenant_id = '01a2069b-30d6-7d05-8325-96676da76af2'::uuid)
+                                                  Buffers: shared hit=15
+                                ->  Parallel Hash (actual rows=155836 loops=3)
+                                      Buckets: 262144  Batches: 4  Memory Usage: 7584kB
+                                      Buffers: shared hit=8912 read=2846 written=11, temp written=1560
+                                      ->  Parallel Seq Scan on journal_entry e (actual rows=155836 loops=3)
+                                            Filter: ((status = ANY ('{POSTED,REVERSED}'::text[])) AND (entry_date <= '2026-11-23'::date) AND (tenant_id = '01a2069b-30d6-7d05-8325-96676da76af2'::uuid))
+                                            Rows Removed by Filter: 14167
+                                            Buffers: shared hit=8912 read=2846 written=11
+Planning:
+  Buffers: shared hit=21
+Planning Time: 0.444 ms
+Execution Time: 710.314 ms
+```
+
+**the entry list (limit 50, offset 5000)**
+
+```text
+Limit (actual rows=50 loops=1)
+  Buffers: shared hit=1418 read=7106 written=5853
+  ->  Incremental Sort (actual rows=5050 loops=1)
+        Sort Key: entry_date DESC, entry_no DESC
+        Presorted Key: entry_date
+        Full-sort Groups: 1  Sort Method: quicksort  Average Memory: 29kB  Peak Memory: 29kB
+        Pre-sorted Groups: 1  Sort Method: quicksort  Average Memory: 982kB  Peak Memory: 982kB
+        Buffers: shared hit=1418 read=7106 written=5853
+        ->  Index Scan Backward using entry_tenant_date_idx on journal_entry e (actual rows=8501 loops=1)
+              Index Cond: (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)
+              Buffers: shared hit=1412 read=7106 written=5853
+Planning:
+  Buffers: shared hit=13
+Planning Time: 0.137 ms
+Execution Time: 43.890 ms
+```
+
+
+RESULT: measured (tenant 01a2069b-30d6-7d05-8325-96676da76af2)

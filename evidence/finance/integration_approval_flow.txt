@@ -50,4 +50,4 @@ tests/integration/test_approval_flow.py::test_the_api_refuses_a_direct_post_with
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 38 passed, 1 warning in 27.40s ========================
+======================== 38 passed, 1 warning in 14.22s ========================

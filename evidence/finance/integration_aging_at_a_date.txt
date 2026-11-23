@@ -19,4 +19,4 @@ tests/integration/test_aging_as_at_date.py::test_a_december_payment_does_not_mov
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 7 passed, 1 warning in 10.02s =========================
+========================= 7 passed, 1 warning in 3.14s =========================
