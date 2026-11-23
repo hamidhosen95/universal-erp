@@ -93,3 +93,13 @@ are different facts, and only the second one is capacity.
   different epic with a different risk profile.
 - **A dynamic limiter** (resizing handlers at runtime from load) is a controller with no feedback signal yet — the
   process cannot even see how many handlers are busy (D-117).
+
+## E47 follow-up — qualification by ADR-0056
+
+ADR-0056 supersedes the comparative performance conclusions above wherever they rely on E35's two-run point estimates.
+E47 repeated each capacity cell seven times and found that **none of the 30 p95 comparisons had disjoint observed
+ranges**. Accordingly, this ADR's statements that D-112 was refuted by latency, that a wider pool bought nothing on
+this hardware, and that two workers improved the tail are historical E35 interpretations, not findings supported by
+the governing comparison rule. They must not be used as an SLA or as proof that a configuration is faster. The
+operating choices remain provisional defaults pending workload-specific evidence; D-112's comparative latency
+hypothesis remains unresolved. The independently verified connection-budget check from ADR-0052 is unaffected.

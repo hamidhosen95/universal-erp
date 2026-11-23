@@ -5,24 +5,10 @@
 
 | Field | Value |
 |---|---|
-| Last updated | **23 November 2026** |
-| Current phase | **P1 Platform foundation + accounting core + approval kernel + procurement slice 1 — E01, E02, E04 (ledger), E04b (statements, close, opening balances), E04c (equity, cash flow, comparatives, drill-down), E04d (notes, schedules, statement package), E05 (parties, invoices, receipts, aging, reconciliation), E06 (payables: supplier bills, payments, withholding, duplicate detection, aging, reconciliation — one trigger implementation shared by both sides), E07 (the approval kernel: maker-checker enforced in the database on four consequential actions) E08 (procurement slice 1: purchase order → goods receipt → exact three-way match) and E09 (the perpetual GR/IR accrual, with the leg proven from the documents) and E10 (the procure-to-pay month proved end to end against figures computed by hand) implemented** E11 (the job scheduler: cron and interval jobs, at-least-once, one live run per job enforced by a unique index, bounded backoff, `DEAD` as the dead-letter queue with replay) and E12 (notifications: a message is a fact, a delivery is an attempt, the recipient is a permission, and the retry engine is the scheduler's) E13 (supervision: the fleet beats, and silence is answered from outside it) E14 (the order-to-cash month proved whole, and the close now reconciles both sides of the ledger) E15 (provenance: one entry traced back to the document that wrote it, across modules) E16 (a year of closes: twelve periods, retained earnings accumulating, comparatives derived, and the annual statement that closing used to erase) E17 (the period lock's edges: a locked month can still transfer its result into retained earnings, and a gap, an overlap or an empty period is refused by name) E18 (the package a client receives: the notes tie after the closes, and the four statements must agree with each other) E19 (two writers, one ledger: entry numbering and the close under contention, with the close now holding the row it freezes) E20 (what a date means: every date the product invents is the tenant's day in its own region, and an unknown region is refused) E21 (the lock's second door: a reversal can be recorded inside a closed month, and the mark must name the posted reversal of that entry) E22 (the report at a date: an open amount at `as_of` is total minus the allocations recorded by then, the ledger is read at the same date, and the close reconciles the month it closes) and E23 (the close sees both sides and the drafts: payables reconciled at the period end, and a draft invoice or bill blocks the month by name) implemented** E24 (an accrual that will never reverse, released on the record) and E25 (a wrong release corrected by a restore, in the same record) E26 (the deliveries received before the declaration accrued by a catch-up, into an open period, in the same transaction as the declaration whose caveat it clears) E27 (the email transport proved against a real SMTP server, failures classified as permanent or transient, and the dead letter given one human-only door) and E28 (the ledger measured at a million lines, and the architecture's load-test claim replaced with a curve) implemented** E29 (the projection the statements read, and its witness, rebuild and door), E30 (writers: the queue behind ADR-0009's counter, measured), E31 (sixteen readers, and the night watch on the projection), E32 (the drill-down asks for a page, 3.5–4.3× faster at every reader count), E33 (the API measured through HTTP, and a saturated pool answering 503 `PLATFORM-BUSY`) and E34 (the permission reconciler: a permission an existing installation's roles never received is now reported, repaired, noticed nightly and backfilled by migration) and E35 (capacity: the handler bound is a setting, the process says what it was given, and the sizing is decided by measurement — more workers, not more connections) and E36 (the authentication every request pays for: four statements became one query, 2.8 ms became 1.7, and the count is now a test) and E37 (one transaction per service call, decided by measuring the alternative: 0.25–0.43 ms is not worth a route that loses a write it reported as saved) and E38 (the approval gate on every door into the ledger: a manual
-journal created with `post=true` no longer skips the second human, at a measured cost of two statements) E39 (the
-write path at production size measured: a posting does not grow with the book, two reads it never used are gone, and the
-≥ 200/s promise is met by the deployed shape — 226 postings/s at 300,849 entries) E40 (the batch door: many vouchers,
-one transaction, one contiguous number range, 674–751 vouchers/s where the single door gave 111–198) E41 (the book the planner has
-been told about: absent statistics cost the drill-down 30–36×, so a scheduled control reports them and the runbook repairs
-them) and E42 (a plan for the values it was given: a generic plan preferred on a cheaper estimate made the eleventh report
-through a connection six times slower, so every connection refuses one) and E43 (a process that says what it is carrying:
-the capacity response gained a `load` block — requests in flight, handler threads busy and waiting, this process's own
-pool checked out — and a configuration whose pools cannot fit the server's `max_connections` now refuses to start with
-the arithmetic in the message) and E44 (authority leaves by name: a permission is retired rather than deleted, only a
-person may remove a grant of one, and the installation is asked and repaired in one sweep and one chunked backfill) and
-E45 (the balance sheet, measured: the load instrument's book is a company, all four statements are measured on it at
-production size and agree with each other, the equation is computed from the account types and not the captions, and
-the refusal still names the account it refuses) and E46 (the suite does not need a missing database: the two API tests that asserted the absence of a database now assert the route's own answer, and CI runs the database-free suite against a live PostgreSQL in a disposable database — D-121 closed) implemented |
-| Next phase | **E46 is delivered** (`docs/reviews/EPIC_E46.md`, ADR-0055, `evidence/platform/api_database_independence.txt`, reproduce with `./tools/run_db_independence_checks.sh`): **D-121 is closed — the suite does not need a missing database.** Two API tests asserted `500 INTERNAL` "because there is no database here", so they passed only while the application DSN pointed at nothing and failed the moment it pointed at a real installation, where the same two requests answer **200**. They were testing the right things — that the password-change gate does not lock a user out of the door that lets them change their password, and that the operator surface is behind the platform key — in a way that asserted the *environment* instead of the product. Both now substitute the service they need (`monkeypatch.setattr` at the seam, the house style) and assert the **route's** answer: **200**, with the service asked, and the two 401 refusals kept where they were. The suite has **one** configuration instead of two — **753 passed** with and without a database — and CI now runs it **twice**, the second time against a live PostgreSQL 16 in a **disposable** database, so a test that passes only because nothing is behind it fails the build instead of surviving it. The second reading of the epic was a safety finding: against a live database the suite is **not read-only** — the guard audits every refusal it makes, so a run writes **69** `access.denied:*` rows (44 `ai-human-only`, 25 `missing-permission`, and nothing else) — so any gate that runs it against a database must own that database, and the new job does (its own container, its own database, thrown away with the job). The filed assertions are kept as the **control**: against a live database they must fail, and the evidence file shows them failing. No migration, no SQL file, no permission, no API change — **145 operations**, **55 ADRs**. **Next:** your decisions (**D-93** thresholds, **ORG-01**/E07-8 with D-62, the numbering trade-off), then **D-116**, D-66's `/health/scheduler` half, **D-73**, **D-94**–**D-105**, the approval kernel's remaining scope, the 100M-line run |
-| Branch | `arena/5d478b1f-universal-erp` (from `main` @ `b1bb80e`; E45 merged as `b1bb80e`) |
+| Last updated | **14 November 2026** |
+| Current phase | P1 remains in progress. E01–E46 are delivered; **E47 is being completed on this branch** to close D-116 with repeated capacity observations, median-plus-observed-range reporting, ADR-0056, raw evidence, and corrected deployment guidance. |
+| Next phase | Finish E47 validation and CI before calling it delivered. D-116 closes only with the seven-repeat evidence and ADR-0056 rule. All 30 p95 comparisons in the current sweep overlap; this does not establish equality. D-112 remains unresolved by this evidence; D-108 is provisional operating policy, not a proven latency ranking. Then continue the owner decisions (D-93, ORG-01/D-62, numbering trade-off), D-66, D-73, D-94–D-105, remaining approval-kernel scope, and the 100M-line run. |
+| Branch | `arena/4d5526d6-universal-erp` (active; branched from `main` @ `85644ec8d11938ab6cd45e3a6af4a0465c7c316a`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -410,17 +396,14 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
-**E46 is delivered** (`docs/reviews/EPIC_E46.md`, ADR-0055, `evidence/platform/api_database_independence.txt`,
-reproduce with `./tools/run_db_independence_checks.sh`): **D-121 is closed — the suite does not need a missing
-database.** Two API tests asserted `500 INTERNAL` "because there is no database here", so they passed only while
-the application DSN pointed at nothing, and answered **200** — and failed — the moment it pointed at a real
-installation. The tests were right about the product and wrong about the question: they asked what the layer behind
-the route answered, and the answer depended on whether a server existed. Both now substitute the service they need
-at the seam and assert the **route's** answer, so the suite has **one** configuration: **753 passed** with and
-without a database. CI runs it **twice** — once hermetic, once against a live PostgreSQL 16 in a **disposable**
-database — so the class of test cannot come back unnoticed. The safety finding is now on the record too: against a
-live database the suite **writes** — **69** `access.denied:*` rows a run, because the guard audits every refusal it
-makes — so the job owns its database, and the filed assertions are kept as the **control** that must fail.
+**E47 is in progress — D-116 closure** (`docs/reviews/EPIC_E47.md`, ADR-0056). The five-configuration capacity
+matrix now runs seven independent repeats per cell; each p50, p95, p99 and throughput median is accompanied by its
+observed min–max range, with all repeats preserved in `evidence/platform/capacity.txt`. The verdict report is
+`evidence/platform/capacity_interval.txt`; 0 of 30 p95 comparisons separated by non-overlapping ranges. This does
+not prove equality and is not a confidence interval or SLA. The E35 latency ranking is withdrawn as a finding:
+D-112 remains unresolved and D-108's settings are provisional operating policy, while ADR-0052's connection-budget
+check remains in force. Reproduce with `ERP_CAP_ENTRIES=300000 ERP_CAP_REPEATS=7 ./tools/run_capacity_checks.sh`.
+Finish full validation and CI before marking E47 delivered.
 
 **E45 is delivered** (`docs/reviews/EPIC_E45.md`, ADR-0054, `evidence/finance/statement_measurements.txt` and
 `evidence/finance/integration_statements_measured.txt`, reproduce with `./tools/run_statement_checks.sh`): **the
@@ -496,9 +479,10 @@ What follows, in the order the evidence argues for it:
 3. **The long tail on the record**: **D-113–D-115 are closed in E44** (unexpected grants, one tenant per `plan`, one
    transaction per backfill), **D-117 and D-118 in E43** (the in-process saturation gauge and the unchecked
    `--workers N` pool), **D-121 is closed in E46** (two API tests asserted the absence of a database; they now assert the route's answer,
-   and CI runs the database-free suite against a live database so the class of test cannot return), and what is left
-   is **D-116** (the capacity matrix is a shape and not an SLA), D-66's `/health/scheduler` half (one line in a
-   runbook), D-73, D-94–D-105,
+   and CI runs the database-free suite against a live database so the class of test cannot return), **D-116 closes
+   in E47** (seven repeats per capacity cell, median-plus-observed-range reporting, no separated p95 comparisons),
+   while D-112 remains unresolved under the new rule and D-108's sizing stays provisional. Still open: D-66's
+   `/health/scheduler` half (one line in a runbook), D-73, D-94–D-105,
    the approval kernel, and the 100M-line run. **A measurable balance sheet is no longer on that list: E45 measured
    it** — the four statements on a company, at production size, agreeing with each other, with the equation computed
    from the account types and the refusal still naming the account it refuses.
@@ -627,6 +611,7 @@ evidence/phase0/                      ← actual test output
 
 | Date | Change | By |
 |---|---|---|
+| 14 Nov 2026 | E47 implementation and evidence recorded; CI/PR validation pending. D-116 uses seven independent repeats for each of 15 capacity cells and reports p50/p95/p99/RPS medians with observed min–max ranges. `evidence/platform/capacity.txt` preserves repeat-level results; `capacity_interval.txt` finds 0 of 30 separated p95 comparisons. Overlap means inconclusive, not equal; the matrix is not an SLA or confidence interval. ADR-0056 governs; deployment guidance no longer claims the old E35 comparisons establish a latency ranking. D-112 remains unresolved; D-108 is provisional policy; ADR-0052's hard connection budget is unaffected. Local Ruff/format, strict mypy, unit/API tests, six focused interval tests and live-PostgreSQL integration tests passed. Reproduce: `ERP_CAP_ENTRIES=300000 ERP_CAP_ROUNDS=2 ERP_CAP_REPEATS=7 ./tools/run_capacity_checks.sh` | CTO / architect agent |
 | 14 Nov 2026 | Phase 0 delivered: 13 ADRs, PRD/FRS/SRS, architecture, DB design, security, deployment, accounting engine, BD localisation, backlog, roadmap, budget, QA strategy, licence register, 187-module machine-readable catalogue + validator (27 tests passing) | CTO / architect agent |
 | 14 Nov 2026 | Catalogue defects found by the validator and fixed: 1 dependency cycle, 4 scheduling contradictions, 6 edition mismatches | CTO / architect agent |
 | 14 Nov 2026 | Phase 0 merged to `main` (PR #1, `53022ec`) after correcting weighted scores and the requirement count | CTO / architect agent |

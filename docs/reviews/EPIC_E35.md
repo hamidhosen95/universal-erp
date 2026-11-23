@@ -2,8 +2,13 @@
 
 **Status: delivered.** Decision: `ADR-0044-add-processes-not-connections.md`. Instrument:
 `tools/run_capacity_checks.sh` (five configurations, `backend/tools/load_api.py` driving each). Reading:
-`evidence/platform/capacity.txt`. **Closes D-112 (refuted); decides D-108.** Branch
+`evidence/platform/capacity.txt`. **Original E35 disposition:** closes D-112 (refuted); decides D-108. Branch
 `arena/6b65eb6c-universal-erp`, cut from `d002f95`.
+
+**E47 follow-up:** D-116 is now closed by `EPIC_E47.md` and ADR-0056. E47's seven-repeat ranges overlap in all 30
+p95 comparisons. Under that governing rule, this epic's comparative latency conclusions for D-112 and D-108 are
+historical interpretations, not demonstrated findings: D-112 remains unresolved, and D-108's sizing is a provisional
+operating choice rather than a proven performance ranking. See E47 and the current guidance in `DEPLOYMENT.md`.
 
 ## 1. Why this epic existed
 

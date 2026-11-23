@@ -137,31 +137,29 @@ names every disagreeing account with both figures; **it repairs nothing** — a 
 what it found, and the repair (`fin.rebuild_account_rollup`) is deliberately not the runtime role's to call. The alarm is
 the run's own status, so the monitors above already cover it: alert on `DEAD` runs (E11's rule) and on this job's code.
 
-**Add worker processes, not connections** (E35, ADR-0044). The pool is per process, so a deployment's connection
-budget is `workers × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)` and it must fit inside PostgreSQL's `max_connections`
-with room for migrations and an operator's psql. **That arithmetic was wrong by half, and E43 corrected it** (ADR-0052):
-a worker opens **two** pools — the runtime engine *and* the admin engine — each `pool + overflow` wide, so the real
-figure is `workers × 2 × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)`: **twenty** connections per worker at the default
-5 + 5, not ten. The check below uses the corrected arithmetic and refuses a start that cannot fit. E33 measured where the ceiling lands (on 2 vCPU with 5 + 5 the API
-plateaued at eleven connections and the trial balance rose from 12 ms at one client to 251 ms at thirty-two, ADR-0042);
-E35 measured what to do about it, five configurations in two runs (`evidence/platform/capacity.txt`):
+**Budget connections before adding workers** (E35, E43; ADR-0044, ADR-0052). The pool is per process, so a
+worker opens **two** pools — the runtime engine and the admin engine — each `pool + overflow` wide. The deployment's
+connection budget is `workers × 2 × (ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW)`: **twenty** connections per worker at
+the default 5 + 5, plus the operator reserve. The startup check uses this corrected arithmetic and refuses a start
+that cannot fit in PostgreSQL's `max_connections`.
 
-| configuration (2 vCPU, 300k entries) | trial balance @ 32 clients p50 / p95 / rps |
-|---|---|
-| pool 5 + 5, anyio's 40 handlers (default) | 208 / 293 ms / 5 |
-| pool 5 + 5, 10 handlers | 210 / 325 ms / 4 |
-| pool 10 + 10, 40 handlers | 232 / 404 ms / 4 |
-| pool 10 + 10, 20 handlers | 316 / 489 ms / 3 |
-| **two worker processes**, 5 + 5 each | **146 / 241 ms / 6** |
+The five-configuration capacity matrix is now repeated (E47, ADR-0056): each cell has seven independent repeats on
+one 2 vCPU machine with a 300,000-entry book. `evidence/platform/capacity.txt` retains the protocol, process
+read-backs and per-repeat raw results; `evidence/platform/capacity_interval.txt` reports medians beside observed
+min–max ranges and applies the non-overlap rule. **None of the 30 pairwise p95 comparisons was separated by its
+observed ranges.** This is not proof that the configurations are equal. It means this run established no p95 ranking;
+the old two-run point estimates are not findings and the matrix is not an SLA. The observed ranges are not confidence
+intervals and do not predict future deployments.
 
-So: **one worker per vCPU, ten connections each** — and `ERP_HANDLER_THREADS` (0–512, default **0** = anyio's 40) is
-there for an operator who wants a bound for their own reasons, not because a smaller number is faster. It is not:
-matching the handlers to the connections lengthened the p95 in both runs. `GET /health/capacity` reports what a running
-process was actually given — check it after any change, because an environment variable a worker never read looks
-exactly like one that was applied. `ERP_DB_POOL_TIMEOUT` (1–120 s, default **10**) is how long a request may wait for one of those connections
-before it is answered `503 PLATFORM-BUSY` with a `Retry-After` — before E33 it waited SQLAlchemy's 30 seconds and then
-said `500 INTERNAL`, which is a lie about whose fault it was. Alert on the rate of `PLATFORM-BUSY`: it is the one
-signal that says "add capacity" using the API's own vocabulary.
+Keep the default settings unless the service's own workload and telemetry justify a change. `ERP_WORKER_PROCESSES`
+and uvicorn's `--workers` must agree, the connection-budget check must fit, and operators should read
+`GET /health/capacity` after a change to verify the effective settings and watch `PLATFORM-BUSY`. Do not infer from
+the E35/E47 matrix that matching handler and connection counts is slower, a wider pool is equivalent, or an extra
+worker improves latency; those comparative claims need a measurement whose observed ranges separate. `ERP_HANDLER_THREADS`
+(0–512, default **0** = anyio's 40) is an operator-selected bound, not a demonstrated optimization. `ERP_DB_POOL_TIMEOUT`
+(1–120 s, default **10**) is how long a request may wait for one of those connections before it is answered
+`503 PLATFORM-BUSY` with a `Retry-After`. Alert on the rate of `PLATFORM-BUSY`: it is the signal that says "add
+capacity" using the API's own vocabulary.
 
 **The connection budget is checked, and a start that cannot fit is refused** (E43, ADR-0052). A worker process opens
 **two** pools — the runtime engine and the admin engine — each `ERP_DB_POOL_SIZE + ERP_DB_MAX_OVERFLOW` wide, so the
@@ -361,11 +359,11 @@ is one row per tenant that every posting updates, so postings in a tenant serial
 numbers to plan with, and two of them are ceilings before the ledger is:
 
 * ~160 postings/s per tenant on 2 vCPU (the counter, on this hardware — 576,000 entries an hour);
-* the API's **connection pool**, 5 + 5 per process: above ten concurrent requests per worker the queue is the pool,
-  and the pool is now a decided size (E35, ADR-0044) — ten connections, and **more workers** rather than a wider pool,
-  because on 2 vCPU twenty connections performed like ten while a second process took the p95 from 293 to 241 ms.
-  `ERP_DB_POOL_SIZE`/`ERP_DB_MAX_OVERFLOW` remain knobs; use them only against a measured bottleneck, and read
-  `GET /health/capacity` afterwards to confirm they reached the process;
+* the API's **connection pool**, 5 + 5 per process: use the startup budget check to ensure both per-process pools
+  fit inside `max_connections`; `ERP_DB_POOL_SIZE`/`ERP_DB_MAX_OVERFLOW` remain knobs, but change them only against
+  a workload-specific measured bottleneck. E35/E47's latency matrix did not separate any p95 comparison, so it does
+  not establish that more workers or a wider pool is faster. Read `GET /health/capacity` afterwards to confirm the
+  effective settings;
 * the four-tenant control bought only 1.2×, so on small instances **add CPU before adding tenants**.
 
 The posting path is now measured at production size (E39, ADR-0048): on a 300,849-entry book, **one worker sustains 133

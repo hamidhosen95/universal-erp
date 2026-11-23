@@ -18,12 +18,22 @@ What it measures, and why each column is there:
 
 Three shapes, because they stress different things: a projection read that costs three milliseconds, a drill-down
 that costs tens, and a posting that takes the tenant's gapless counter (ADR-0009) and therefore queues by design.
+
+**Repeats, and the interval they buy** (epic E47, ADR-0056; closing D-116). A cell used to be one run of
+`clients × rounds` requests, and the programme compared two configurations on two such runs. Two runs agree often
+enough to be persuasive and are nowhere near enough to be an interval: a difference inside the run-to-run spread is
+not a finding, and no number here may be quoted as a service level without saying how much it moves. So a cell is now
+**N independent repeats** — each repeat a fresh set of clients against the running API — and the cell reports the
+**median across repeats** together with the **observed range** of the per-repeat numbers. The rule that decides a
+comparison is the one that needs no assumption about the distribution: two cells are **separated** only when their
+observed ranges do not overlap.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import statistics
 import sys
 import threading
@@ -33,20 +43,20 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 from sqlalchemy import create_engine, text
 
-from tools.load_ledger import ASSET_CODES, DEBIT_CODE, CREDIT_CODE, _print, _tenant
+from tools.load_ledger import CREDIT_CODE, DEBIT_CODE, INVENTORY_CODES, _print, _tenant
 
 API_SLUG = "load-api"
 
 
 @dataclass
-class Cell:
-    scenario: str
-    concurrency: int
-    rounds: int
+class Repeat:
+    """One independent run of a cell: fresh clients, its own latencies, its own connection peak."""
+
     latencies: list[float] = field(default_factory=list)
     statuses: Counter[int] = field(default_factory=Counter)
     failure_sample: str | None = None
@@ -73,6 +83,97 @@ class Cell:
     def rps(self) -> float:
         total = sum(self.latencies) / 1000
         return len(self.latencies) / total if total else 0.0
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "count": self.count,
+            "p50": self.percentile(0.50),
+            "p95": self.percentile(0.95),
+            "p99": self.percentile(0.99),
+            "rps": self.rps,
+            "db_peak": self.db_peak,
+            "statuses": {str(code): n for code, n in sorted(self.statuses.items())},
+        }
+
+
+@dataclass
+class Cell:
+    scenario: str
+    concurrency: int
+    rounds: int
+    repeats: list[Repeat] = field(default_factory=list)
+    label: str = ""
+    config: str = ""
+
+    @property
+    def count(self) -> int:
+        return sum(repeat.count for repeat in self.repeats)
+
+    @property
+    def statuses(self) -> Counter[int]:
+        merged: Counter[int] = Counter()
+        for repeat in self.repeats:
+            merged.update(repeat.statuses)
+        return merged
+
+    @property
+    def db_peak(self) -> int:
+        return max((repeat.db_peak for repeat in self.repeats), default=0)
+
+    @property
+    def failure_sample(self) -> str | None:
+        return next((repeat.failure_sample for repeat in self.repeats if repeat.failure_sample), None)
+
+    def _median_of(self, pick: Callable[[Repeat], float]) -> float:
+        """The median across repeats — the repeat is the unit of observation, not the request."""
+        values = [pick(repeat) for repeat in self.repeats]
+        return statistics.median(values) if values else 0.0
+
+    @property
+    def p50(self) -> float:
+        return self._median_of(lambda repeat: repeat.percentile(0.50))
+
+    @property
+    def p95(self) -> float:
+        return self._median_of(lambda repeat: repeat.percentile(0.95))
+
+    @property
+    def p99(self) -> float:
+        return self._median_of(lambda repeat: repeat.percentile(0.99))
+
+    @property
+    def rps(self) -> float:
+        return self._median_of(lambda repeat: repeat.rps)
+
+    def _range_of(self, pick: Callable[[Repeat], float]) -> tuple[float, float]:
+        values = [pick(repeat) for repeat in self.repeats]
+        return (min(values), max(values)) if values else (0.0, 0.0)
+
+    @property
+    def p50_range(self) -> tuple[float, float]:
+        return self._range_of(lambda repeat: repeat.percentile(0.50))
+
+    @property
+    def p95_range(self) -> tuple[float, float]:
+        return self._range_of(lambda repeat: repeat.percentile(0.95))
+
+    @property
+    def p99_range(self) -> tuple[float, float]:
+        return self._range_of(lambda repeat: repeat.percentile(0.99))
+
+    @property
+    def rps_range(self) -> tuple[float, float]:
+        return self._range_of(lambda repeat: repeat.rps)
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "config": self.config,
+            "scenario": self.scenario,
+            "concurrency": self.concurrency,
+            "rounds": self.rounds,
+            "repeats": [repeat.summary() for repeat in self.repeats],
+        }
 
 
 class DbWatcher:
@@ -128,7 +229,7 @@ def _scenarios(today: datetime.date) -> dict[str, Callable[[httpx.Client], httpx
 
     def drilldown(client: httpx.Client) -> httpx.Response:
         return client.get(
-            f"/api/v1/finance/accounts/{ASSET_CODES[1]}/ledger",
+            f"/api/v1/finance/accounts/{INVENTORY_CODES[1]}/ledger",
             params={"start": year_start.isoformat(), "end": today.isoformat()},
         )
 
@@ -158,17 +259,17 @@ def _scenarios(today: datetime.date) -> dict[str, Callable[[httpx.Client], httpx
     }
 
 
-def _run_cell(
+def _run_repeat(
     call: Callable[[httpx.Client], httpx.Response],
     *,
-    scenario: str,
     concurrency: int,
     rounds: int,
     base_url: str,
     token: str,
     dsn: str,
-) -> Cell:
-    cell = Cell(scenario=scenario, concurrency=concurrency, rounds=rounds)
+) -> Repeat:
+    """One independent run: every client is a fresh connection, and the run stands alone."""
+    repeat = Repeat()
     barrier = threading.Barrier(concurrency)
 
     def worker(_index: int) -> None:
@@ -179,25 +280,77 @@ def _run_cell(
                 try:
                     response = call(client)
                     elapsed = (time.perf_counter() - started) * 1000
-                    cell.record(response.status_code, elapsed, response.text)
+                    repeat.record(response.status_code, elapsed, response.text)
                 except Exception as exc:  # noqa: BLE001 — a client-side timeout is a result
-                    cell.record(0, (time.perf_counter() - started) * 1000, f"client error: {exc}")
+                    repeat.record(0, (time.perf_counter() - started) * 1000, f"client error: {exc}")
 
     with DbWatcher(dsn) as watcher:
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             list(pool.map(worker, range(concurrency)))
-        cell.db_peak = watcher.peak
+        repeat.db_peak = watcher.peak
+    return repeat
+
+
+def _run_cell(
+    call: Callable[[httpx.Client], httpx.Response],
+    *,
+    scenario: str,
+    concurrency: int,
+    rounds: int,
+    repeats: int,
+    base_url: str,
+    token: str,
+    dsn: str,
+) -> Cell:
+    cell = Cell(scenario=scenario, concurrency=concurrency, rounds=rounds)
+    for _ in range(max(1, repeats)):
+        cell.repeats.append(
+            _run_repeat(
+                call,
+                concurrency=concurrency,
+                rounds=rounds,
+                base_url=base_url,
+                token=token,
+                dsn=dsn,
+            )
+        )
     return cell
 
 
 def _row(cell: Cell) -> str:
     codes = ",".join(f"{code}×{n}" for code, n in sorted(cell.statuses.items()))
+    if not cell.count:
+        return (
+            f"| {cell.scenario} | {cell.concurrency} | {len(cell.repeats)} | 0 | – | – | – | – | "
+            f"{cell.db_peak} | {codes} |"
+        )
+    p50_low, p50_high = cell.p50_range
+    p95_low, p95_high = cell.p95_range
+    p99_low, p99_high = cell.p99_range
+    rps_low, rps_high = cell.rps_range
     return (
-        f"| {cell.scenario} | {cell.concurrency} | {cell.count} | {statistics.median(cell.latencies):.0f} | "
-        f"{cell.percentile(0.95):.0f} | {cell.percentile(0.99):.0f} | {cell.rps:.0f} | {cell.db_peak} | {codes} |"
-        if cell.count
-        else f"| {cell.scenario} | {cell.concurrency} | 0 | – | – | – | 0 | {cell.db_peak} | {codes} |"
+        f"| {cell.scenario} | {cell.concurrency} | {len(cell.repeats)} | {cell.count} | "
+        f"{cell.p50:.0f} ({p50_low:.0f}–{p50_high:.0f}) | "
+        f"{cell.p95:.0f} ({p95_low:.0f}–{p95_high:.0f}) | "
+        f"{cell.p99:.0f} ({p99_low:.0f}–{p99_high:.0f}) | "
+        f"{cell.rps:.1f} ({rps_low:.1f}–{rps_high:.1f}) | {cell.db_peak} | {codes} |"
     )
+
+
+def _repeat_table(cell: Cell) -> list[str]:
+    """The raw per-repeat numbers: the material the interval is computed from."""
+    lines = [
+        "",
+        "| repeat | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |",
+        "|---:|---:|---:|---:|---:|---:|---:|---|",
+    ]
+    for index, repeat in enumerate(cell.repeats, start=1):
+        codes = ",".join(f"{code}×{n}" for code, n in sorted(repeat.statuses.items()))
+        lines.append(
+            f"| {index} | {repeat.count} | {repeat.percentile(0.50):.0f} | {repeat.percentile(0.95):.0f} | "
+            f"{repeat.percentile(0.99):.0f} | {repeat.rps:.1f} | {repeat.db_peak} | {codes} |"
+        )
+    return lines
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -213,6 +366,18 @@ def main(argv: list[str] | None = None) -> int:
         help="comma-separated: trial,drilldown,posting,rollup",
     )
     parser.add_argument("--concurrency", default="1,4,8,16,32", help="comma-separated client counts")
+    parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="independent runs per cell (epic E47, ADR-0056): the cell reports the median across them and the "
+        "observed range, which is the interval a comparison has to clear",
+    )
+    parser.add_argument("--label", default="", help="the configuration's name, for the evidence")
+    parser.add_argument("--config", default="", help="the configuration's settings, for the evidence")
+    parser.add_argument(
+        "--json-out", default="", help="write the cells (with every repeat) to this JSON file"
+    )
     parser.add_argument(
         "--quiet",
         action="store_true",
@@ -258,6 +423,17 @@ def main(argv: list[str] | None = None) -> int:
         lines = conn.execute(
             text("SELECT count(*) FROM fin.journal_line WHERE tenant_id = :t"), {"t": str(tenant_id)}
         ).scalar()
+        # What the drill-down actually reads. E45 widened the chart, and a hard-coded account code is how this
+        # instrument came to be unrunnable (E47): the evidence has to say which account it opened and how many lines
+        # that account held, or "the drill-down" is a name rather than a measurement.
+        drilldown_lines = conn.execute(
+            text(
+                "SELECT count(*) FROM fin.journal_line l "
+                "JOIN fin.account a ON a.id = l.account_id "
+                "WHERE l.tenant_id = :t AND a.code = :code"
+            ),
+            {"t": str(tenant_id), "code": INVENTORY_CODES[1]},
+        ).scalar()
     admin.dispose()
 
     # The instrument's own engines also carry the API's application_name, and an idle pool of them would show up in
@@ -282,8 +458,14 @@ def main(argv: list[str] | None = None) -> int:
         _print("# The API under HTTP load (epic E33, ADR-0042)\n")
         _print(
             f"# book: {entries:,} entries / {lines:,} lines · pool {settings.db_pool_size}+{settings.db_max_overflow}"
-            f" · pool timeout {settings.db_pool_timeout}s · {args.rounds} rounds per client per cell\n"
+            f" · pool timeout {settings.db_pool_timeout}s · {args.rounds} rounds per client per cell"
+            f" · {args.repeats} repeat(s) per cell\n"
         )
+    # Printed even when quiet: this is a fact about what the measurement read, not a header.
+    _print(
+        f"# drill-down account: {INVENTORY_CODES[1]} ({int(drilldown_lines or 0):,} lines)"
+        f" · posting account: {DEBIT_CODE}\n"
+    )
 
     scenarios = _scenarios(datetime.date.today())
     wanted = [name.strip() for name in args.scenarios.split(",") if name.strip()]
@@ -297,23 +479,36 @@ def main(argv: list[str] | None = None) -> int:
         if key not in wanted:
             continue
         _print(f"## {scenario}\n")
-        _print("| scenario | clients | ok | p50 ms | p95 ms | p99 ms | rps | db conns (peak) | statuses |")
-        _print("|---|---:|---:|---:|---:|---:|---:|---:|---|")
+        _print(
+            "| scenario | clients | repeats | ok | p50 ms (range) | p95 ms (range) | p99 ms (range) | "
+            "rps (range) | db conns (peak) | statuses |"
+        )
+        _print("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
         for concurrency in (int(n) for n in args.concurrency.split(",")):
             cell = _run_cell(
                 scenarios[scenario],
                 scenario=scenario,
                 concurrency=concurrency,
                 rounds=args.rounds,
+                repeats=args.repeats,
                 base_url=args.base_url,
                 token=issued.token,
                 dsn=str(settings.database_admin_url),
             )
+            cell.label = args.label
+            cell.config = args.config
             cells.append(cell)
             _print(_row(cell))
+            for line in _repeat_table(cell):
+                _print(line)
             if cell.failure_sample and cell.statuses and min(cell.statuses) >= 400:
                 _print(f"\n> first failure body: `{cell.failure_sample}`\n")
         _print("")
+
+    if args.json_out:
+        with open(args.json_out, "w", encoding="utf-8") as handle:
+            json.dump([cell.summary() for cell in cells], handle, indent=2)
+            handle.write("\n")
 
     _print("RESULT: measured")
     return 0
