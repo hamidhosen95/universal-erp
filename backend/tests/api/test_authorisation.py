@@ -7,6 +7,7 @@ harness).
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
 
 import pytest
@@ -16,7 +17,7 @@ from app.platform.errors import ErrorCode
 from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import AI
 from app.platform.tenancy import service as tenancy_service
-from tests.conftest import principal
+from tests.conftest import TENANT_ID, principal
 
 AsPrincipal = Callable[[object], TestClient]
 
@@ -97,17 +98,30 @@ def test_password_change_gate_blocks_everything_else(client: TestClient, as_prin
 
 
 def test_password_change_gate_does_not_block_the_change_itself(
-    raw_client: TestClient, as_principal: AsPrincipal
+    client: TestClient, as_principal: AsPrincipal, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """/auth/me and /auth/change-password must remain reachable, or the user is locked out."""
-    from app.platform.api.deps import get_principal
+    """/auth/me and /auth/change-password must remain reachable, or the user is locked out.
 
-    raw_client.app.dependency_overrides[get_principal] = lambda: principal(must_change_password=True)
-    # No database here, so /auth/me fails at the service layer (500), never at the guard (403).
-    r = raw_client.get("/api/v1/auth/me")
-    raw_client.app.dependency_overrides.clear()
-    assert r.status_code == 500
-    assert r.json()["code"] == "INTERNAL"
+    The route's own database call is substituted at the seam, so the answer is the route's
+    answer and not the absence of a server: with a database behind it the same request
+    answered 200 and this test failed (D-121). The gate's decision is what is under test.
+    """
+    from app.platform.identity import service as identity_service
+
+    asked: list[uuid.UUID] = []
+
+    def _fake_list_users(tenant_id: uuid.UUID) -> list[tuple[object, list[str]]]:
+        asked.append(tenant_id)
+        return []
+
+    monkeypatch.setattr(identity_service, "list_users", _fake_list_users)
+    as_principal(principal(must_change_password=True))
+    r = client.get("/api/v1/auth/me")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["must_change_password"] is True
+    assert body["email"] == "owner@acme.test"
+    assert asked == [TENANT_ID]
 
 
 def test_every_error_code_is_reachable_in_the_contract() -> None:

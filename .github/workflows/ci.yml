@@ -106,3 +106,48 @@ jobs:
       - name: Integration tests
         working-directory: backend
         run: python -m pytest tests/integration -v
+
+  postgres-contract:
+    name: Database-free suite against a live PostgreSQL 16 (D-121)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: universal_erp_contract
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 10s --health-timeout 5s --health-retries 10
+    env:
+      # A disposable database, in a container that is thrown away with the job. The unit and API
+      # suites are database-free by contract, but run them here *with* a database present: a test
+      # that passes only because there is no server (D-121) fails here instead of surviving. The
+      # suite writes its denial audit trail — 69 rows a run, measured — and a throwaway database is
+      # where that belongs: it cannot reach the integration job's database or outlive the job.
+      ERP_DATABASE_ADMIN_URL: postgresql+psycopg://postgres:postgres@localhost:5432/universal_erp_contract
+      ERP_DATABASE_URL: postgresql+psycopg://app_rw:app_rw@localhost:5432/universal_erp_contract
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-dev.txt
+      - name: Apply migrations (Alembic over the canonical SQL)
+        working-directory: backend
+        run: |
+          alembic upgrade head
+          # The runtime role needs a password-authenticated login on this scratch database.
+          python - <<'PY'
+          from sqlalchemy import create_engine
+          engine = create_engine("${{ env.ERP_DATABASE_ADMIN_URL }}")
+          with engine.begin() as conn:
+              conn.exec_driver_sql("ALTER ROLE app_rw LOGIN PASSWORD 'app_rw'")
+          PY
+      - name: Unit + API suite with a database present
+        working-directory: backend
+        run: python -m pytest tests/unit tests/api -v

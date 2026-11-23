@@ -102,13 +102,30 @@ def test_protected_routes_require_a_token(client: TestClient, path: str) -> None
     assert client.get(path).status_code == 401
 
 
-def test_operator_surface_requires_the_platform_key(client: TestClient, raw_client: TestClient) -> None:
+def test_operator_surface_requires_the_platform_key(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.platform.tenancy import service as tenancy_service
+
+    asked: list[tuple[int, int]] = []
+
+    def _fake_list_tenants(limit: int = 50, offset: int = 0) -> list[object]:
+        asked.append((limit, offset))
+        return []
+
+    # The tenant listing is substituted at the seam, so the answer is the guard's answer and
+    # not the absence of a server: with a database behind it the same request answered 200 and
+    # this test failed (D-121). The correct key reaches the service; a missing or wrong one
+    # never does.
+    monkeypatch.setattr(tenancy_service, "list_tenants", _fake_list_tenants)
+
     assert client.get("/api/v1/platform/tenants").status_code == 401
     assert (
         client.get("/api/v1/platform/tenants", headers={"Authorization": "Bearer wrong"}).status_code == 401
     )
-    # With the correct key the request reaches the service layer. There is no database in
-    # this suite, so it must fail as a clean 500 INTERNAL — never as an unhandled crash.
-    r = raw_client.get("/api/v1/platform/tenants", headers={"Authorization": f"Bearer {ADMIN_KEY}"})
-    assert r.status_code == 500
-    assert r.json()["code"] == "INTERNAL"
+    assert asked == [], "a refused request must never reach the service"
+
+    r = client.get("/api/v1/platform/tenants", headers={"Authorization": f"Bearer {ADMIN_KEY}"})
+    assert r.status_code == 200
+    assert r.json() == []
+    assert asked == [(50, 0)]
