@@ -1,9 +1,9 @@
 # EPIC E47 — A capacity matrix with its observed range
 
-**Status: ready for merge (PR #54); all four GitHub CI jobs pass.** Decision: `docs/adr/ADR-0056-capacity-ranges-are-not-an-sla.md`. Instrument:
+**Status: delivered and merged** in PR #54 (merge commit `8cb63176ecaf230f442e90080ff6288f58d9d4d7`; all four GitHub CI jobs pass). Decision: `docs/adr/ADR-0056-capacity-ranges-are-not-an-sla.md`. Instrument:
 `./tools/run_capacity_checks.sh` and `backend/tools/load_api.py`. Raw evidence:
 `evidence/platform/capacity.txt`; computed ranges and verdicts: `evidence/platform/capacity_interval.txt`.
-**D-116 closure is pending merge of PR #54.** The rule is median plus observed min–max per repeated cell; two cells are called separated only when
+**Closes D-116.** The rule is median plus observed min–max per repeated cell; two cells are called separated only when
 their p95 ranges do not overlap.
 
 ## 1. What D-116 was
