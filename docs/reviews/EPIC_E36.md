@@ -94,18 +94,22 @@ The two configurations are both green and they are not interchangeable, which is
 installation. Nothing in this epic caused it — it was found by running the gate *with* the DSNs exported, and it is
 filed rather than papered over.
 
+**Closed in E46** (ADR-0055): both tests now substitute the service they need and assert the **route's** answer — 200,
+with the service asked — so the suite has one configuration instead of two, and CI runs it with and without a database
+so the class of test cannot come back unnoticed.
+
 ## 6. Defects
 
 | ID | Defect | Status |
 |---|---|---|
 | **D-111** | (E33) **Every authenticated request costs ~11 ms of platform for a ~3 ms report.** E34 counted the four statements; this epic removed three of them. | **Narrowed, not closed.** Auth is **2 statements / 1.7 ms** (was 4 / 2.8). Of a 7.0–7.6 ms trial balance, ~1.7 ms is authentication, ~1.2 ms is ASGI and the correlation middleware, and **~2 ms is the route's own session** — so the platform still costs more than the 2.6 ms report it guards. The remaining item is D-119 |
 | **D-119** | **The request opens two sessions.** `principal_from_token` opens a tenant session and the service opens another; each pays its own `set_config` and its own round trip. Lending the principal's session to the route would remove one — and would move every write's commit boundary to the end of the request, which the approval kernel and ADR-0009's counter depend on. | **Open, Medium** — an epic of its own with a transaction-semantics decision in front of it, not a performance tweak |
-| **D-121** | **Two API tests assert the absence of a database.** `test_password_change_gate_does_not_block_the_change_itself` and `test_operator_surface_requires_the_platform_key` expect `500 INTERNAL` from a route that reaches a session, and pass only while the app DSN points at nothing; with `ERP_DATABASE_URL` set to a live installation the same request answers 200 and they fail. Reproduced on `main` as well as here, so it predates this epic. | **Open, Low** — the fix is to assert the *guard's* decision (anything but 403 `PASSWORD_CHANGE_REQUIRED`) instead of the layer behind it, so the suite has one configuration rather than two |
+| **D-121** | **Two API tests assert the absence of a database.** `test_password_change_gate_does_not_block_the_change_itself` and `test_operator_surface_requires_the_platform_key` expect `500 INTERNAL` from a route that reaches a session, and pass only while the app DSN points at nothing; with `ERP_DATABASE_URL` set to a live installation the same request answers 200 and they fail. Reproduced on `main` as well as here, so it predates this epic. | **Closed in E46** (ADR-0055): both now substitute the service they need and assert the **route's** answer — 200, with the service asked — and the two 401 refusals stay where they were. The suite has one configuration instead of two, and CI runs it with and without a database |
 | **D-120** | **Nothing bounds the statements a route may run.** This epic could be written because one instrument measured one function; a new route that opens six statements is invisible until somebody runs `request_cost.py` by hand. | **Open, Low** — the instrument needs to be a gate (per-route statement counts in CI) before "the platform is cheap" is a property rather than a snapshot |
 
 ## 7. What is next
 
-Narrowed: **D-111**. Filed: **D-119**, **D-120**, **D-121**. Still open and unchanged: the owner decisions (**D-93**,
+Narrowed: **D-111**. Filed: **D-119**, **D-120**, **D-121** (D-121 since closed in E46). Still open and unchanged: the owner decisions (**D-93**,
 **ORG-01**/E07-8 with D-62, the numbering trade-off), **D-107**, **D-110**, **D-113**–**D-118**, D-66's
 `/health/scheduler` half, **D-73**, **D-94**–**D-105**, the approval kernel, a measurable balance sheet
 (`FIN-MAPPING-INCOMPLETE`), and the 100M-line run.

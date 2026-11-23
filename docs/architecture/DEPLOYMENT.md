@@ -99,6 +99,7 @@ Hybrid is **P13 scope** and is not offered before the sync engine has a document
 | Pre-commit | Lint (ruff, mypy strict on domain), format, secret scan, conventional commit | Yes (local hook) |
 | PR: build | Type check, unit tests, contract diff (ADR-0011), architecture boundary check, migration lint, licence scan | Yes |
 | PR: integration | PostgreSQL service, module integration tests, invariant suite, tenant isolation suite | Yes |
+| PR: contract | PostgreSQL service in a **disposable** database, the database-free suite run **with** a database behind it (ADR-0055, D-121) | Yes |
 | PR: security | SAST, dependency audit, container scan | Yes (critical/high) |
 | Nightly | Full E2E (Playwright), load test sample, restore drill sample, AI eval suite (when enabled) | Yes for release |
 | Release candidate | Full E2E, load test, migration up/down on production-sized data, SBOM, signed images, evidence bundle | Yes |

@@ -43,13 +43,6 @@ def client() -> Iterator[TestClient]:
 
 
 @pytest.fixture
-def raw_client() -> Iterator[TestClient]:
-    """A client that returns 5xx responses instead of re-raising server exceptions."""
-    with TestClient(create_app(), raise_server_exceptions=False) as c:
-        yield c
-
-
-@pytest.fixture
 def admin_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {ADMIN_KEY}"}
 
