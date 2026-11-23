@@ -321,8 +321,19 @@ policy, and `EXPLAIN (ANALYZE, BUFFERS)` for the two plans whose shape is the ar
 `run_platform_checks.sh` — two minutes of ledger filling does not belong on every commit — so it belongs in the
 release-candidate checklist instead: run it on staging, compare the numbers with the last release, and treat a
 doubling as a regression before a customer does. Since E29 it measures both shapes of the trial balance in one run —
-the projection (**3 ms** at a million lines) and the same report computed from the lines (**1,726 ms**, the pre-E29
+the projection (**4 ms** at a million lines) and the same report computed from the lines (**696 ms**, the pre-E29
 shape) — so the number an operator is paying for has a witness beside it.
+
+**Since E45 the book it fills is a company, and the statements are measured on it.** The instrument's chart used to be
+a hundred assets and a hundred liabilities — a shape, not a company — and the balance sheet could not render on it at
+all (`FIN-MAPPING-INCOMPLETE`), so the statements were measured through the trial balance instead. The chart is now
+eleven control accounts (cash, receivables, inventory, plant; payables, a loan; capital, retained earnings; sales,
+cost of sales, operating expenses) widened with eighty customers, eighty stock locations and eighty suppliers; every
+account is mapped through the audited door (`reporting.set_mapping`) and the opening position is posted through the
+staged import; and the volume is written as the five ordinary events a company writes. The run now reports the four
+statements twice — on a company's year and at production size — answers whether they agree, and shows that the
+refusal (`FIN-MAPPING-INCOMPLETE`, naming the account) still stands. `./tools/run_statement_checks.sh` writes the
+E45 record (`evidence/finance/statement_measurements.txt` and `evidence/finance/integration_statements_measured.txt`).
 
 **The projection, and the one way to break it.** Since E29 the statements read `fin.account_rollup`, which the
 database maintains through triggers as entries post (ADR-0038). Everything that writes the ledger normally is

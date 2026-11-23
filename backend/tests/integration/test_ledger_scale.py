@@ -7,7 +7,9 @@ and `evidence/platform/load_ledger.txt` is its reading. This file is the half of
 A report that got faster and wrong is not a finding, it is a regression with good publicity. So:
 
 * the instrument writes a *balanced, coherent* book (every generated entry nets to zero, every line on one side), or it
-  is not measuring the product's data at all;
+  is not measuring the product's data at all — and since E45 that book is a **company**: the five ordinary events a
+  company writes (a sale on credit, a collection, a purchase on credit, a payment, a cost), each balanced by
+  construction, so the accounting equation holds at every entry and the statements have something true to report;
 * the trial balance agrees with an independent aggregate of the lines it claims to read — at volume, through the
   service;
 * posting still works while the book is large, and the posting is in the report on the next read;
@@ -30,7 +32,7 @@ from app.platform.config import get_settings
 from app.platform.db.engine import admin_session
 from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
-from tools.load_ledger import CURRENCY, generate
+from tools.load_ledger import CREDIT_CODE, CURRENCY, DEBIT_CODE, generate
 
 pytestmark = pytest.mark.integration
 
@@ -89,6 +91,12 @@ def test_the_instrument_writes_a_balanced_book(book: uuid.UUID) -> None:
 
 
 def test_the_book_is_the_size_the_instrument_says(book: uuid.UUID) -> None:
+    """Every volume entry has exactly two lines; the opening position is one entry of three.
+
+    The company opens through the staged import (E45), so the book is the volume **plus** an opening entry —
+    and the file's own arithmetic is still the check: the volume's entries are two lines each, and the opening
+    entry is the three rows the opening balance was written as.
+    """
     with admin_session() as session:
         entries, lines = session.execute(
             text(
@@ -97,8 +105,22 @@ def test_the_book_is_the_size_the_instrument_says(book: uuid.UUID) -> None:
             ),
             {"t": str(book)},
         ).one()
+        volume_entries, volume_lines, opening_lines = session.execute(
+            text(
+                "SELECT count(DISTINCT e.id) FILTER (WHERE e.source_type = 'LOAD'),"
+                "       count(l.id) FILTER (WHERE e.source_type = 'LOAD'),"
+                "       count(l.id) FILTER (WHERE e.source_type = 'OPENING')"
+                "  FROM fin.journal_entry e"
+                "  LEFT JOIN fin.journal_line l ON l.entry_id = e.id"
+                " WHERE e.tenant_id = :t"
+            ),
+            {"t": str(book)},
+        ).one()
     assert entries >= ENTRIES
-    assert lines == entries * 2, "each entry has exactly two lines, so the file's own arithmetic is the check"
+    assert volume_entries >= ENTRIES
+    assert volume_lines == volume_entries * 2, "each volume entry has exactly two lines"
+    assert opening_lines == 3, "the opening position is one entry of three rows"
+    assert lines == volume_lines + opening_lines
 
 
 def test_the_trial_balance_agrees_with_the_lines_it_reads(book: uuid.UUID) -> None:
@@ -145,8 +167,8 @@ def test_a_posting_lands_in_the_report_at_volume(book: uuid.UUID) -> None:
             currency=CURRENCY,
             description="A posting at volume",
             lines=[
-                JournalLineIn(account_code="1000", debit="123.0000"),
-                JournalLineIn(account_code="2000", credit="123.0000"),
+                JournalLineIn(account_code=DEBIT_CODE, debit="123.0000"),
+                JournalLineIn(account_code=CREDIT_CODE, credit="123.0000"),
             ],
         ),
         actor=owner,
@@ -162,7 +184,7 @@ def test_one_accounts_ledger_reads_only_that_account(book: uuid.UUID) -> None:
     from app.finance import reporting
 
     today = datetime.date.today()
-    ledger = reporting.account_ledger(book, "1000", start=datetime.date(today.year, 1, 1), end=today)
+    ledger = reporting.account_ledger(book, DEBIT_CODE, start=datetime.date(today.year, 1, 1), end=today)
     with admin_session() as session:
         expected = session.execute(
             text(
@@ -173,7 +195,7 @@ def test_one_accounts_ledger_reads_only_that_account(book: uuid.UUID) -> None:
             ),
             {
                 "t": str(book),
-                "a": _account_of(book, "1000"),
+                "a": _account_of(book, DEBIT_CODE),
                 "s": datetime.date(today.year, 1, 1),
                 "e": today,
             },

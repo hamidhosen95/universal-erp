@@ -51,7 +51,7 @@ Company ──► FiscalCalendar ──► PostingPeriod ◄── PeriodState (
 
 ### 2.2 Why `journal_line` is normalised rather than document-shaped
 
-A document-shaped ledger (amounts living on the invoice) cannot answer "trial balance by dimension and period" without scanning every document table. The ledger is therefore a narrow, append-only fact table — the one place in the product where denormalisation is refused. Reporting performance comes from a **projection** that sits beside it and never inside it (§13), not from widening the ledger: since E29 `fin.account_rollup` holds one row per account per day, the database maintains it as entries post, and the statements read it instead of scanning `journal_line`. The ledger itself is still not partitioned, and E28's measurement (§13.1) says it does not need to be yet.
+A document-shaped ledger (amounts living on the invoice) cannot answer "trial balance by dimension and period" without scanning every document table. The ledger is therefore a narrow, append-only fact table — the one place in the product where denormalisation is refused. Reporting performance comes from a **projection** that sits beside it and never inside it (§13), not from widening the ledger: since E29 `fin.account_rollup` holds one row per account per day, the database maintains it as entries post, and the statements read it instead of scanning `journal_line`. The ledger itself is still not partitioned, and E28's measurement (§13.2) says it does not need to be yet.
 
 ## 3. The posting pipeline
 
@@ -382,18 +382,63 @@ Every rejection is typed, stable and translated: `POST-BAL-UNBALANCED`, `POST-PE
 
 ## 13. Performance and scale
 
-| Concern | Design | Measured (E28, E29, E30) or target |
+| Concern | Design | Measured (E28–E32, E39–E42, E45) or target |
 |---|---|---|
-| Posting latency | Single transaction per document; sequence row lock only for the numbering step | **10 ms** at 1,020,002 lines, guards and projection triggers on (target < 120 ms — met) |
+| Posting latency | Single transaction per document; sequence row lock only for the numbering step | **9 ms** at 1,020,003 lines on E45's company chart, guards and projection triggers on (target < 120 ms — met); **10 ms** on E28's shape |
 | The approval gate on a posting | A tenant declares `JOURNAL_POST` above an amount; the same ledger movement has two doors (draft→post, or create with `post=true`) | **Both doors gate (E38, ADR-0047).** `post_entry` asks the policy before it writes anything — two statements (the business day, then the policy), ~5 % of a posting — and refuses with `APPROVAL-REQUIRED` plus the workflow: draft it, request approval, post the draft. Nothing is written and no entry number is burned by a refusal; journals from documents, closings and reversals keep their own gates; a reversal is exempt with the reason recorded. `test_posting_doors.py` pins the door list (one function flips a journal to POSTED, its callers are the reviewed ones, no raw SQL does it), so a third door fails the suite (D-122) |
 | Posting throughput | One posting is one transaction; the gapless counter (ADR-0009) serialises a tenant, and the API's pool (5 + 5) sits in front of it | **Measured on 2 vCPU (E30, ADR-0039)**: 117/s with one writer, ~160/s with eight (p50 42 ms, p95 104 ms, zero failures). Four tenants × 4 writers bought only 1.2× — this box saturates before the ledger does. At production size (E39, ADR-0048): nine statements and **8.50 ms p50 / 11.19 ms p95**, **226 postings/s** on a 300,849-entry book with two writers (133/s with one) — the ≥ 200/s target is met by the deployed shape, and a posting does not grow with the book (8.61 ms at 300,808 entries vs 9.48 ms at 2,808). **E40 (ADR-0049)** adds the batch door: one transaction for 1–200 vouchers, one contiguous range of entry numbers, **nine statements whatever the batch carries** — 674 vouchers/s on one writer with batches of 50 against 111/s through the single door (1.35 ms per voucher against 8.50) |
 | Ledger size | `journal_line` is **unpartitioned**; a range partition prunes only a bounded query, and a cumulative balance has no lower bound | 100M lines/tenant is the design assumption; **no run has ever been performed at that size** (D-103 keeps the question open on measurement, not on taste) |
-| Trial balance | `fin.account_rollup` — one row per account per day per ledger flavour, maintained by triggers on `journal_entry` and `journal_line`, read by every statement, the close checklist, the notes and the GR/IR control | **3 ms** at 1,020,002 lines (1,202 projected rows), against 1,726 ms from the lines (target p95 < 400 ms — met by three orders of magnitude) |
-| Statements | Read from the projection, never from `journal_line` scans | **not measured end to end**: the balance sheet still cannot render on the load instrument's chart (`FIN-MAPPING-INCOMPLETE`), so the movement query is measured through the trial balance, not the statement |
-| Concurrent readers | The statement paths read the projection; the drill-down and the journals read the lines through their indexes | **Measured on 2 vCPU (E31, ADR-0040), 1.2M lines, sixteen readers:** the trial balance 3 ms alone → **11 ms** (p95 28 ms); the journal page 14 → 29 ms; a page at offset 5,000 9 → 43 ms; **one account's ledger 123 ms → 1,183 ms (p95 6.2 s)**, the one path that did not hold — **repaired in E32**: its page is bounded in the query, its totals come from the projection and a covering index serves the probe, for **34 ms alone and 301 ms at sixteen** (p95 2.3 s), with the residual tail being the connection pool (D-108) Sixteen concurrent trial balances were byte-identical to the single-reader answer, and no interleaved two-tenant read crossed the boundary |
+| Trial balance | `fin.account_rollup` — one row per account per day per ledger flavour, maintained by triggers on `journal_entry` and `journal_line`, read by every statement, the close checklist, the notes and the GR/IR control | **4 ms** at 1,020,003 lines (1,262 projected rows), against 743 ms from the lines on E45's company chart (`evidence/finance/statement_measurements.txt`; the standard load instrument's own run measured 696 ms) — target p95 < 400 ms, met by two orders of magnitude. E29 measured 3 ms against 1,726 ms on E28's shape |
+| Statements | Read from the projection, never from `journal_line` scans | **Measured end to end (E45, ADR-0054)**: the load instrument's chart is now a **company** — five account types, every account mapped through the audited door, the opening position through the staged import, the volume written as the five ordinary events a company writes — so all four statements render and **agree**: assets = liabilities + equity + result, computed from the **account types** and not the captions (the result is the same number in the income statement, the balance sheet and the equity statement; the cash-flow statement reconciles to the movement on cash). At 510,001 entries (1,020,003 lines) the balance sheet costs **5 ms**, the profit-and-loss **4 ms**, the equity statement **10 ms**, the cash-flow **4 ms** — and **none of them grows with the book** (the balance sheet 5.9 → 4.7 ms), while the drill-down, which reads the lines, does (2.7 → 21.6 ms). The refusal stands: an account with a balance and no mapping still stops the statements, naming the account (`FIN-MAPPING-INCOMPLETE`) |
+| Concurrent readers | The statement paths read the projection; the drill-down and the journals read the lines through their indexes | **Measured on 2 vCPU (E31, ADR-0040), 1.2M lines, sixteen readers, on E28's shape — E45 re-measured the same paths single-reader on the company chart:** the trial balance 3 ms alone → **11 ms** (p95 28 ms); the journal page 14 → 29 ms; a page at offset 5,000 9 → 43 ms; **one account's ledger 123 ms → 1,183 ms (p95 6.2 s)**, the one path that did not hold — **repaired in E32**: its page is bounded in the query, its totals come from the projection and a covering index serves the probe, for **34 ms alone and 301 ms at sixteen** (p95 2.3 s), with the residual tail being the connection pool (D-108) Sixteen concurrent trial balances were byte-identical to the single-reader answer, and no interleaved two-tenant read crossed the boundary |
 | Reporting isolation | Analytics replica fed by logical replication; heavy reports routed there | **not built**: the projection took the pressure off the primary, which is not the same as an answer |
 
-### 13.1 The projection, and what is still only a target
+### 13.1 The statements, measured (E45)
+
+Until E45 the row above was a confession: the balance sheet could not render on the load instrument's chart at all,
+so the statements were measured through the trial balance. The cause was not a defect but an absence — the only book
+in the building was **a shape, not a company**: a hundred assets and a hundred liabilities, no equity, no revenue, no
+expense, and not one account mapped, so the accounting equation had nothing to compute from and the statements
+refused (correctly) by name.
+
+E45 (ADR-0054) built the book the row needs and measured it:
+
+* **the chart is a company** — `backend/tools/statement_company.py` holds eleven control accounts (cash, receivables,
+  inventory, plant; payables, a loan; capital, retained earnings; sales, cost of sales, operating expenses), and the
+  load instrument widens it with eighty customers, eighty stock locations and eighty suppliers so the drill-down
+  still reads a fraction of the book;
+* **every account is mapped through the audited door** (`reporting.set_mapping`), because a mapping is tenant data and
+  the statements' refusal is only meaningful if every mapping that exists was put there on purpose;
+* **the opening position goes through the staged import** (`stage_import` → `post_import`), so the book opens the
+  way a tenant's book opens and the guards it walks past are the ones it says it walks past;
+* **the volume is company-shaped** — five ordinary events, each balanced by construction, so
+  `assets = liabilities + equity + result` holds at every entry.
+
+The measurement, on a book of 510,001 entries (1,020,003 lines — the 510,000 generated plus the opening position —
+with 251 accounts and 1,262 projected rows) on PostgreSQL 16.2 — the full output is
+`evidence/finance/statement_measurements.txt`:
+
+| path | what it reads | a company's year | at production size | grew with the book? |
+|---|---|---:|---:|---|
+| the balance sheet | the projection | 5.9 ms | 4.7 ms | no |
+| the profit-and-loss statement | the projection | 5.0 ms | 3.5 ms | no |
+| the equity statement | the projection, twice | 12.7 ms | 8.4 ms | no |
+| the cash-flow statement | the projection, classified | 4.9 ms | 3.7 ms | no |
+| one account's ledger | **its lines** | 2.7 ms | 21.6 ms | **yes** |
+
+The last row is the finding. The statements read the projection and do not grow with the book; the drill-down reads
+the lines and does. That contrast is E29's projection and E32's bounded page, and it could not be stated while the
+balance sheet could not render at all.
+
+And the agreement, from `evidence/finance/integration_statements_measured.txt`, on a scripted year whose figures were
+worked out by hand: **assets 2,205,000 = liabilities 520,000 + equity 600,000 + result 1,085,000**; the result is
+the same number in the income statement, the balance sheet and the equity statement; the cash-flow statement
+reconciles to the movement on cash (1,090,000 = 1,090,000); and after the twelve closes the result is nil on the
+sheet while retained earnings carries the year. The equation is computed from the **account types** — a loan mapped
+into a section the tenant calls "Share capital and reserves" is still a liability, and the balance sheet still
+balances. The refusal stands: an account with a balance and no mapping still stops the statements, naming itself.
+
+### 13.2 The projection, and what is still only a target
 
 E28 built the instrument (`tools/load_ledger.py`) and measured one tenant at a million lines; E29 built the
 projection the table above had promised since E01; E30 and E31 read the same book with eight writers and sixteen
@@ -433,7 +478,7 @@ the evidence.
 5. **Period control** — backdated posting into soft-closed (allowed with reason), hard-closed (blocked), locked (blocked), prior-period permission (allowed, audited).
 6. **Reconciliation** — inject a deliberate subledger drift, prove the check fails and close is blocked.
 7. **Currency** — 3-currency triangles, rate missing, rate override approval, revaluation and auto-reversal.
-8. **Golden files** — trial balance, P&L, balance sheet, cash flow for a scripted month of trading, expected values prepared independently by an accountant.
+8. **Golden files** — trial balance, P&L, balance sheet, cash flow for a scripted month of trading, expected values prepared independently by an accountant. **Delivered for the year (E45, ADR-0054):** `backend/tests/integration/test_statements_measured.py` holds a scripted year of a company whose figures were worked out by hand before any code ran — cash 1,090,000 · receivables 240,000 · inventory 785,000 · plant 90,000 · assets 2,205,000 = payables 120,000 + loan 400,000 + capital 600,000 + result 1,085,000 — and asserts the four statements, their agreement, the equation from the account types, the refusal, and the close.
 9. **Concurrency** — 50 parallel postings on one sequence: no gaps, no duplicates; 50 parallel stock issues on one item: no negative stock, valuation exact.
 10. **Cross-tenant** — posting with a foreign `company_id` fails at RLS, not at validation.
 
@@ -467,7 +512,7 @@ This document is the design. What exists in code today is the **spine described 
 | §10 seed rule catalogue | **Not started** | — |
 | §11 immutability and correction | **Implemented** — reversal only, no edits, no deletes, no `DELETE` grant | `reverse_entry`, `fin.guard_*_immutable` |
 | §12 error and exception handling | **Implemented** — 6 documented `FIN-*` codes mapped to 4xx problem+json, drift-tested against the DDL | `platform/errors.py`, `tests/unit/test_finance_contracts.py` |
-| §13 performance and scale | **Not measured** — sequential suite only, no partition yet | — |
+| §13 performance and scale | **Measured** (E28–E32, E39–E42, **E45**) — the statements measured end to end on a company at production size; the ledger still unpartitioned and the hundred-million-line run still an assumption (D-103) | `docs/reviews/EPIC_E28.md`, `EPIC_E29.md`, `EPIC_E31.md`, `EPIC_E32.md`, `EPIC_E39.md`, `EPIC_E45.md` |
 | Provenance (epic E15) | **Implemented as one route**: `GET /finance/entries/{id}/trace` resolves an entry's source across modules and re-asserts four ties — the entry balances, the source exists, the document and the control line agree, and every line is classified into a statement. Document detail requires the module's own permission; the ledger and the checks never do (ADR-0024) | `finance.trace.trace` |
 | §14 test obligations | **Partly** — balance, immutability, tenancy, decimals, idempotency are asserted; concurrency (§14.9) is not | `evidence/finance/` |
 | §15 open questions for the reviewer | **Still open** — nothing has been assumed in code | owner decision 1, `docs/reviews/EPIC_E04.md` |

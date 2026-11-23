@@ -361,4 +361,4 @@ tests/unit/test_close_steps.py::test_an_unknown_step_code_is_a_programming_error
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================= 353 passed, 1 warning in 46.66s ========================
+======================= 353 passed, 1 warning in 24.90s ========================

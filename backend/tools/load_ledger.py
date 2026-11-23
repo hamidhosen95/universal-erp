@@ -22,31 +22,69 @@ Two engines, because the two jobs are different:
 
 Nothing here is a benchmark harness with a score. It answers one question per row of its table, and every answer is a
 number an operator can compare against what they are paying for.
+
+**Epic E45 (ADR-0054) changed the book, because the statements were never measured.** E28's chart was a shape —
+a hundred assets and a hundred liabilities — and a shape cannot be reported on: there was no equity, no revenue and
+no expense, so the accounting equation had nothing to compute from, and no account was mapped, so the balance sheet
+refused by name (`FIN-MAPPING-INCOMPLETE`). The chart here is now a **company**: the eleven control accounts a
+company has, widened with eighty customers, eighty stock locations and eighty suppliers so the drill-down still
+reads a fraction of the book; every account mapped through the audited door (`reporting.set_mapping`); the opening
+position posted through the staged import; and the volume written as the five ordinary events a company writes.
+The four statements are measured on that book, and the table below answers whether they agree.
 """
 
 from __future__ import annotations
 
 import argparse
 import datetime
+import pathlib
 import statistics
 import sys
 import time
 import uuid
 from collections.abc import Callable, Sequence
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
+# The company's chart is written once, in `tools/statement_company.py`, and used here and by the tests: the
+# load instrument's book and the book the tests check are the same company at two widths.
+from tools.statement_company import COMPANY_ACCOUNTS, OPENING_BALANCES  # noqa: E402
+
 SLUG = "load-ledger"
 CURRENCY = "BDT"
-#: A hundred accounts on each side, so every generated entry is balanced by construction (a debit on one and an equal
-#: credit on another) **and** the chart has the shape a real one has: a trial balance grouping two hundred accounts,
-#: and a drill-down per account that reads a fraction of the book rather than all of it.
-ASSET_CODES = tuple(f"{1000 + n}" for n in range(100))
-LIABILITY_CODES = tuple(f"{2000 + n}" for n in range(100))
-DEBIT_CODE = ASSET_CODES[0]
-CREDIT_CODE = LIABILITY_CODES[0]
+
+#: The company's chart (epic E45, ADR-0054). E28's chart was a hundred assets and a hundred liabilities: a shape,
+#: not a company. It had no equity, no revenue and no expense, so the accounting equation could not be computed
+#: from it, and — the reason this file carries a row that says "not measured end to end" — **the balance sheet
+#: could not render on it at all**: every account was unmapped, and an unmapped account with a balance stops the
+#: statement by name (`FIN-MAPPING-INCOMPLETE`).
+#:
+#: This chart is a company: cash, receivables, inventory and fixed assets; payables and a loan; capital and
+#: retained earnings; sales, cost of sales and operating expenses. Every account is mapped to the section its own
+#: type belongs in, through the product's audited door (`reporting.set_mapping`) — a mapping is tenant data, and
+#: a chart nobody has mapped is a chart whose statements must refuse.
+#:
+#: The breadth. E28's chart had two hundred accounts so that every generated entry was balanced by construction
+#: **and** a drill-down per account read a fraction of the book rather than all of it. That is still true, and it
+#: is still why a load instrument wants many accounts: the breadth is what makes "one account's ledger" a
+#: different question from "the ledger". So the company above is widened with sub-ledgers — eighty customers,
+#: eighty stock locations, eighty suppliers — and the volume moves between them.
+RECEIVABLE_CODES = tuple(f"{1120 + n}" for n in range(80))
+INVENTORY_CODES = tuple(f"{1220 + n}" for n in range(80))
+PAYABLE_CODES = tuple(f"{2020 + n}" for n in range(80))
+
+#: The account the drill-down reads and the posting measurement writes: a stock location and a supplier.
+DEBIT_CODE = INVENTORY_CODES[30]
+CREDIT_CODE = PAYABLE_CODES[30]
+
+#: The company's opening position: cash paid for by capital and by a loan. Posted through the staged import
+#: (`stage_import` → `post_import`), which is the ordinary engine — the same door a tenant's own opening balances
+#: come through — rather than a row written behind it.
 
 
 # ------------------------------------------------------------------ plumbing
@@ -108,43 +146,120 @@ def _tenant(
             )
         ).id
 
-    accounts = _chart(app, tenant_id)
-    _periods(app, tenant_id)
     person = _person(tenant_id)
+    accounts = _chart(app, tenant_id, person=person)
+    _periods(app, tenant_id)
+    _opening_balances(app, tenant_id, person=person)
     return tenant_id, accounts, person
 
 
-def _chart(app: Engine, tenant_id: uuid.UUID) -> dict[str, uuid.UUID]:
-    """Two hundred accounts, created or found: a hundred assets and a hundred liabilities."""
-    for code in ASSET_CODES + LIABILITY_CODES:
-        asset = code in ASSET_CODES
-        name = f"Load {'asset' if asset else 'liability'} {code[-2:]}"
-        account_type = "ASSET" if asset else "LIABILITY"
-        normal_side = "DEBIT" if asset else "CREDIT"
-        with app.begin() as conn:
-            conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)})
-            exists = conn.execute(
-                text("SELECT id FROM fin.account WHERE tenant_id = :t AND code = :c"),
-                {"t": str(tenant_id), "c": code},
-            ).scalar()
-            if exists is None:
-                conn.execute(
-                    text(
-                        "INSERT INTO fin.account (id, tenant_id, code, name, account_type, normal_side,"
-                        " is_postable, is_active) VALUES (gen_random_uuid(), :t, :c, :n, :ty, :ns, true, true)"
-                    ),
-                    {"t": str(tenant_id), "c": code, "n": name, "ty": account_type, "ns": normal_side},
-                )
+def _chart(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> dict[str, uuid.UUID]:
+    """The company's chart, created or found, and mapped to the sections it reports into.
+
+    Two doors, deliberately different. The **accounts** are created through the service layer, because a chart is
+    tenant data like any other and the load instrument has no business writing rows behind the product's back.
+    The **mappings** are written through `reporting.set_mapping` — the audited door — for the same reason, and for
+    one more: a mapping written by hand into `fin.account_mapping` would be a mapping nobody can explain, and the
+    statements' refusal (`FIN-MAPPING-INCOMPLETE`) is only meaningful if every mapping that *does* exist was put
+    there on purpose.
+    """
+    from app.finance import reporting, service as fin
+    from app.finance.schemas import AccountCreate, MappingSet
+    from app.platform.identity.permissions import Permission
+    from app.platform.identity.principal import Principal
+
+    actor = Principal(
+        tenant_id=tenant_id,
+        user_id=person,
+        email="load@acme.test",
+        roles=("OWNER",),
+        permissions=frozenset(p.value for p in Permission),
+    )
+    # The skeleton of the statements first: a mapping names a section, so the sections have to exist.
+    reporting.bootstrap_sections(tenant_id, actor=actor)
+
+    existing = {account.code for account in fin.list_accounts(tenant_id)}
+    wanted: list[tuple[str, str, str, bool, str]] = list(COMPANY_ACCOUNTS)
+    wanted += [
+        (code, f"Trade receivables — customer {code[-2:]}", "ASSET", False, "BS-ASSET-CURRENT")
+        for code in RECEIVABLE_CODES
+    ]
+    wanted += [
+        (code, f"Inventory — location {code[-2:]}", "ASSET", False, "BS-ASSET-CURRENT")
+        for code in INVENTORY_CODES
+    ]
+    wanted += [
+        (code, f"Trade payables — supplier {code[-2:]}", "LIABILITY", False, "BS-LIABILITY-CURRENT")
+        for code in PAYABLE_CODES
+    ]
+    for code, name, account_type, is_cash, _section in wanted:
+        if code in existing:
+            continue
+        fin.create_account(
+            tenant_id,
+            AccountCreate(code=code, name=name, account_type=account_type, is_cash=is_cash),
+            actor=actor,
+        )
+    mapped = {m.account_code: m.section_code for m in reporting.list_mappings(tenant_id)}
+    for code, _name, _type, _cash, section in wanted:
+        if mapped.get(code) == section:
+            continue
+        reporting.set_mapping(tenant_id, MappingSet(account_code=code, section_code=section), actor=actor)
     with app.begin() as conn:
         conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tenant_id)})
         return dict(
             conn.execute(
-                text(
-                    "SELECT code, id FROM fin.account WHERE tenant_id = :t AND (code LIKE '1%' OR code LIKE '2%')"
-                ),
+                text("SELECT code, id FROM fin.account WHERE tenant_id = :t ORDER BY code"),
                 {"t": str(tenant_id)},
             ).all()
         )
+
+
+def _opening_balances(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> None:
+    """The company's opening position, through the staged import.
+
+    `stage_import` validates the batch — accounts exist, the batch balances, the accounts are postable, the date is
+    in an open period — and `post_import` posts it through the ordinary engine. The load instrument's book
+    therefore opens the way a tenant's book opens, and the guards it walks past are the ones it says it walks past.
+    """
+    from sqlalchemy import func, select
+
+    from app.finance import reporting
+    from app.finance.models import ImportBatch
+    from app.finance.schemas import ImportCreate, ImportRowIn
+    from app.platform.db.tenancy import tenant_session
+    from app.platform.identity.permissions import Permission
+    from app.platform.identity.principal import Principal
+
+    actor = Principal(
+        tenant_id=tenant_id,
+        user_id=person,
+        email="load@acme.test",
+        roles=("OWNER",),
+        permissions=frozenset(p.value for p in Permission),
+    )
+    with tenant_session(tenant_id) as session:
+        already = session.scalar(
+            select(func.count())
+            .select_from(ImportBatch)
+            .where(ImportBatch.tenant_id == tenant_id, ImportBatch.status == "POSTED")
+        )
+    if already:
+        return
+    today = datetime.date.today()
+    batch = reporting.stage_import(
+        tenant_id,
+        ImportCreate(
+            entry_date=datetime.date(today.year, 1, 1),
+            currency=CURRENCY,
+            rows=[
+                ImportRowIn(account_code=code, debit=debit, credit=credit, memo="Opening balance")
+                for code, debit, credit in OPENING_BALANCES
+            ],
+        ),
+        actor=actor,
+    )
+    reporting.post_import(tenant_id, batch.id, actor=actor)
 
 
 def _periods(app: Engine, tenant_id: uuid.UUID) -> None:
@@ -212,6 +327,82 @@ def _superuser(engine: Engine) -> bool:
         return bool(conn.execute(text("SELECT current_setting('is_superuser') = 'on'")).scalar())
 
 
+#: The volume, as a company would write it (epic E45). E28's volume was balanced by construction and anonymous:
+#: a debit on an asset and an equal credit on a liability, over two hundred interchangeable accounts. That makes a
+#: ledger. It does not make a company — and a company is what the statements are for.
+#:
+#: Five legs, in order, each balanced by construction and each an ordinary business event:
+#:
+#: | leg | the event | debit | credit | amount |
+#: |---:|---|---|---|---:|
+#: | 0 | a sale on credit | a customer's receivable | sales | 100k |
+#: | 1 | the customer pays | cash | the same receivable | 80k |
+#: | 2 | stock bought on credit | a location's inventory | a supplier's payable | 60k |
+#: | 3 | the supplier is paid | the same payable | cash | 40k |
+#: | 4 | the month's costs | operating expenses | cash | 20k |
+#:
+#: where `k` is a varying whole number. Per five entries the company collects 80, keeps 20 of the stock it bought,
+#: owes 20 to its suppliers, and has earned 80 — so cash grows by 20k, the receivables by 20k, the inventory by
+#: 60k, the payables by 20k, and the result by 80k. **Assets = liabilities + equity + result holds at every entry,
+#: because every entry is balanced**: that is not a property the statements were asked to check afterwards, it is
+#: what a balanced ledger is.
+_VOLUME_LINES_SQL = """
+WITH legs AS (
+    SELECT e.id AS entry_id,
+           e.tenant_id,
+           e.entry_no,
+           ((e.entry_no - :offset - 1) % 5) AS leg,
+           (((e.entry_no - :offset - 1) / 5) % 80) AS pick
+      FROM fin.journal_entry e
+     WHERE e.tenant_id = :tenant AND e.entry_no > :offset AND e.source_type = 'LOAD'
+), recv AS (
+    SELECT (row_number() OVER (ORDER BY code) - 1) AS n, id
+      FROM fin.account
+     WHERE tenant_id = :tenant AND code >= '1120' AND code <= '1199'
+), inv AS (
+    SELECT (row_number() OVER (ORDER BY code) - 1) AS n, id
+      FROM fin.account
+     WHERE tenant_id = :tenant AND code >= '1220' AND code <= '1299'
+), pay AS (
+    SELECT (row_number() OVER (ORDER BY code) - 1) AS n, id
+      FROM fin.account
+     WHERE tenant_id = :tenant AND code >= '2020' AND code <= '2099'
+), named AS (
+    SELECT code, id FROM fin.account
+     WHERE tenant_id = :tenant AND code IN ('1010', '4010', '5110')
+), cash AS (SELECT id FROM named WHERE code = '1010'),
+  sales AS (SELECT id FROM named WHERE code = '4010'),
+  opex AS (SELECT id FROM named WHERE code = '5110')
+INSERT INTO fin.journal_line
+    (id, tenant_id, entry_id, line_no, account_id, debit, credit, currency, fx_rate)
+SELECT gen_random_uuid(), l.tenant_id, l.entry_id, 1,
+       CASE l.leg
+         WHEN 0 THEN r.id WHEN 1 THEN c.id WHEN 2 THEN i.id WHEN 3 THEN p.id WHEN 4 THEN o.id
+       END,
+       CASE l.leg WHEN 0 THEN 100 * k WHEN 1 THEN 80 * k WHEN 2 THEN 60 * k WHEN 3 THEN 40 * k ELSE 20 * k END,
+       0, :currency, 1
+  FROM legs l
+  LEFT JOIN recv r ON l.leg = 0 AND r.n = l.pick
+  LEFT JOIN inv i ON l.leg = 2 AND i.n = l.pick
+  LEFT JOIN pay p ON l.leg = 3 AND p.n = l.pick
+ CROSS JOIN cash c CROSS JOIN sales s CROSS JOIN opex o
+ CROSS JOIN LATERAL (SELECT ((l.entry_no % 97) + 1)::numeric AS k) m
+UNION ALL
+SELECT gen_random_uuid(), l.tenant_id, l.entry_id, 2,
+       CASE l.leg
+         WHEN 0 THEN s.id WHEN 1 THEN r.id WHEN 2 THEN p.id WHEN 3 THEN c.id WHEN 4 THEN c.id
+       END,
+       0,
+       CASE l.leg WHEN 0 THEN 100 * k WHEN 1 THEN 80 * k WHEN 2 THEN 60 * k WHEN 3 THEN 40 * k ELSE 20 * k END,
+       :currency, 1
+  FROM legs l
+  LEFT JOIN recv r ON l.leg = 1 AND r.n = l.pick
+  LEFT JOIN pay p ON l.leg = 2 AND p.n = l.pick
+ CROSS JOIN cash c CROSS JOIN sales s
+ CROSS JOIN LATERAL (SELECT ((l.entry_no % 97) + 1)::numeric AS k) m
+"""
+
+
 def generate(
     bulk_dsn: str, app: Engine, *, entries: int, slug: str = SLUG, analyze: bool = True
 ) -> tuple[uuid.UUID, int]:
@@ -266,36 +457,12 @@ def generate(
             },
         )
         conn.execute(
-            text(
-                """
-                INSERT INTO fin.journal_line
-                    (id, tenant_id, entry_id, line_no, account_id, debit, credit, currency, fx_rate)
-                SELECT gen_random_uuid(), e.tenant_id, e.id, 1, a.id,
-                       ((e.entry_no % 100) + 1)::numeric, 0, :currency, 1
-                  FROM fin.journal_entry e
-                  JOIN (SELECT (row_number() OVER (ORDER BY code) - 1) AS n, id
-                          FROM fin.account WHERE tenant_id = :tenant AND code LIKE '1%') a
-                    ON a.n = (e.entry_no % 100)
-                 WHERE e.tenant_id = :tenant AND e.entry_no > :offset AND e.source_type = 'LOAD'
-                """
-            ),
-            {"tenant": str(tenant_id), "offset": existing, "currency": CURRENCY},
-        )
-        conn.execute(
-            text(
-                """
-                INSERT INTO fin.journal_line
-                    (id, tenant_id, entry_id, line_no, account_id, debit, credit, currency, fx_rate)
-                SELECT gen_random_uuid(), e.tenant_id, e.id, 2, b.id,
-                       0, ((e.entry_no % 100) + 1)::numeric, :currency, 1
-                  FROM fin.journal_entry e
-                  JOIN (SELECT (row_number() OVER (ORDER BY code) - 1) AS n, id
-                          FROM fin.account WHERE tenant_id = :tenant AND code LIKE '2%') b
-                    ON b.n = (e.entry_no % 100)
-                 WHERE e.tenant_id = :tenant AND e.entry_no > :offset AND e.source_type = 'LOAD'
-                """
-            ),
-            {"tenant": str(tenant_id), "offset": existing, "currency": CURRENCY},
+            text(_VOLUME_LINES_SQL),
+            {
+                "tenant": str(tenant_id),
+                "offset": existing,
+                "currency": CURRENCY,
+            },
         )
         # The numbering counter is the tenant's, and the bulk load wrote past it. A ledger whose next entry number
         # collides with a written one is a load test that cannot post — the counter moves here so the measurement
@@ -344,21 +511,48 @@ def _post_through_the_engine(
         roles=("OWNER",),
         permissions=frozenset(p.value for p in Permission),
     )
-    assets = sorted(code for code in accounts if code.startswith("1"))
-    liabilities = sorted(code for code in accounts if code.startswith("2"))
+    receivables = sorted(RECEIVABLE_CODES)
+    inventory = sorted(INVENTORY_CODES)
+    payables = sorted(PAYABLE_CODES)
     today = dt.date.today()
     started = time.perf_counter()
     for n in range(entries):
+        # The same five legs the bulk load writes, posted one at a time through the ordinary engine.
+        leg = n % 5
+        pick = (n // 5) % len(receivables)
+        amount = Decimal((n % 97) + 1)
+        if leg == 0:
+            lines = [
+                JournalLineIn(account_code=receivables[pick], debit=str(100 * amount)),
+                JournalLineIn(account_code="4010", credit=str(100 * amount)),
+            ]
+        elif leg == 1:
+            lines = [
+                JournalLineIn(account_code="1010", debit=str(80 * amount)),
+                JournalLineIn(account_code=receivables[pick], credit=str(80 * amount)),
+            ]
+        elif leg == 2:
+            lines = [
+                JournalLineIn(account_code=inventory[pick], debit=str(60 * amount)),
+                JournalLineIn(account_code=payables[pick], credit=str(60 * amount)),
+            ]
+        elif leg == 3:
+            lines = [
+                JournalLineIn(account_code=payables[pick], debit=str(40 * amount)),
+                JournalLineIn(account_code="1010", credit=str(40 * amount)),
+            ]
+        else:
+            lines = [
+                JournalLineIn(account_code="5110", debit=str(20 * amount)),
+                JournalLineIn(account_code="1010", credit=str(20 * amount)),
+            ]
         fin.post_entry(
             tenant_id,
             JournalEntryCreate(
                 entry_date=today,
                 currency=CURRENCY,
                 description=f"Load test posting {n}",
-                lines=[
-                    JournalLineIn(account_code=assets[n % len(assets)], debit="10.0000"),
-                    JournalLineIn(account_code=liabilities[n % len(liabilities)], credit="10.0000"),
-                ],
+                lines=lines,
             ),
             actor=actor,
         )
@@ -427,6 +621,15 @@ def measure_finance(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> 
     def statement() -> None:
         reporting.balance_sheet(tenant_id, as_of=today)
 
+    def profit() -> None:
+        reporting.profit_and_loss(tenant_id, start=year_start, end=today)
+
+    def equity() -> None:
+        reporting.equity_statement(tenant_id, start=year_start, end=today)
+
+    def cash_flow() -> None:
+        reporting.cash_flow_statement(tenant_id, start=year_start, end=today)
+
     def legacy_trial(as_of: dt.date) -> None:
         """The trial balance as it was written before E29: the same figures, read from the lines.
 
@@ -474,6 +677,9 @@ def measure_finance(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> 
         ("the entry list, first page", "limit 50, offset 0", first_page, 5),
         ("the entry list, page 101", "limit 50, offset 5000", deep_page, 5),
         ("the balance sheet", "as of today, with its comparatives", statement, 3),
+        ("the profit-and-loss statement", "the projection, over the year", profit, 3),
+        ("the equity statement", "the projection, opening and range", equity, 3),
+        ("the cash-flow statement", "the projection, classified and reconciled", cash_flow, 3),
         # The same report, computed the way it was computed before E29 — for the before/after, on this data.
         (
             "the trial balance from the lines (pre-E29)",
@@ -496,6 +702,126 @@ def measure_finance(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> 
             f"| {name} | {what} | {result['min']:.0f} | {result['median']:.0f} | "
             f"{result['p95']:.0f} | {result['max']:.0f} |"
         )
+    return rows
+
+
+# ------------------------------------------------------------------ the statements, timed
+def measure_statements(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> dict[str, float]:
+    """The four statements and the drill-down, timed — so two books can be compared.
+
+    The comparison is the measurement. A statement that takes three milliseconds on a book of a hundred entries
+    tells nobody anything; a statement that takes three milliseconds on a book of six hundred thousand tells them
+    that the projection is what the statements read. The drill-down is in the table for the opposite reason: it
+    reads the lines, so it **does** grow with the book, and the difference between the two rows is the whole
+    architecture of E29 and E32 stated in one table.
+    """
+    from app.finance import reporting
+
+    today = datetime.date.today()
+    year_start = datetime.date(today.year, 1, 1)
+    paths: dict[str, Callable[[], Any]] = {
+        "the balance sheet": lambda: reporting.balance_sheet(tenant_id, as_of=today),
+        "the profit-and-loss statement": lambda: reporting.profit_and_loss(
+            tenant_id, start=year_start, end=today
+        ),
+        "the equity statement": lambda: reporting.equity_statement(tenant_id, start=year_start, end=today),
+        "the cash-flow statement": lambda: reporting.cash_flow_statement(
+            tenant_id, start=year_start, end=today
+        ),
+        "one account's ledger (the drill-down)": lambda: reporting.account_ledger(
+            tenant_id, DEBIT_CODE, start=year_start, end=today
+        ),
+    }
+    return {name: _timed(fn, repeats=5)["median"] for name, fn in paths.items()}
+
+
+# ------------------------------------------------------------------ the statements agree
+def measure_agreement(app: Engine, tenant_id: uuid.UUID, *, person: uuid.UUID) -> list[str]:
+    """Do the four statements agree, and does the equation come from the account types?
+
+    The equation is computed here from `fin.account.account_type` — **not** from the section a tenant mapped an
+    account into, and not from the caption on the line. A tenant may rename a section, or map an account to a
+    section of the wrong statement, and the accounting equation must survive it: the equation is a fact about the
+    accounts, not about the labels. So the instrument reads the account types itself and does the arithmetic
+    the engine did, and the two answers are compared.
+    """
+    from app.finance import reporting, service as fin
+    from app.finance.schemas import MappingSet
+    from app.platform.errors import AppError
+    from app.platform.identity.permissions import Permission
+    from app.platform.identity.principal import Principal
+
+    actor = Principal(
+        tenant_id=tenant_id,
+        user_id=person,
+        email="load@acme.test",
+        roles=("OWNER",),
+        permissions=frozenset(p.value for p in Permission),
+    )
+    today = datetime.date.today()
+    year_start = datetime.date(today.year, 1, 1)
+
+    balance = reporting.balance_sheet(tenant_id, as_of=today)
+    profit = reporting.profit_and_loss(tenant_id, start=year_start, end=today)
+    equity = reporting.equity_statement(tenant_id, start=year_start, end=today)
+    cash = reporting.cash_flow_statement(tenant_id, start=year_start, end=today)
+
+    kinds = {account.code: account.account_type for account in fin.list_accounts(tenant_id)}
+    assets = liabilities = equity_total = Decimal("0")
+    for section in balance.sections:
+        for line in section.lines:
+            kind = kinds.get(line.account_code)
+            if kind == "ASSET":
+                assets += line.amount
+            elif kind == "LIABILITY":
+                liabilities += line.amount
+            elif kind == "EQUITY":
+                equity_total += line.amount
+
+    rows = [
+        f"| the balance sheet, by account type | assets {assets} = liabilities {liabilities} + equity"
+        f" {equity_total} + result {balance.net_result} | {'yes' if balance.balanced else 'NO'} |",
+        f"| the income statement's result is the balance sheet's result | {profit.net_result} ="
+        f" {balance.net_result} | {'yes' if profit.net_result == balance.net_result else 'NO'} |",
+        f"| the equity statement's result is the income statement's result | {equity.result_for_period} ="
+        f" {profit.net_result} | {'yes' if equity.result_for_period == profit.net_result else 'NO'} |",
+        f"| the equity statement reconciles to the ledger | opening {equity.opening_equity}, closing"
+        f" {equity.closing_equity} | {'yes' if equity.reconciled else 'NO'} |",
+        f"| the cash-flow statement reconciles to the movement on cash | net {cash.net_cash_flow}, movement"
+        f" {cash.cash_movement} | {'yes' if cash.reconciled else 'NO'} |",
+        f"| the cash account | {', '.join(cash.cash_accounts)} | — |",
+    ]
+
+    # And the refusal: an account with a balance and no mapping must still stop the statement, by name. A chart
+    # that maps everything proves nothing about a chart that maps one thing less — unless the one thing less is
+    # tried and the refusal is shown.
+    # The account to unmap is one that **has a balance**: an unmapped account with no balance is not an
+    # unmapped account with a balance, and the statements are entitled to ignore it.
+    target = next(
+        (line.account_code for section in balance.sections for line in section.lines if line.amount != 0),
+        "1010",
+    )
+    before = {m.account_code: m.section_code for m in reporting.list_mappings(tenant_id)}
+    reporting.clear_mapping(tenant_id, target, actor=actor)
+    try:
+        reporting.balance_sheet(tenant_id, as_of=today)
+        rows.append("| an account with a balance and no mapping | — | NOT REFUSED — THAT IS A DEFECT |")
+    except AppError as refused:
+        named = target in str(refused.detail)
+        rows.append(
+            f"| an account with a balance and no mapping | `{refused.code.value}`"
+            f"{' naming ' + target if named else ' NOT NAMING THE ACCOUNT'} | refused |"
+        )
+    finally:
+        reporting.set_mapping(
+            tenant_id,
+            MappingSet(account_code=target, section_code=before[target]),
+            actor=actor,
+        )
+    rows.append(
+        f"| mapped again, the balance sheet renders | — |"
+        f" {'yes' if reporting.balance_sheet(tenant_id, as_of=today).balanced else 'NO'} |"
+    )
     return rows
 
 
@@ -630,10 +956,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     bulk = args.load_dsn or str(settings.database_url).replace("app_rw:app_rw@", "postgres@")
 
     _print("# The ledger under load (epics E28 and E29; ADR-0037, ADR-0038)\n")
+    _print("# The statements, on a company (epic E45; ADR-0054).\n")
+
+    # The company, before the volume: the statements are measured here too, because a number without a
+    # comparison is a number nobody can read.
+    tenant_id, _accounts, person = _tenant(app, keep=True)
+    before = measure_statements(app, tenant_id, person=person)
+    _print(f"\n{_counts(app, tenant_id)}\n")
+
     if args.command in {"run", "generate"}:
         tenant_id, entries = generate(bulk, app, entries=args.entries)
-    else:
-        tenant_id, _accounts, _person_id = _tenant(app, keep=True)
 
     person = _person(tenant_id)
     _print(f"\n{_counts(app, tenant_id)}\n")
@@ -646,6 +978,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     _print("| measurement | result |")
     _print("|---|---|")
     for row in measure_rls(app, bulk, tenant_id):
+        _print(row)
+    after = measure_statements(app, tenant_id, person=person)
+    _print("\n## Did the statements grow with the book?\n")
+    _print("| path | the company, before the volume | at production size | grew with the book? |")
+    _print("|---|---:|---:|---|")
+    for name, small in before.items():
+        big = after.get(name, small)
+        _print(f"| {name} | {small:.1f} ms | {big:.1f} ms | {'yes' if big > small * 1.5 else 'no'} |")
+
+    _print("\n## The statements agree\n")
+    _print("| what was checked | figures | answer |")
+    _print("|---|---|---|")
+    for row in measure_agreement(app, tenant_id, person=person):
         _print(row)
     _print("\n## The plans\n")
     for block in explain(app, tenant_id):

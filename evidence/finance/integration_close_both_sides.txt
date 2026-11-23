@@ -23,4 +23,4 @@ tests/integration/test_close_both_sides_and_drafts.py::test_a_draft_cannot_be_po
     _PortalFactoryType = typing.Callable[[], typing.ContextManager[anyio.abc.BlockingPortal]]
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-======================== 11 passed, 1 warning in 8.23s =========================
+======================== 11 passed, 1 warning in 3.56s =========================
