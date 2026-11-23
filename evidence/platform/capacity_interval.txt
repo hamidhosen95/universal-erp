@@ -1,0 +1,62 @@
+# The capacity matrix, with its interval
+
+## The cells, and the spread each one produced
+
+Each statistic is shown as the median across repeats, followed by its observed min–max range.
+
+| configuration | scenario | clients | n | p50 ms (range) | p95 ms (range) | p99 ms (range) | rps (range) | db conns (peak) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| A (pool 5 + 5, 40 handlers, 1 worker) | GET trial balance | 8 | 7 | 62 (40–134) | 85 (56–178) | 94 (70–191) | 16.6 (9.5–24.0) | 9 |
+| A (pool 5 + 5, 40 handlers, 1 worker) | GET drill-down (year) | 8 | 7 | 169 (124–210) | 234 (144–251) | 237 (160–253) | 5.9 (5.0–8.6) | 9 |
+| A (pool 5 + 5, 40 handlers, 1 worker) | GET trial balance | 32 | 7 | 218 (206–294) | 365 (329–457) | 375 (335–480) | 4.0 (3.4–4.7) | 11 |
+| B (pool 5 + 5, 10 handlers, 1 worker) | GET trial balance | 8 | 7 | 61 (44–71) | 82 (73–175) | 101 (84–185) | 16.4 (9.9–20.7) | 9 |
+| B (pool 5 + 5, 10 handlers, 1 worker) | GET drill-down (year) | 8 | 7 | 167 (128–280) | 236 (152–320) | 247 (163–321) | 5.8 (4.5–8.0) | 9 |
+| B (pool 5 + 5, 10 handlers, 1 worker) | GET trial balance | 32 | 7 | 280 (239–345) | 398 (284–476) | 431 (289–481) | 3.4 (3.1–4.4) | 11 |
+| C (pool 10 + 10, 40 handlers, 1 worker) | GET trial balance | 8 | 7 | 54 (46–75) | 70 (51–146) | 78 (54–147) | 18.4 (13.0–23.0) | 9 |
+| C (pool 10 + 10, 40 handlers, 1 worker) | GET drill-down (year) | 8 | 7 | 228 (150–302) | 289 (201–352) | 313 (201–364) | 4.8 (4.3–5.8) | 9 |
+| C (pool 10 + 10, 40 handlers, 1 worker) | GET trial balance | 32 | 7 | 214 (166–334) | 340 (251–524) | 345 (261–530) | 4.6 (3.3–5.2) | 21 |
+| D (pool 10 + 10, 20 handlers, 1 worker) | GET trial balance | 8 | 7 | 57 (52–81) | 68 (61–138) | 83 (64–139) | 17.9 (10.5–19.7) | 9 |
+| D (pool 10 + 10, 20 handlers, 1 worker) | GET drill-down (year) | 8 | 7 | 191 (164–223) | 233 (174–289) | 246 (174–310) | 5.7 (5.2–6.4) | 9 |
+| D (pool 10 + 10, 20 handlers, 1 worker) | GET trial balance | 32 | 7 | 243 (205–288) | 336 (233–450) | 363 (241–454) | 4.2 (3.5–5.1) | 20 |
+| E (pool 5 + 5, 40 handlers, 2 workers) | GET trial balance | 8 | 7 | 40 (34–52) | 58 (49–134) | 63 (55–139) | 23.8 (15.0–27.4) | 12 |
+| E (pool 5 + 5, 40 handlers, 2 workers) | GET drill-down (year) | 8 | 7 | 93 (79–160) | 196 (94–234) | 199 (95–241) | 9.0 (7.0–13.3) | 13 |
+| E (pool 5 + 5, 40 handlers, 2 workers) | GET trial balance | 32 | 7 | 162 (141–214) | 330 (195–416) | 341 (216–425) | 5.6 (4.5–7.3) | 21 |
+
+## Which differences this measurement separates
+
+Two cells are separated only when their observed ranges do not overlap. Overlapping ranges do not prove the two configurations are equal — they mean this measurement did not separate them, and a claim that needs them separated is not a finding.
+
+| scenario | clients | A | B | median p95 difference | ranges | separated? |
+|---|---:|---|---|---:|---|---|
+| GET trial balance | 8 | A | B | -3 ms (-3%) | 56–178 vs 73–175 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | A | C | -14 ms (-17%) | 56–178 vs 51–146 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | A | D | -17 ms (-20%) | 56–178 vs 61–138 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | A | E | -27 ms (-31%) | 56–178 vs 49–134 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | B | C | -12 ms (-14%) | 73–175 vs 51–146 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | B | D | -14 ms (-18%) | 73–175 vs 61–138 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | B | E | -24 ms (-29%) | 73–175 vs 49–134 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | C | D | -3 ms (-4%) | 51–146 vs 61–138 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | C | E | -12 ms (-17%) | 51–146 vs 49–134 | **no** — the observed ranges overlap |
+| GET trial balance | 8 | D | E | -9 ms (-14%) | 61–138 vs 49–134 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | A | B | +2 ms (+1%) | 144–251 vs 152–320 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | A | C | +56 ms (+24%) | 144–251 vs 201–352 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | A | D | -0 ms (-0%) | 144–251 vs 174–289 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | A | E | -38 ms (-16%) | 144–251 vs 94–234 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | B | C | +53 ms (+23%) | 152–320 vs 201–352 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | B | D | -3 ms (-1%) | 152–320 vs 174–289 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | B | E | -40 ms (-17%) | 152–320 vs 94–234 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | C | D | -56 ms (-19%) | 201–352 vs 174–289 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | C | E | -94 ms (-32%) | 201–352 vs 94–234 | **no** — the observed ranges overlap |
+| GET drill-down (year) | 8 | D | E | -38 ms (-16%) | 174–289 vs 94–234 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | A | B | +33 ms (+9%) | 329–457 vs 284–476 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | A | C | -24 ms (-7%) | 329–457 vs 251–524 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | A | D | -29 ms (-8%) | 329–457 vs 233–450 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | A | E | -35 ms (-10%) | 329–457 vs 195–416 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | B | C | -57 ms (-14%) | 284–476 vs 251–524 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | B | D | -62 ms (-16%) | 284–476 vs 233–450 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | B | E | -68 ms (-17%) | 284–476 vs 195–416 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | C | D | -5 ms (-1%) | 251–524 vs 233–450 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | C | E | -11 ms (-3%) | 251–524 vs 195–416 | **no** — the observed ranges overlap |
+| GET trial balance | 32 | D | E | -6 ms (-2%) | 233–450 vs 195–416 | **no** — the observed ranges overlap |
+
+RESULT: 0 of 30 comparisons separated by the observed ranges (30 not separated)
