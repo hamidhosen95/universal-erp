@@ -5,7 +5,7 @@
 `evidence/platform/capacity.txt`. **Original E35 disposition:** closes D-112 (refuted); decides D-108. Branch
 `arena/6b65eb6c-universal-erp`, cut from `d002f95`.
 
-**E47 follow-up (PR #54; CI green, merge pending):** D-116's closure is recorded in `EPIC_E47.md` and ADR-0056. E47's seven-repeat ranges overlap in all 30
+**E47 follow-up (merged PR #54; CI green):** D-116 is closed in `EPIC_E47.md` and ADR-0056. E47's seven-repeat ranges overlap in all 30
 p95 comparisons. Under that governing rule, this epic's comparative latency conclusions for D-112 and D-108 are
 historical interpretations, not demonstrated findings: D-112 remains unresolved, and D-108's sizing is a provisional
 operating choice rather than a proven performance ranking. See E47 and the current guidance in `DEPLOYMENT.md`.
