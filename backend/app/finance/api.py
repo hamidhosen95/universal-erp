@@ -824,13 +824,14 @@ def set_ar_control(
     )
 
 
-@router.get("/ar/buckets", response_model=AgingRead, summary="Aging bucket edges (tenant data)")
+@router.get("/ar/buckets", response_model=AgingRead, summary="Aging bucket edges")
 def get_ar_buckets(
     principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> AgingRead:
     assert principal.tenant_id is not None
-    buckets = ar_api.get_aging(principal.tenant_id)
-    return AgingRead(edges=[b.from_days for b in buckets], buckets=buckets)
+    buckets = ar_api.get_aging(principal.tenant_id, company_id=company_id)
+    return AgingRead(company_id=company_id, edges=[b.from_days for b in buckets], buckets=buckets)
 
 
 @router.put(
@@ -845,7 +846,11 @@ def set_ar_buckets(
 ) -> list[AgingBucketOut]:
     assert principal.tenant_id is not None
     return ar_api.set_aging(
-        principal.tenant_id, cmd.edges, actor=principal, correlation_id=correlation_of(request)
+        principal.tenant_id,
+        cmd.edges,
+        company_id=cmd.company_id,
+        actor=principal,
+        correlation_id=correlation_of(request),
     )
 
 
@@ -1013,10 +1018,11 @@ def set_ap_control(
 @router.get("/ap/buckets", response_model=AgingRead, summary="Aging buckets used for payables")
 def get_ap_buckets(
     principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> AgingRead:
     assert principal.tenant_id is not None
-    buckets = ap_api.get_aging(principal.tenant_id)
-    return AgingRead(edges=[b.from_days for b in buckets], buckets=buckets)
+    buckets = ap_api.get_aging(principal.tenant_id, company_id=company_id)
+    return AgingRead(company_id=company_id, edges=[b.from_days for b in buckets], buckets=buckets)
 
 
 @router.put(
@@ -1031,7 +1037,11 @@ def set_ap_buckets(
 ) -> list[AgingBucketOut]:
     assert principal.tenant_id is not None
     return ar_api.set_aging(
-        principal.tenant_id, cmd.edges, actor=principal, correlation_id=correlation_of(request)
+        principal.tenant_id,
+        cmd.edges,
+        company_id=cmd.company_id,
+        actor=principal,
+        correlation_id=correlation_of(request),
     )
 
 

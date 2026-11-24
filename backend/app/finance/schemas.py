@@ -863,14 +863,16 @@ class AgingBucketOut(BaseModel):
 
 
 class AgingSet(BaseModel):
-    """Bucket edges in days: {0, 31, 61, 91} means 0-30, 31-60, 61-90 and 91+."""
+    """Bucket edges in days, optionally scoped to one explicitly selected company."""
 
     model_config = ConfigDict(extra="forbid")
 
+    company_id: uuid.UUID | None = None
     edges: Annotated[list[int], Field(min_length=1, max_length=12)]
 
 
 class AgingRead(BaseModel):
+    company_id: uuid.UUID | None = None
     edges: list[int]
     buckets: list[AgingBucketOut]
 

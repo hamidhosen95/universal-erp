@@ -35,14 +35,17 @@ router = APIRouter(tags=["approval"])
 @router.get(
     "/platform/approval-policies",
     response_model=list[PolicyRead],
-    summary="Approval thresholds (tenant data: no action is governed until one exists)",
+    summary="Approval thresholds in the exact tenant or company scope (no implicit fallback)",
 )
 def list_policies(
     principal: Annotated[Principal, Depends(require_permission(Permission.APPROVAL_READ))],
     active_only: bool = False,
+    company_id: uuid.UUID | None = None,
 ) -> list[PolicyRead]:
     assert principal.tenant_id is not None
-    return service.list_policies(principal.tenant_id, active_only=active_only)
+    return service.list_policies(
+        principal.tenant_id, active_only=active_only, company_id=company_id
+    )
 
 
 @router.put(
@@ -103,6 +106,7 @@ def list_requests(
     status_filter: str | None = None,
     action_kind: str | None = None,
     subject_id: uuid.UUID | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> list[RequestRead]:
     assert principal.tenant_id is not None
     return service.list_requests(
@@ -110,6 +114,7 @@ def list_requests(
         status=status_filter,
         action_kind=action_kind,
         subject_id=subject_id,
+        company_id=company_id,
     )
 
 
@@ -212,6 +217,7 @@ def preview_gate(
     subject_id: uuid.UUID,
     amount: Decimal,
     currency: str,
+    company_id: uuid.UUID | None = None,
 ) -> GateRead:
     assert principal.tenant_id is not None
     return service.gate(
@@ -220,4 +226,5 @@ def preview_gate(
         subject_id=subject_id,
         amount=amount,
         currency=currency,
+        company_id=company_id,
     )

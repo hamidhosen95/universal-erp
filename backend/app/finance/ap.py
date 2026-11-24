@@ -45,6 +45,7 @@ from app.finance.models import (
     ApLine,
     ArAging,
     ArControl,
+    CompanyArAging,
     CompanyArControl,
     JournalEntry,
     JournalLine,
@@ -259,22 +260,30 @@ def get_control(tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) ->
         )
 
 
-def aging_edges(session: Session, tenant_id: uuid.UUID) -> list[int]:
-    """The tenant's bucket edges — the same row receivables ages with, because buckets are a
-    property of the tenant, not of the direction."""
-    row = session.get(ArAging, tenant_id)
+def aging_edges(
+    session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
+) -> list[int]:
+    """Resolve only the explicitly selected tenant or company bucket set."""
+    row = (
+        session.get(ArAging, tenant_id)
+        if company_id is None
+        else session.get(CompanyArAging, (tenant_id, company_id))
+    )
     if row is None:
+        scope = "tenant" if company_id is None else "company"
+        fallback = "" if company_id is None else "; tenant settings are not used as a fallback"
         raise AppError(
             ErrorCode.FIN_AR_AGING_INVALID,
-            "this tenant has not defined aging buckets; the report refuses rather than choosing"
-            " thresholds on the tenant's behalf",
+            f"this {scope} has not defined aging buckets; the report refuses rather than choosing thresholds{fallback}",
         )
     return [int(edge) for edge in row.edges]
 
 
-def get_aging(tenant_id: uuid.UUID) -> list[AgingBucketOut]:
+def get_aging(
+    tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
+) -> list[AgingBucketOut]:
     with tenant_session(tenant_id) as session:
-        edges = aging_edges(session, tenant_id)
+        edges = aging_edges(session, tenant_id, company_id=company_id)
     return [
         AgingBucketOut(index=b.index, label=b.label, from_days=b.from_days, to_days=b.to_days)
         for b in buckets_from_edges(edges)
@@ -573,6 +582,7 @@ def post_document(
             subject_id=document.id,
             amount=document.total_amount,
             currency=document.currency,
+            company_id=document.company_id,
         )
         # E08: the third leg of the match. Read here so the refusal names the lines; the trigger on
         # this table is what actually holds the arithmetic.
@@ -871,6 +881,7 @@ def allocate(
                 subject_id=document.id,
                 amount=document.total_amount,
                 currency=document.currency,
+                company_id=document.company_id,
             )
         entry_id: uuid.UUID | None = None
 
@@ -1207,7 +1218,7 @@ def aging_report(
     result = reconcile(check.subledger_open, check.ledger_balance)
     assert_reconciled(result, what="the payables aging report", code=ErrorCode.FIN_AP_UNRECONCILED)
     with tenant_session(tenant_id) as session:
-        edges = aging_edges(session, tenant_id)
+        edges = aging_edges(session, tenant_id, company_id=company_id)
         control = control_of(session, tenant_id, company_id=company_id)
         account = session.get(Account, control.account_id)
         assert account is not None
