@@ -304,6 +304,7 @@ def build_report(rows: list[TenantFacts]) -> dict[str, Any]:
             "Tenant name, slug, and region are not legal identity and are not copied into company legal fields.",
             "Counts do not prove balance preservation; the reviewed migration must compare before/after ledger answers.",
             "This report does not backfill AP/AR, procurement, fiscal periods, approvals, or GR/IR ownership.",
+            "Company-vs-legacy fiscal-period counts describe current metadata only; they do not authorize period reassignment.",
             "Company control and currency counts are configuration-readiness indicators, not proof of posting or balance preservation.",
             "Aging bucket edges remain tenant-level; control accounts and functional currency now support company scope.",
             "Run against the production-equivalent database with the admin role and retain the output with migration evidence.",

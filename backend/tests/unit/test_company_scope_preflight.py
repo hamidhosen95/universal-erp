@@ -86,6 +86,7 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     report = build_report([facts()])
 
     assert report["read_only"] is True
+    assert report["schema_requirement"] == "0032 company_fiscal_periods"
     assert report["tenant_count"] == 1
     assert report["tenants"][0]["writes_performed"] is False
     counts = report["tenants"][0]["counts"]

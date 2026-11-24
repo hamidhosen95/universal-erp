@@ -71,13 +71,13 @@ This is the first-wave consumer map, not proof that every SQL helper or reportin
 
 ## Table/FK/key matrix (current schema)
 
-All rows below remain protected by tenant RLS. The `company treatment` column is a target for E48 review, not a claim
-that the current table is company-safe.
+All rows below remain protected by tenant RLS. The `company treatment` column records the implemented scope and the
+remaining E48 work; an implemented field or guard does not mean the table's full consumer set is company-safe.
 
 | Table | Current natural/unique key | Current references relevant to scope | Company treatment to resolve |
 |---|---|---|---|
 | `fin.account` | `(tenant_id, code)` | `parent_id → fin.account.id` | Chart identity and account ownership; parent must be same tenant/company. |
-| `fin.fiscal_period` | `(tenant_id, code)`; trigger prevents date overlap per tenant | — | Company calendar and period/close state. |
+| `fin.fiscal_period` | partial unique `(tenant_id, code)` for legacy rows; `(tenant_id, company_id, code)` for company rows; overlap trigger is per calendar | composite `(tenant_id, company_id) → platform.organisation_unit` | Migration `0032` adds optional company scope; scoped postings require a matching company period with no legacy fallback. Existing periods stay unscoped; close/checklist/result-transfer remain blocked for company periods until their consumers are scoped. |
 | `fin.journal_entry` | `(tenant_id, entry_no)`, `(tenant_id, idempotency_key)` | `period_id`, reversal IDs, closing-period ID by bare UUID | Company on header; period/reversal/close refs composite-scoped. Preserve posted rows. |
 | `fin.journal_line` | `(entry_id, line_no)` | entry, account, R&D project by bare UUID | Inherit company from entry; account must belong to entry's company/chart. |
 | `fin.entry_sequence` | `tenant_id` primary key | tenant | E49 replaces pooled tenant scope only after E48; never renumber history. |
@@ -148,23 +148,28 @@ Database guards also require credit set-offs and payment journals to stay within
 tenant currency remain the legacy path for unscoped documents. AR/AP reconciliation and aging can filter by company, and
 period-close subledger checks reconcile each declared scope while failing on posted scoped documents with missing/mismatched
 control or effective currency. AP supplier-reference uniqueness is per company for scoped bills. Aging bucket edges remain
-tenant-level. This is still a first-wave guard, not the full ownership migration: existing rows are not assigned, and
-procurement, GR/IR, periods, shared masters and approval consumers remain tenant-scoped pending decisions and proofs.
+tenant-level. Migration `0032` adds optional company ownership to fiscal periods, with per-company code/overlap rules and
+strict journal-period scope matching; it does not backfill legacy periods. Company-period close, checklist and result
+transfer are fail-closed pending company-aware close, GR/IR and mapping consumers. This is still a first-wave guard, not
+the full ownership migration: existing rows are not assigned, and procurement, GR/IR, shared masters and approval consumers
+remain tenant-scoped pending decisions and proofs.
 
 `backend/tools/company_scope_preflight.py` is a read-only, admin-role report for collecting the first migration inputs:
 actual source-setting values, existing-company/ownership state, account and journal history counts, subledger/procurement
 volume, legacy tenant-level controls, company control rows, company confirmation/posting-readiness counts, currency/control
 readiness gaps (including existing scoped documents), tenant-level aging counts, and posted-entry balance exceptions. It marks missing legal/statutory values explicitly and never treats tenant
-name/slug/region as legal identity. Run it after `0031` against a production-equivalent database and retain its JSON output
-before designing or executing the backfill. Its counts do not by themselves prove ledger equality or make a migration
+name/slug/region as legal identity. Run it after `0032` against a production-equivalent database and retain its JSON output
+before designing or executing the backfill. The report now counts company-owned and legacy tenant fiscal periods, but
+does not decide whether any historical period should be assigned to a company. Its counts do not by themselves prove ledger equality or make a migration
 safe; a reviewed backfill still needs before/after reconciliation and a controlled exception for accounts with ledger
 history (the regular API intentionally refuses assigning those accounts).
 
 ## Verification boundary
 
 This inventory was derived from repository SQL DDL, ORM mappings and service defaults. It is not evidence that a running database has
-no out-of-band changes. CI run `45349149063` applied migrations through `0031` and passed all four jobs. PostgreSQL 16
-integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus direct
-company-scoped manual posting, rejection of a cross-company account, and refusal after the confirmed account-set snapshot
-becomes stale. The canonical SQL also passes the PGlite isolation suite. These checks do not validate production data,
-out-of-band changes, company-specific concurrency, or a production-equivalent preflight run.
+no out-of-band changes. CI run `45354787850` applied migrations through `0032` and passed all four jobs. PostgreSQL 16
+integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus
+company-calendar overlap and strict period matching, company-scoped manual posting, cross-company account rejection,
+period reassignment/close database guards, and stale account-set confirmation refusal. The canonical SQL also passes the
+PGlite isolation and finance negative-control suites. These checks do not validate production data, out-of-band changes,
+company-specific concurrency, or a production-equivalent preflight run.
