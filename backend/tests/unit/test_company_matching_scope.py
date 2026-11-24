@@ -43,7 +43,9 @@ def test_matching_confirmation_reason_is_trimmed_and_not_blank() -> None:
 
 
 def test_company_matching_database_scope_is_tenant_owned_and_fails_closed() -> None:
-    sql = (BACKEND / "sql" / "120_company_matching_scope.sql").read_text()
+    sql = (BACKEND / "sql" / "120_company_matching_scope.sql").read_text() + (
+        BACKEND / "sql" / "121_company_procurement_orders.sql"
+    ).read_text()
 
     assert "PRIMARY KEY (tenant_id, company_id)" in sql
     assert "FOREIGN KEY (tenant_id, company_id)" in sql
@@ -55,7 +57,8 @@ def test_company_matching_database_scope_is_tenant_owned_and_fails_closed() -> N
     assert "confirmation must name the exact current matching-policy version" in sql
     assert "prc.matching_required(NEW.tenant_id, NEW.company_id)" in sql
     assert "matching_required is retained only for unscoped legacy AP documents" in sql
-    assert "company bill matching is blocked until purchase orders and receipts are company-scoped" in sql
+    assert "bill and purchase order must have the same company scope" in sql
+    assert "company receipts are blocked until GR/IR is company-scoped" in sql
     assert "ORG-ACCOUNT-COMPANY-CONFLICT:" in sql
 
 

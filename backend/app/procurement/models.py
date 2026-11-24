@@ -45,6 +45,7 @@ class PurchaseOrder(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    company_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     order_no: Mapped[str] = mapped_column(String)
     party_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.party.id"))
     currency: Mapped[str] = mapped_column(String(3))

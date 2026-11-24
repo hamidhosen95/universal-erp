@@ -15,7 +15,7 @@ not make it company-scoped, and no company assignment is safe to infer from a te
 | Tax registrations | No company registration-set table found. `fin.party.tax_id` is counterparty data, not a company's legal registration. | Never reuse a party tax ID or infer the company's registration set. Missing registrations stay explicitly unconfigured; an authorized company setup must explicitly supply even an empty set. |
 | Period sealing / lock dates | Period `status`, `closed_at`, and `closed_by`; no separate company seal/lock-date policy table found | Do not translate a closed period into a legal sealing date. Preserve actual period lifecycle and design company-level policy separately. |
 | GR/IR account | `prc.control_account` (`kind='GR_IR'`) is currently one row per tenant; validation is in `sql/97_gr_ir.sql` and later GR/IR migrations | E48 must decide and migrate configuration ownership with evidence; do not duplicate, re-point, or bypass its balance guards while adding company scope. |
-| Procurement matching | `prc.purchase_order`, `purchase_order_line`, `goods_receipt`, `goods_receipt_line`, `invoice_match`; matching validation is in `sql/96_procurement.sql` | Headers are tenant-owned today. Company must be established at the header; children should inherit scope through composite database references, not caller-provided arbitrary company IDs. |
+| Procurement matching | `prc.purchase_order`, `purchase_order_line`, `goods_receipt`, `goods_receipt_line`, `invoice_match`; matching validation is in `sql/96_procurement.sql` and `sql/121_company_procurement_orders.sql` | PO headers now accept optional company ownership and company-matched accounts; existing rows remain unscoped. Receipts inherit the PO scope but company receipts fail closed until GR/IR journals and controls are scoped. |
 | Approval policies | `platform.approval_policy` effective-dated by tenant/action/currency; requests store tenant/action/subject | Company must become part of the policy lookup and request snapshot; this is a downstream consumer, not solved by an org tree. Existing requests/history must remain queryable. |
 
 ## Tenant-owned finance record inventory
@@ -150,15 +150,17 @@ period-close subledger checks reconcile each declared scope while failing on pos
 control or effective currency. AP supplier-reference uniqueness is per company for scoped bills. Aging bucket edges remain
 tenant-level. Migration `0032` adds optional company ownership to fiscal periods, with per-company code/overlap rules and
 strict journal-period scope matching; it does not backfill legacy periods. Company-period close, checklist and result
-transfer are fail-closed pending company-aware close, GR/IR and mapping consumers. This is still a first-wave guard, not
-the full ownership migration: existing rows are not assigned, and procurement, GR/IR, shared masters and approval consumers
+transfer are fail-closed pending company-aware close, GR/IR and mapping consumers. Migrations `0035` and `0036` add
+explicit company matching policies and optional company PO ownership/approval; company PO lines must use accounts owned by
+the same company. Company receipts remain blocked until GR/IR is company-scoped. This is still a first-wave guard, not the
+full ownership migration: existing rows are not assigned, and receipt/accrual history, shared masters and close consumers
 remain tenant-scoped pending decisions and proofs.
 
 `backend/tools/company_scope_preflight.py` is a read-only, admin-role report for collecting the first migration inputs:
 actual source-setting values, existing-company/ownership state, account and journal history counts, subledger/procurement
 volume, legacy tenant-level controls, company control rows, company confirmation/posting-readiness counts, currency/control
 readiness gaps (including existing scoped documents), tenant-level aging counts, and posted-entry balance exceptions. It marks missing legal/statutory values explicitly and never treats tenant
-name/slug/region as legal identity. Run it after `0032` against a production-equivalent database and retain its JSON output
+name/slug/region as legal identity. Run it after `0036` against a production-equivalent database and retain its JSON output
 before designing or executing the backfill. The report now counts company-owned and legacy tenant fiscal periods, but
 does not decide whether any historical period should be assigned to a company. Its counts do not by themselves prove ledger equality or make a migration
 safe; a reviewed backfill still needs before/after reconciliation and a controlled exception for accounts with ledger

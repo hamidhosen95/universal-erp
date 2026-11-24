@@ -63,9 +63,10 @@ def list_orders(
         str | None, Query(alias="status", pattern="^(DRAFT|APPROVED|CLOSED|CANCELLED)$")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    company_id: uuid.UUID | None = None,
 ) -> list[OrderRead]:
     assert principal.tenant_id is not None
-    return service.list_orders(principal.tenant_id, status=order_status, limit=limit)
+    return service.list_orders(principal.tenant_id, status=order_status, company_id=company_id, limit=limit)
 
 
 @router.post(
@@ -93,9 +94,10 @@ def create_order(
 def get_order(
     order_no: str,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
-    return service.get_order(principal.tenant_id, order_no)
+    return service.get_order(principal.tenant_id, order_no, company_id=company_id)
 
 
 @router.put(
@@ -108,10 +110,16 @@ def replace_lines(
     cmd: OrderReplace,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_DRAFT))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.replace_lines(
-        principal.tenant_id, order_no, cmd, actor=principal, correlation_id=correlation_of(request)
+        principal.tenant_id,
+        order_no,
+        cmd,
+        actor=principal,
+        company_id=company_id,
+        correlation_id=correlation_of(request),
     )
 
 
@@ -124,10 +132,15 @@ def approve_order(
     order_no: str,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_APPROVE))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.approve_order(
-        principal.tenant_id, order_no, actor=principal, correlation_id=correlation_of(request)
+        principal.tenant_id,
+        order_no,
+        actor=principal,
+        company_id=company_id,
+        correlation_id=correlation_of(request),
     )
 
 
@@ -140,10 +153,15 @@ def cancel_order(
     order_no: str,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_MANAGE))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.cancel_order(
-        principal.tenant_id, order_no, actor=principal, correlation_id=correlation_of(request)
+        principal.tenant_id,
+        order_no,
+        actor=principal,
+        company_id=company_id,
+        correlation_id=correlation_of(request),
     )
 
 
@@ -157,6 +175,7 @@ def close_order(
     cmd: OrderClose,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_MANAGE))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.close_order(
@@ -164,6 +183,7 @@ def close_order(
         order_no,
         cmd,
         actor=principal,
+        company_id=company_id,
         correlation_id=correlation_of(request),
     )
 
@@ -176,9 +196,10 @@ def close_order(
 def match_report(
     order_no: str,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderMatchReport:
     assert principal.tenant_id is not None
-    return service.match_report(principal.tenant_id, order_no)
+    return service.match_report(principal.tenant_id, order_no, company_id=company_id)
 
 
 # ------------------------------------------------------------------ receipts
@@ -190,9 +211,10 @@ def match_report(
 def list_receipts(
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
     order_no: str | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> list[ReceiptRead]:
     assert principal.tenant_id is not None
-    return service.list_receipts(principal.tenant_id, order_no=order_no)
+    return service.list_receipts(principal.tenant_id, order_no=order_no, company_id=company_id)
 
 
 @router.post(
@@ -206,6 +228,7 @@ def record_receipt(
     cmd: ReceiptCreate,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.RECEIPT_POST))],
+    company_id: uuid.UUID | None = None,
 ) -> ReceiptRead:
     assert principal.tenant_id is not None
     return service.record_receipt(
@@ -213,6 +236,7 @@ def record_receipt(
         order_no,
         cmd,
         actor=principal,
+        company_id=company_id,
         correlation_id=correlation_of(request),
     )
 

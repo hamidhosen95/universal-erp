@@ -325,7 +325,7 @@ def test_a_receipt_of_zero_is_refused_before_the_service(api: TestClient) -> Non
 def test_a_correction_carries_its_reference(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     seen: dict[str, Any] = {}
 
-    def fake(tenant_id, order_no, cmd, *, actor, correlation_id=None):  # type: ignore[no-untyped-def]
+    def fake(tenant_id, order_no, cmd, *, actor, company_id=None, correlation_id=None):  # type: ignore[no-untyped-def]
         seen["cmd"] = cmd
         return _receipt_read(
             corrects_receipt_no="GRN-0",

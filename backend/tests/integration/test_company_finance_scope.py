@@ -20,7 +20,14 @@ from app.finance import service as fin
 from app.platform.approval import service as approval
 from app.platform.approval.schemas import ActionKind, PolicySet, RequestCreate
 from app.procurement import service as procurement
-from app.procurement.schemas import MatchingConfirm, MatchingSet
+from app.procurement.schemas import (
+    MatchingConfirm,
+    MatchingSet,
+    OrderCreate,
+    OrderLineIn,
+    ReceiptCreate,
+    ReceiptLineIn,
+)
 from app.finance.schemas import (
     AccountCreate,
     ApDocumentCreate,
@@ -654,6 +661,61 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
     )
     assert created.company_id == first["id"]
 
+    purchase_order = procurement.create_order(
+        tenant,
+        OrderCreate(
+            company_id=first["id"],
+            order_no="PO-APPROVAL-SCOPE",
+            party_code="SUPP-ORG",
+            order_date=today,
+            lines=[
+                OrderLineIn(
+                    description="PO approval subject",
+                    account_code=first["expense"],
+                    quantity=D("1"),
+                    unit_price=D("50"),
+                )
+            ],
+        ),
+        actor=actor,
+    )
+    approval.set_policy(
+        tenant,
+        PolicySet(
+            company_id=first["id"],
+            action_kind=ActionKind.PURCHASE_ORDER,
+            threshold_amount=D("1"),
+            currency="USD",
+            approver_permission="platform.approval.decide",
+            effective_from=today,
+        ),
+        actor=actor,
+    )
+    with pytest.raises(AppError) as omitted_po_scope:
+        approval.request(
+            tenant,
+            RequestCreate(
+                action_kind=ActionKind.PURCHASE_ORDER,
+                subject_id=purchase_order.id,
+                amount=D("50"),
+                currency="USD",
+            ),
+            actor=actor,
+        )
+    assert omitted_po_scope.value.code == ErrorCode.APPROVAL_REQUEST_INVALID
+    company_po_request = approval.request(
+        tenant,
+        RequestCreate(
+            action_kind=ActionKind.PURCHASE_ORDER,
+            company_id=first["id"],
+            subject_id=purchase_order.id,
+            amount=D("50"),
+            currency="USD",
+        ),
+        actor=actor,
+    )
+    assert company_po_request.company_id == first["id"]
+
 
 def test_company_matching_setting_never_falls_back_to_tenant_policy(company_books) -> None:  # type: ignore[no-untyped-def]
     tenant = company_books["tenant"]
@@ -742,3 +804,75 @@ def test_company_matching_database_rejects_non_company_scope(company_books) -> N
             actor=actor,
         )
     assert invalid_owner.value.code == ErrorCode.ORG_PARENT_INVALID
+
+
+def test_company_purchase_order_scope_approves_but_receipt_stays_blocked_until_grir(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    today = company_books["today"]
+    order = procurement.create_order(
+        tenant,
+        OrderCreate(
+            company_id=first["id"],
+            order_no="CO-PO-10",
+            party_code="SUPP-ORG",
+            order_date=today,
+            lines=[
+                OrderLineIn(
+                    description="Company-specific expense",
+                    account_code=first["expense"],
+                    quantity=D("4"),
+                    unit_price=D("12.50"),
+                )
+            ],
+        ),
+        actor=actor,
+    )
+    assert order.company_id == first["id"]
+    assert order.currency == "USD"
+    assert [row.id for row in procurement.list_orders(tenant, company_id=first["id"])] == [order.id]
+    assert procurement.list_orders(tenant) == []
+
+    with pytest.raises(DBAPIError) as database_account_scope:
+        with admin_session() as session:
+            session.execute(
+                text(
+                    "UPDATE prc.purchase_order_line SET account_id = "
+                    "(SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :other_account) "
+                    "WHERE tenant_id = :tenant AND order_id = :order"
+                ),
+                {"tenant": tenant, "other_account": company_books["second"]["expense"], "order": order.id},
+            )
+    assert "ORG-ACCOUNT-COMPANY-CONFLICT" in str(database_account_scope.value)
+
+    approved = procurement.approve_order(tenant, order.order_no, company_id=first["id"], actor=actor)
+    assert approved.status == "APPROVED"
+
+    receipt = ReceiptCreate(
+        receipt_no="CO-REC-10",
+        received_on=today,
+        lines=[ReceiptLineIn(order_line_no=1, quantity=D("1"))],
+    )
+    with pytest.raises(AppError) as blocked_service_receipt:
+        procurement.record_receipt(tenant, order.order_no, receipt, company_id=first["id"], actor=actor)
+    assert blocked_service_receipt.value.code == ErrorCode.PROC_RECEIPT_INVALID
+    assert "GR/IR" in blocked_service_receipt.value.detail
+
+    with pytest.raises(DBAPIError) as blocked_database_receipt:
+        with tenant_session(tenant, actor) as session:
+            session.execute(
+                text(
+                    "INSERT INTO prc.goods_receipt "
+                    "(id, tenant_id, order_id, receipt_no, received_on, received_by) "
+                    "VALUES (:id, :tenant, :order, 'CO-REC-DB', :today, :actor)"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "order": order.id,
+                    "today": today,
+                    "actor": actor.user_id,
+                },
+            )
+    assert "PROC-RECEIPT-INVALID" in str(blocked_database_receipt.value)

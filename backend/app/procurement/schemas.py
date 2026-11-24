@@ -39,6 +39,7 @@ class OrderLineIn(BaseModel):
 
 
 class OrderCreate(BaseModel):
+    company_id: uuid.UUID | None = None
     order_no: str = Field(min_length=1, max_length=40)
     party_code: str = Field(min_length=1, max_length=32)
     order_date: datetime.date
@@ -81,6 +82,7 @@ class OrderLineRead(BaseModel):
 
 class OrderRead(BaseModel):
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     order_no: str
     party_code: str
     party_name: str
@@ -146,6 +148,7 @@ class ReceiptRead(BaseModel):
 
 # ------------------------------------------------------------------ the match
 class MatchCreate(BaseModel):
+    company_id: uuid.UUID | None = None
     order_no: str = Field(min_length=1, max_length=40)
     order_line_no: int = Field(ge=1)
     document_no: str = Field(min_length=1, max_length=40)
