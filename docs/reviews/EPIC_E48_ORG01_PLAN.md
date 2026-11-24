@@ -67,8 +67,9 @@ review finance ownership of shared masters and produce a rollback/count report b
 Initial unit-model slice is implemented in migration `0028` / `backend/sql/113_organisation.sql` and
 `backend/app/platform/organisation/`: tenant-owned unit identity, half-open effective versions, bitemporal recorded history,
 forced tenant RLS, same-tenant composite parent references, parent-level/interval checks, database permission checks,
-human-only create/revise routes, audited reasoned backdating, as-of reads and version history. Automated PostgreSQL
-execution, concurrency and RLS tests have not yet run.
+human-only create/revise routes, audited reasoned backdating, as-of reads and version history. The PostgreSQL 16
+integration proof creates the company hierarchy and confirms configurations; canonical DDL also passes the PGlite
+isolation suite. Production RLS and company-specific concurrency probes remain outstanding.
 
 The next implementation slice adds `0029` / `backend/sql/114_company_configuration.sql` and
 `backend/app/platform/organisation/company_service.py`: effective/recorded-time configuration revisions, human-only
@@ -79,12 +80,15 @@ The manual journal API can name a company, and reversal entries retain that comp
 postings unless the effective configuration and current account-set snapshot have a human confirmation and every line
 uses an account owned by that company.
 
-This DDL has passed SQL parsing and the Alembic history check, and the Python unit/API suite, Ruff, strict mypy, and
-model-drift tests pass. It has **not** been applied to PostgreSQL; trigger ordering, RLS, concurrency, and posting
-behaviour remain unproven on a live engine. Existing account ownership is not backfilled, finance-generated AP/AR and
-other subledger entries are not yet assigned company scope, and the optional company_id means the legacy/non-company
-transition remains open. Account-set changes intentionally stale the old confirmation fingerprint, but the set is not
-itself bitemporal. Retirement operations and owner-supplied company bootstrap/configuration also remain open. Do not
+The canonical SQL passes parsing and the Alembic history check. CI has applied Alembic through `0031` on PostgreSQL 16;
+static analysis, Python unit/API tests, and the PGlite isolation/negative-control suites pass. A PostgreSQL 16 integration
+proof now creates two confirmed companies with distinct currencies, declares company AR/AP controls, verifies scoped AR
+and AP postings carry company scope onto their generated journals, and exercises database-level currency/account
+ownership guards. This is CI evidence only: production-equivalent preflight, company-specific concurrency probes, and
+production RLS/data validation have not run. Existing account ownership is not backfilled, other subledger entries are
+not yet assigned company scope, and nullable `company_id` means the legacy/non-company transition remains open.
+Account-set changes intentionally stale the old confirmation fingerprint, but the set is not itself bitemporal.
+Retirement operations and owner-supplied company bootstrap/configuration also remain open. Do not
 silently treat a region, tenant slug or display name as a legal registration.
 
 ### E48.3 — Finance company scope and migration
@@ -106,7 +110,8 @@ journals cannot cross company boundaries; the manual journal gate still binds to
 current account-set fingerprint. Reversals preserve their source company. This remains a guarded first consumer, not full
 finance company scope: fields remain nullable, aging bucket configuration, periods/GR/IR/procurement/approvals and
 non-subledger close checklist consumers are not company-aware, and no provisional companies or ownership backfill have
-been applied. Migration 0031 has not been exercised against PostgreSQL.
+been applied. Alembic `upgrade head` through `0031` and the integration suite have passed in CI on PostgreSQL 16;
+production-equivalent preflight, ownership reconciliation, and company-specific concurrency/RLS proofs remain outstanding.
 
 1. Add a company identifier to every finance header and company-owned setup row; lines inherit the header's company
    through database-enforced composite references rather than accepting arbitrary caller values.
