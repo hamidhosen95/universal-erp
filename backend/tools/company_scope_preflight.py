@@ -6,7 +6,7 @@ present, and whether the proposed first-wave account/journal ownership is still 
 It deliberately does not turn tenant name, slug, or region into legal identity, and does not
 claim the result proves live migration safety; the output is an input to the reviewed migration.
 
-Usage (from ``backend/`` after migration 0031):
+Usage (from ``backend/`` after migration 0032):
 
     python tools/company_scope_preflight.py
     python tools/company_scope_preflight.py --out /secure/path/company-scope-preflight.json
@@ -55,6 +55,8 @@ class TenantFacts:
     already_scoped_entry_count: int
     journal_line_count: int
     fiscal_period_count: int
+    company_fiscal_period_count: int
+    legacy_tenant_fiscal_period_count: int
     ar_document_count: int
     ap_document_count: int
     scoped_ar_document_count: int
@@ -123,6 +125,8 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "journal_entries_already_company_scoped": facts.already_scoped_entry_count,
             "journal_lines": facts.journal_line_count,
             "fiscal_periods": facts.fiscal_period_count,
+            "company_owned_fiscal_periods": facts.company_fiscal_period_count,
+            "legacy_tenant_fiscal_periods": facts.legacy_tenant_fiscal_period_count,
             "ar_documents": facts.ar_document_count,
             "ap_documents": facts.ap_document_count,
             "company_scoped_ar_documents": facts.scoped_ar_document_count,
@@ -194,6 +198,10 @@ def _facts(conn: Any) -> list[TenantFacts]:
                      WHERE e.tenant_id = t.id AND e.company_id IS NOT NULL) AS already_scoped_entry_count,
                    (SELECT count(*) FROM fin.journal_line l WHERE l.tenant_id = t.id) AS journal_line_count,
                    (SELECT count(*) FROM fin.fiscal_period p WHERE p.tenant_id = t.id) AS fiscal_period_count,
+                   (SELECT count(*) FROM fin.fiscal_period p
+                     WHERE p.tenant_id = t.id AND p.company_id IS NOT NULL) AS company_fiscal_period_count,
+                   (SELECT count(*) FROM fin.fiscal_period p
+                     WHERE p.tenant_id = t.id AND p.company_id IS NULL) AS legacy_tenant_fiscal_period_count,
                    (SELECT count(*) FROM fin.ar_document d WHERE d.tenant_id = t.id) AS ar_document_count,
                    (SELECT count(*) FROM fin.ap_document d WHERE d.tenant_id = t.id) AS ap_document_count,
                    (SELECT count(*) FROM fin.ar_document d
@@ -288,7 +296,7 @@ def build_report(rows: list[TenantFacts]) -> dict[str, Any]:
     return {
         "report": "E48 legacy company ownership preflight",
         "generated_at": datetime.datetime.now(datetime.UTC).isoformat(),
-        "schema_requirement": "0031 company_finance_configuration",
+        "schema_requirement": "0032 company_fiscal_periods",
         "read_only": True,
         "tenant_count": len(rows),
         "tenants": [_row_report(row) for row in rows],

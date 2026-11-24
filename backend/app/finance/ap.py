@@ -608,7 +608,9 @@ def _post_in_session(
     The legs are the receivable ones mirrored — the control account is credited because a payable
     is a liability, and the lines are debited because they are expenses or assets.
     """
-    period = ledger._find_period(session, tenant_id, document.document_date)  # noqa: SLF001
+    period = ledger._find_period(  # noqa: SLF001
+        session, tenant_id, document.document_date, company_id=document.company_id
+    )
     lines = session.scalars(
         select(ApLine).where(ApLine.document_id == document.id).order_by(ApLine.line_no)
     ).all()
@@ -967,7 +969,7 @@ def _post_payment(
     the supplier receives the net and the difference leaves through the withholding account, so the
     control account still nets to zero for this bill.
     """
-    period = ledger._find_period(session, tenant_id, on)  # noqa: SLF001
+    period = ledger._find_period(session, tenant_id, on, company_id=document.company_id)  # noqa: SLF001
     entry = JournalEntry(
         id=uuid7(),
         tenant_id=tenant_id,

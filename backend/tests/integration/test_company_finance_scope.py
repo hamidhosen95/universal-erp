@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import calendar
 import datetime
+import uuid
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
-from app.finance import ap, ar
+from app.finance import ap, ar, reporting
 from app.finance import service as fin
 from app.finance.schemas import (
     AccountCreate,
@@ -38,6 +39,23 @@ from app.platform.organisation.schemas import CompanyConfigurationWrite, UnitCre
 pytestmark = pytest.mark.integration
 
 D = Decimal
+
+
+def _create_company_period(
+    tenant, actor, company_id, today: datetime.date, *, starts_on: datetime.date
+) -> uuid.UUID:  # type: ignore[no-untyped-def]
+    ends_on = today.replace(day=calendar.monthrange(today.year, today.month)[1])
+    period = fin.create_period(
+        tenant,
+        PeriodCreate(
+            code=f"{today.year:04d}-{today.month:02d}",
+            company_id=company_id,
+            starts_on=starts_on,
+            ends_on=ends_on,
+        ),
+        actor=actor,
+    )
+    return period.id
 
 
 def _create_company(tenant, actor, *, suffix: str, currency: str, today: datetime.date) -> dict[str, object]:  # type: ignore[no-untyped-def]
@@ -173,6 +191,8 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     today = company_books["today"]
     first = company_books["first"]
     second = company_books["second"]
+    _create_company_period(tenant, actor, first["id"], today, starts_on=today.replace(day=1))
+    _create_company_period(tenant, actor, second["id"], today, starts_on=today)
 
     with pytest.raises(AppError) as currency_error:
         ar.create_document(
@@ -282,19 +302,21 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     with tenant_session(tenant, actor) as session:
         journal_companies = session.execute(
             text(
-                "SELECT d.company_id AS document_company, j.company_id AS journal_company "
+                "SELECT d.company_id AS document_company, j.company_id AS journal_company, p.company_id AS period_company "
                 "FROM fin.ar_document d JOIN fin.journal_entry j "
                 "ON j.tenant_id = d.tenant_id AND j.id = d.entry_id "
+                "JOIN fin.fiscal_period p ON p.tenant_id = j.tenant_id AND p.id = j.period_id "
                 "WHERE d.tenant_id = :tenant AND d.id = :invoice "
                 "UNION ALL "
-                "SELECT d.company_id, j.company_id FROM fin.ap_document d JOIN fin.journal_entry j "
+                "SELECT d.company_id, j.company_id, p.company_id FROM fin.ap_document d JOIN fin.journal_entry j "
                 "ON j.tenant_id = d.tenant_id AND j.id = d.entry_id "
+                "JOIN fin.fiscal_period p ON p.tenant_id = j.tenant_id AND p.id = j.period_id "
                 "WHERE d.tenant_id = :tenant AND d.id = :bill"
             ),
             {"tenant": tenant, "invoice": invoice.id, "bill": bill.id},
         ).all()
     assert len(journal_companies) == 2
-    assert all(row.document_company == row.journal_company for row in journal_companies)
+    assert all(row.document_company == row.journal_company == row.period_company for row in journal_companies)
     assert {row.document_company for row in journal_companies} == {first["id"], second["id"]}
 
 
@@ -304,6 +326,10 @@ def test_scoped_manual_journal_requires_current_company_confirmation(company_boo
     first = company_books["first"]
     second = company_books["second"]
     today = company_books["today"]
+    first_period_id = _create_company_period(
+        tenant, actor, first["id"], today, starts_on=today.replace(day=1)
+    )
+    second_period_id = _create_company_period(tenant, actor, second["id"], today, starts_on=today)
 
     cross_company_command = JournalEntryCreate(
         company_id=first["id"],
@@ -329,9 +355,44 @@ def test_scoped_manual_journal_requires_current_company_confirmation(company_boo
             JournalLineIn(account_code=first["income"], credit=D("125")),
         ],
     )
-    entry = fin.post_entry(tenant, command, actor=actor)
+    draft = fin.post_entry(
+        tenant,
+        command.model_copy(update={"post": False, "description": "Wrong company period draft"}),
+        actor=actor,
+    )
+    with pytest.raises(DBAPIError) as mismatched_period:
+        with admin_session() as session:
+            session.execute(
+                text(
+                    "UPDATE fin.journal_entry SET period_id = :period WHERE tenant_id = :tenant AND id = :entry"
+                ),
+                {"period": second_period_id, "tenant": tenant, "entry": draft.id},
+            )
+    assert "FIN-PERIOD-MISMATCH" in str(mismatched_period.value)
+
+    entry = fin.post_draft(tenant, draft.id, actor=actor)
     assert entry.status == "POSTED"
     assert entry.company_id == first["id"]
+    with tenant_session(tenant, actor) as session:
+        period_company = session.execute(
+            text(
+                "SELECT p.company_id FROM fin.journal_entry e "
+                "JOIN fin.fiscal_period p ON p.tenant_id = e.tenant_id AND p.id = e.period_id "
+                "WHERE e.tenant_id = :tenant AND e.id = :entry"
+            ),
+            {"tenant": tenant, "entry": entry.id},
+        ).scalar_one()
+    assert period_company == first["id"]
+
+    with pytest.raises(DBAPIError) as period_owner_immutable:
+        with admin_session() as session:
+            session.execute(
+                text(
+                    "UPDATE fin.fiscal_period SET company_id = :company WHERE tenant_id = :tenant AND id = :period"
+                ),
+                {"company": second["id"], "tenant": tenant, "period": first_period_id},
+            )
+    assert "fiscal period company ownership is immutable" in str(period_owner_immutable.value)
 
     # A changed account set invalidates the exact configuration snapshot confirmed above.
     extra = fin.create_account(
@@ -346,3 +407,70 @@ def test_scoped_manual_journal_requires_current_company_confirmation(company_boo
             tenant, command.model_copy(update={"description": "Stale confirmation attempt"}), actor=actor
         )
     assert stale_confirmation.value.code == ErrorCode.ORG_COMPANY_UNCONFIRMED
+
+
+def test_scoped_posting_does_not_fall_back_to_legacy_tenant_period(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    today = company_books["today"]
+
+    with pytest.raises(AppError) as missing_company_period:
+        fin.post_entry(
+            tenant,
+            JournalEntryCreate(
+                company_id=first["id"],
+                entry_date=today,
+                currency="USD",
+                description="A tenant period is not a company calendar",
+                lines=[
+                    JournalLineIn(account_code=first["ar_control"], debit=D("10")),
+                    JournalLineIn(account_code=first["income"], credit=D("10")),
+                ],
+            ),
+            actor=actor,
+        )
+    assert missing_company_period.value.code == ErrorCode.FIN_PERIOD_NOT_FOUND
+
+
+def test_company_period_close_fails_closed_until_close_consumers_are_scoped(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    today = company_books["today"]
+    period_id = _create_company_period(tenant, actor, first["id"], today, starts_on=today.replace(day=1))
+    with pytest.raises(AppError) as same_company_overlap:
+        fin.create_period(
+            tenant,
+            PeriodCreate(
+                code=f"{today.year:04d}-{today.month:02d}",
+                company_id=first["id"],
+                starts_on=today,
+                ends_on=today.replace(day=calendar.monthrange(today.year, today.month)[1]),
+            ),
+            actor=actor,
+        )
+    assert same_company_overlap.value.code == ErrorCode.FIN_PERIOD_OVERLAP
+
+    with pytest.raises(AppError) as direct_close:
+        fin.close_period(tenant, period_id, actor=actor)
+    assert direct_close.value.code == ErrorCode.FIN_CLOSE_BLOCKED
+
+    with pytest.raises(AppError) as checklist_close:
+        reporting.run_close(tenant, period_id, actor=actor)
+    assert checklist_close.value.code == ErrorCode.FIN_CLOSE_BLOCKED
+
+    with pytest.raises(AppError) as result_transfer:
+        reporting.post_closing_entries(tenant, period_id=period_id, actor=actor)
+    assert result_transfer.value.code == ErrorCode.FIN_CLOSE_BLOCKED
+
+    with pytest.raises(DBAPIError) as direct_database_close:
+        with admin_session() as session:
+            session.execute(
+                text(
+                    "UPDATE fin.fiscal_period SET status = 'CLOSED', closed_at = now(), closed_by = :actor "
+                    "WHERE tenant_id = :tenant AND id = :period"
+                ),
+                {"actor": actor.user_id, "tenant": tenant, "period": period_id},
+            )
+    assert "FIN-CLOSE-COMPANY-SCOPE" in str(direct_database_close.value)

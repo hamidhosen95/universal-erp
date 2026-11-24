@@ -59,6 +59,7 @@ class PeriodCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     code: Annotated[str, Field(pattern=r"^[0-9]{4}-[0-9]{2}$", examples=["2026-11"])]
+    company_id: uuid.UUID | None = None
     starts_on: datetime.date
     ends_on: datetime.date
 
@@ -73,6 +74,7 @@ class PeriodRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     code: str
     starts_on: datetime.date
     ends_on: datetime.date

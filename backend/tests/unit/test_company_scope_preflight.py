@@ -25,6 +25,8 @@ def facts(**overrides: object) -> TenantFacts:
         "already_scoped_entry_count": 0,
         "journal_line_count": 50,
         "fiscal_period_count": 6,
+        "company_fiscal_period_count": 0,
+        "legacy_tenant_fiscal_period_count": 6,
         "ar_document_count": 2,
         "ap_document_count": 3,
         "scoped_ar_document_count": 1,
@@ -90,6 +92,8 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["existing_company_units"] == 0
     assert counts["companies_marked_confirmed"] == 0
     assert counts["companies_not_currently_posting_ready"] == 0
+    assert counts["company_owned_fiscal_periods"] == 0
+    assert counts["legacy_tenant_fiscal_periods"] == 6
     assert counts["tenant_level_ar_ap_control_rows"] == 2
     assert counts["company_level_control_rows"] == 2
     assert counts["companies_missing_effective_functional_currency"] == 1

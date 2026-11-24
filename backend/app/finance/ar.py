@@ -808,7 +808,9 @@ def _post_in_session(
     account eligibility rules and the immutability rules all apply to an invoice exactly as they
     apply to anything else that reaches the books.
     """
-    period = ledger._find_period(session, tenant_id, document.document_date)  # noqa: SLF001
+    period = ledger._find_period(  # noqa: SLF001
+        session, tenant_id, document.document_date, company_id=document.company_id
+    )
     lines = session.scalars(
         select(ArLine).where(ArLine.document_id == document.id).order_by(ArLine.line_no)
     ).all()
@@ -1075,7 +1077,7 @@ def _post_settlement(
     correlation_id: str | None,
 ) -> uuid.UUID:
     """Debit cash (or the write-off expense) and credit the control account."""
-    period = ledger._find_period(session, tenant_id, on)  # noqa: SLF001
+    period = ledger._find_period(session, tenant_id, on, company_id=document.company_id)  # noqa: SLF001
     entry = JournalEntry(
         id=uuid7(),
         tenant_id=tenant_id,
