@@ -78,7 +78,7 @@ BEGIN
       FROM prc.purchase_order
      WHERE tenant_id = NEW.tenant_id AND id = NEW.order_id;
     IF v_company IS NOT NULL THEN
-        RAISE EXCEPTION 'PROC-RECEIPT-INVALID: company receipts are blocked until GR/IR is company-scoped'
+        RAISE EXCEPTION 'PROC-RECEIPT-INVALID: company receipts are blocked until GR/IR accrual, releases, and reconciliation are company-scoped and verified'
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;

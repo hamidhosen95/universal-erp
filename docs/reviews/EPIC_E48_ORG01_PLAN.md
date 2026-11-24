@@ -134,10 +134,11 @@ checks company-owned line accounts, enables exact-company PO approval policies/r
 scope. Company bills can only match a PO in the same scope. Migration `0036` keeps company receipts explicitly blocked
 at both service and database layers until GR/IR accounts, accrual journals and reconciliation are company-scoped.
 Migration `0037` adds an additive `prc.company_control_account` declaration plus company settings routes, with forced
-tenant RLS, exact-company account/liability checks and a visible `receipts_enabled=false` response. It does not copy the
-legacy tenant declaration or connect company settings to accrual/reconciliation, so the receipt block remains mandatory.
-Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI; migration `0037` and its new integration proof
-are not yet verified by CI. Period-close approval and company close paths remain blocked. No provisional companies or
+tenant RLS, exact-company account/liability checks and a visible `receipts_enabled=false` response. Migration `0038`
+adds explicit company scope to receipt headers and lines, checked against their exact PO/receipt parent; it does not
+backfill history or lift the receipt guard. Neither migration connects the company declaration to accrual/reconciliation.
+Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI; `0037`/`0038` and their integration proofs still
+need PostgreSQL CI verification. Period-close approval and company close paths remain blocked. No provisional companies or
 ownership backfill have been applied. Production-equivalent preflight, ownership reconciliation, and company-specific
 concurrency/RLS proofs remain outstanding.
 

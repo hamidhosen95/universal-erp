@@ -132,6 +132,7 @@ class ReceiptLineRead(BaseModel):
 
 class ReceiptRead(BaseModel):
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     receipt_no: str
     order_no: str
     received_on: datetime.date

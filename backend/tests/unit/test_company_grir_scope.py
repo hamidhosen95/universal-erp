@@ -19,7 +19,10 @@ def test_company_grir_declaration_is_additive_and_keeps_receipts_blocked() -> No
     assert "v_supplier_control = NEW.account_id" in sql
     assert "ENABLE ROW LEVEL SECURITY" in sql
     assert "FORCE ROW LEVEL SECURITY" in sql
-    assert "company receipts are blocked until GR/IR is company-scoped" in procurement_scope
+    assert (
+        "company receipts are blocked until GR/IR accrual, releases, and reconciliation are company-scoped and verified"
+        in procurement_scope
+    )
     assert "receipts_enabled: bool = False" in schemas
     assert 'revision = "0037"' in migration
     assert 'down_revision = "0036"' in migration

@@ -14,7 +14,10 @@ def test_company_procurement_migration_is_optional_tenant_owned_and_grir_blocked
     assert "v_unit_type IS DISTINCT FROM 'COMPANY'" in sql
     assert "purchase-order company ownership is immutable" in sql
     assert "purchase-order line account must have the same company scope as its order" in sql
-    assert "company receipts are blocked until GR/IR is company-scoped" in sql
+    assert (
+        "company receipts are blocked until GR/IR accrual, releases, and reconciliation are company-scoped and verified"
+        in sql
+    )
     assert "NEW.company_id IS DISTINCT FROM v_subject_company" in sql
     assert "company-scoped period close approvals are blocked" in sql
     assert 'revision = "0036"' in migration

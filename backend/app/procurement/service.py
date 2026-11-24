@@ -738,7 +738,7 @@ def record_receipt(
         if order.company_id is not None:
             raise AppError(
                 ErrorCode.PROC_RECEIPT_INVALID,
-                "company receipts are blocked until GR/IR declarations and accrual journals are company-scoped",
+                "company receipts are blocked until GR/IR accrual, release, and reconciliation paths are company-scoped and verified",
             )
         lines = {line.line_no: line for line in _lines_of(session, order.id)}
         corrects = None
@@ -805,6 +805,7 @@ def record_receipt(
         receipt = GoodsReceipt(
             id=receipt_id,
             tenant_id=tenant_id,
+            company_id=order.company_id,
             order_id=order.id,
             receipt_no=cmd.receipt_no,
             received_on=cmd.received_on,
@@ -828,6 +829,7 @@ def record_receipt(
                     GoodsReceiptLine(
                         id=uuid7(),
                         tenant_id=tenant_id,
+                        company_id=receipt.company_id,
                         receipt_id=receipt.id,
                         order_line_id=line.id,
                         quantity=line_cmd.quantity,
@@ -878,6 +880,7 @@ def _receipt_read(
         entry_no = session.scalar(select(JournalEntry.entry_no).where(JournalEntry.id == receipt.entry_id))
     return ReceiptRead(
         id=receipt.id,
+        company_id=receipt.company_id,
         receipt_no=receipt.receipt_no,
         order_no=order.order_no,
         received_on=receipt.received_on,

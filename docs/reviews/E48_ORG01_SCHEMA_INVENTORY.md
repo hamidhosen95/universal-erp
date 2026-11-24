@@ -166,7 +166,7 @@ does not decide whether any historical period should be assigned to a company. I
 safe; a reviewed backfill still needs before/after reconciliation and a controlled exception for accounts with ledger
 history (the regular API intentionally refuses assigning those accounts).
 
-## GR/IR company-scope implementation boundary (inspected after migration 0037)
+## GR/IR company-scope implementation boundary (inspected after migration 0038)
 
 The tenant GR/IR path is a connected accounting invariant, not just a declaration row. The following consumers currently
 resolve the single `prc.control_account` row by `(tenant_id, kind)` and/or aggregate all tenant ledger activity:
@@ -184,8 +184,11 @@ resolve the single `prc.control_account` row by `(tenant_id, kind)` and/or aggre
   are available, and responses explicitly report `receipts_enabled=false` until the remaining consumers are scoped.
 
 Migration `0036` deliberately blocks company-owned receipts in SQL before the legacy tenant accrual trigger can accept
-one; the procurement service also rejects the same scope. Do not remove or relax either guard until the full vertical
-slice below is implemented and verified. PO company ownership and AP matching do not establish GR/IR ownership.
+one; the procurement service also rejects the same scope. Migration `0038` adds optional company ownership to receipt
+headers and lines, validates exact equality with the parent PO/receipt, and carries the company value through the legacy
+service/read contract. It does not backfill rows, change accrual journals, or remove either receipt block. Do not remove
+or relax the guards until the full vertical slice below is implemented and verified. PO company ownership and AP
+matching do not establish GR/IR accounting ownership.
 
 The next GR/IR slice must therefore be staged in this order, retaining the original tenant-keyed declaration and all
 legacy-unscoped behavior:
@@ -195,9 +198,10 @@ legacy-unscoped behavior:
    supplier-control exclusion, human actor requirement and nonzero-balance protection on re-point/withdraw. New settings
    routes never inherit the tenant declaration and return `receipts_enabled=false`. No legacy declaration is copied.
    This does not make the accounting consumer company-aware.
-2. Carry immutable company scope from PO through receipt, receipt lines, accrual journal, GR/IR release/catch-up records,
-   and their parent references. Validate company configuration/account confirmation and exact-company fiscal period for
-   every generated journal. Keep tenant-only documents on the unchanged tenant path.
+2. Migration `0038` now carries explicit scope on receipt headers/lines and enforces equality with their PO/receipt;
+   it leaves historical rows untouched and retains the receipt block. Still carry scope onto accrual journals and
+   GR/IR release/catch-up records with scoped parent references. Validate company configuration/account confirmation
+   and the exact-company fiscal period for every generated journal. Keep tenant-only documents on the unchanged path.
 3. Retarget SQL accrual-leg proof, account balance/repoint/removal guards, open schedule, write-off/restore/catch-up
    calculations and reconciliation to `(tenant_id, company_id)` for scoped activity. Company reads must never fall back
    to tenant-wide balances or declarations; unscoped reads must remain unscoped-only once scoped records exist.
@@ -217,4 +221,4 @@ accrual journals, release/catch-up records and company-specific reconciliation b
 ## Verification boundary
 
 This inventory was derived from repository SQL DDL, ORM mappings and service defaults. It is not evidence that a running database has
-no out-of-band changes. CI run `45385362974` applied migrations through `0036` and passed all four jobs for commit `b805618`, including PostgreSQL 16 migrations/integration tests, static/unit/API tests, the database-free PostgreSQL suite, and isolation/AI-authority tests. Earlier CI run `45354787850` applied migrations through `0032` and passed all four jobs. PostgreSQL 16 integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus company-calendar overlap and strict period matching, company-scoped manual posting, cross-company account rejection, period reassignment/close database guards, and stale account-set confirmation refusal. The canonical SQL also passes the PGlite isolation and finance negative-control suites. These checks do not validate production data, out-of-band changes, company-specific concurrency, or a production-equivalent preflight run. For the current uncommitted `0037` slice, local Ruff, format, mypy, and full unit/API suites pass; migration history resolves `0037` as head. PostgreSQL integration tests for `0037` are present but skipped locally because no integration database is configured, so its DDL and trigger behavior still require PostgreSQL CI execution.
+no out-of-band changes. CI run `45385362974` applied migrations through `0036` and passed all four jobs for commit `b805618`, including PostgreSQL 16 migrations/integration tests, static/unit/API tests, the database-free PostgreSQL suite, and isolation/AI-authority tests. Earlier CI run `45354787850` applied migrations through `0032` and passed all four jobs. PostgreSQL 16 integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus company-calendar overlap and strict period matching, company-scoped manual posting, cross-company account rejection, period reassignment/close database guards, and stale account-set confirmation refusal. The canonical SQL also passes the PGlite isolation and finance negative-control suites. These checks do not validate production data, out-of-band changes, company-specific concurrency, or a production-equivalent preflight run. For the current `0038` receipt-scope slice, local Ruff, format, mypy, and full unit/API suites pass; Alembic resolves `0038` as head. PostgreSQL integration tests covering the company receipt block, exact scope rejection, and unchanged unscoped receipts are present but skipped locally because no integration database is configured, so DDL and trigger behavior still require PostgreSQL CI execution.

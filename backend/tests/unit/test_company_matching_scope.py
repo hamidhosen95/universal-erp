@@ -58,7 +58,10 @@ def test_company_matching_database_scope_is_tenant_owned_and_fails_closed() -> N
     assert "prc.matching_required(NEW.tenant_id, NEW.company_id)" in sql
     assert "matching_required is retained only for unscoped legacy AP documents" in sql
     assert "bill and purchase order must have the same company scope" in sql
-    assert "company receipts are blocked until GR/IR is company-scoped" in sql
+    assert (
+        "company receipts are blocked until GR/IR accrual, releases, and reconciliation are company-scoped and verified"
+        in sql
+    )
     assert "ORG-ACCOUNT-COMPANY-CONFLICT:" in sql
 
 

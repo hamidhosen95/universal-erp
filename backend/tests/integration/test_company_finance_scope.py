@@ -924,3 +924,65 @@ def test_company_grir_control_is_explicit_company_owned_and_does_not_enable_rece
 
     withdrawn = grir.declare_company(tenant, first["id"], account_code=None, actor=actor)
     assert withdrawn.declared is False
+
+
+def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    today = company_books["today"]
+    first = company_books["first"]
+    legacy_expense = fin.create_account(
+        tenant,
+        AccountCreate(code="99910", name="Legacy procurement expense", account_type="EXPENSE"),
+        actor=actor,
+    )
+    legacy_order = procurement.create_order(
+        tenant,
+        OrderCreate(
+            order_no="LEGACY-PO-GRIR-SCOPE",
+            party_code="SUPP-ORG",
+            order_date=today,
+            lines=[
+                OrderLineIn(
+                    description="Legacy unscoped item",
+                    account_code=legacy_expense.code,
+                    quantity=D("2"),
+                    unit_price=D("3.00"),
+                )
+            ],
+        ),
+        actor=actor,
+    )
+    procurement.approve_order(tenant, legacy_order.order_no, actor=actor)
+    legacy_receipt = procurement.record_receipt(
+        tenant,
+        legacy_order.order_no,
+        ReceiptCreate(
+            receipt_no="LEGACY-GRN-GRIR-SCOPE",
+            received_on=today,
+            lines=[ReceiptLineIn(order_line_no=1, quantity=D("1"))],
+        ),
+        actor=actor,
+    )
+    assert legacy_receipt.company_id is None
+
+    with pytest.raises(DBAPIError) as mismatched_receipt_scope:
+        with tenant_session(tenant, actor) as session:
+            session.execute(
+                text(
+                    "INSERT INTO prc.goods_receipt "
+                    "(id, tenant_id, company_id, order_id, receipt_no, received_on, received_by) "
+                    "VALUES (:id, :tenant, :company, :order, 'WRONG-COMPANY-GRN', :today, :actor)"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "company": first["id"],
+                    "order": legacy_order.id,
+                    "today": today,
+                    "actor": actor.user_id,
+                },
+            )
+    assert "receipt company scope must exactly match its purchase order" in str(
+        mismatched_receipt_scope.value
+    )
