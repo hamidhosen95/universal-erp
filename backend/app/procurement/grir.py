@@ -396,6 +396,7 @@ def build_receipt_accrual(
     lines: list[tuple[uuid.UUID, Decimal, str]],
     actor: Principal,
     correlation_id: str | None,
+    company_id: uuid.UUID | None = None,
 ) -> JournalEntry | None:
     """Create — but do not yet post — the entry that accrues a delivery.
 
@@ -404,12 +405,38 @@ def build_receipt_accrual(
     leg can only be proven once the receipt's lines exist. So the entry is drafted, the receipt and
     its lines are written, and `post_accrual()` flips it at the end of the same transaction.
 
-    Returns `None` when the tenant has declared no GR/IR account, which is not an error: it is the
-    absence the settings route and the close checklist report.
+    Returns `None` for an undeclared tenant legacy scope, preserving its existing behavior. A company
+    accrual requires its own declaration and never inherits the tenant account. Company receipt posting
+    remains blocked at service and database layers while the other accounting consumers are incomplete.
     """
-    account_id = gr_ir_account_id(session, tenant_id)
+    if company_id is not None:
+        _assert_company_scope(session, tenant_id, company_id)
+    account_id = gr_ir_account_id(session, tenant_id, company_id=company_id)
     if account_id is None:
+        if company_id is not None:
+            raise AppError(
+                ErrorCode.PROC_GRIR_NOT_DECLARED,
+                "this company has no GR/IR declaration; company receipts cannot inherit tenant settings",
+            )
         return None
+
+    if company_id is not None:
+        line_account_ids = {line_account for line_account, _, _ in lines}
+        if line_account_ids:
+            company_owned_ids = set(
+                session.scalars(
+                    select(Account.id).where(
+                        Account.tenant_id == tenant_id,
+                        Account.company_id == company_id,
+                        Account.id.in_(line_account_ids),
+                    )
+                )
+            )
+            if company_owned_ids != line_account_ids:
+                raise AppError(
+                    ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT,
+                    "every company GR/IR accrual line account must belong to the exact company",
+                )
 
     legs: list[tuple[uuid.UUID, Decimal, Decimal, str]] = []
     total = ZERO
@@ -428,16 +455,19 @@ def build_receipt_accrual(
     else:
         legs.append((account_id, -total, ZERO, "received, not invoiced"))
 
-    period = ledger._find_period(session, tenant_id, received_on)  # noqa: SLF001
+    period = ledger._find_period(  # noqa: SLF001
+        session, tenant_id, received_on, company_id=company_id
+    )
     entry = JournalEntry(
         id=uuid7(),
         tenant_id=tenant_id,
+        company_id=company_id,
         entry_no=ledger._next_entry_no(session, tenant_id),  # noqa: SLF001
         entry_date=received_on,
         period_id=period.id,
-        # E08 refuses an order in any currency but the tenant's, so a delivery is always valued in
-        # the ledger's own currency and needs no rate.
-        currency=_functional_currency(session, tenant_id),
+        # Unscoped E08 receipts retain the tenant currency. A scoped accrual uses the exact company's
+        # effective functional currency for the receipt date; it never inherits the tenant setting.
+        currency=_functional_currency(session, tenant_id, company_id=company_id, on_date=received_on),
         fx_rate=Decimal("1"),
         description=f"GR/IR accrual — receipt {receipt_no}",
         source_type="PRC_RECEIPT",
@@ -475,13 +505,39 @@ def post_accrual(session: Session, entry: JournalEntry, actor: Principal) -> Non
         raise _translate(exc) from exc
 
 
-def _functional_currency(session: Session, tenant_id: uuid.UUID) -> str:
-    """The tenant's declared currency, in the same place and the same way E08 reads it."""
+def _functional_currency(
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    company_id: uuid.UUID | None = None,
+    on_date: datetime.date | None = None,
+) -> str:
+    """Resolve the exact scope's currency; company accruals have no tenant-setting fallback."""
+    if company_id is not None:
+        if on_date is None:
+            raise ValueError("company functional currency resolution requires an effective date")
+        value = session.execute(
+            text(
+                "SELECT functional_currency FROM platform.company_configuration "
+                "WHERE tenant_id = :tenant AND company_id = :company "
+                "AND recorded_to IS NULL AND effective_from <= :on_date "
+                "AND (effective_to IS NULL OR :on_date < effective_to) "
+                "ORDER BY effective_from DESC LIMIT 1"
+            ),
+            {"tenant": str(tenant_id), "company": str(company_id), "on_date": on_date},
+        ).scalar()
+        if not value:
+            raise AppError(
+                ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+                "the company has no effective functional currency for the receipt date",
+            )
+        return str(value).upper()
+
     value = session.execute(
         text("SELECT value FROM platform.tenant_setting " "WHERE tenant_id = :t AND key = 'currency'"),
         {"t": str(tenant_id)},
     ).scalar()
-    return str(value or "BDT")
+    return str(value or "BDT").upper()
 
 
 def matched_line_ids(session: Session, document_id: uuid.UUID) -> set[uuid.UUID]:
@@ -547,12 +603,12 @@ def _open_in_session(
                    round(l.billed_quantity, 4)           AS billed,
                    -- Epic E24 / D-60: what was written off is no longer accrued, and the date matters —
                    -- a schedule as at 30 November is not moved by a decision taken in December.
-                   round(prc.gr_ir_written_off(l.id, :as_of), 4) AS written_off,
+                   round(prc.gr_ir_written_off_scoped(l.id, :company_id, :as_of), 4) AS written_off,
                    round((sum(g.quantity) - l.billed_quantity
-                          - prc.gr_ir_written_off(l.id, :as_of))::numeric, 4) AS outstanding,
+                          - prc.gr_ir_written_off_scoped(l.id, :company_id, :as_of))::numeric, 4) AS outstanding,
                    round(l.unit_price, 4)                AS unit_price,
                    round((sum(g.quantity) - l.billed_quantity
-                          - prc.gr_ir_written_off(l.id, :as_of)) * l.unit_price, 4) AS value,
+                          - prc.gr_ir_written_off_scoped(l.id, :company_id, :as_of)) * l.unit_price, 4) AS value,
                    a.code                                AS account_code
               FROM prc.goods_receipt_line g
               JOIN prc.goods_receipt r      ON r.id = g.receipt_id
@@ -568,7 +624,7 @@ def _open_in_session(
                AND r.received_on <= :as_of
              GROUP BY l.id, o.order_no, l.line_no, l.description, l.billed_quantity, l.unit_price, a.code
             HAVING sum(g.quantity) - l.billed_quantity
-                   - prc.gr_ir_written_off(l.id, :as_of) > 0
+                   - prc.gr_ir_written_off_scoped(l.id, :company_id, :as_of) > 0
              ORDER BY o.order_no, l.line_no
             """
         ),
@@ -735,6 +791,8 @@ class WriteOff:
     kind: str = "WRITE_OFF"
     #: For a restore, the write-off it undoes.
     restores_id: uuid.UUID | None = None
+    #: Explicit ownership; legacy entries remain null and company releases remain approval-gated.
+    company_id: uuid.UUID | None = None
 
 
 def write_off(
@@ -769,6 +827,7 @@ def write_off(
                        l.account_id   AS account_id,
                        round(l.unit_price, 4) AS unit_price,
                        o.order_no     AS order_no,
+                       o.company_id   AS company_id,
                        l.line_no      AS line_no
                   FROM prc.purchase_order_line l
                   JOIN prc.purchase_order o ON o.id = l.order_id
@@ -779,6 +838,11 @@ def write_off(
         ).first()
         if line is None:
             raise AppError(ErrorCode.PROC_ORDER_UNKNOWN, f"order {order_no} has no line {line_no}")
+        if line.company_id is not None:
+            raise AppError(
+                ErrorCode.PROC_GRIR_WRITE_OFF_INVALID,
+                "company GR/IR write-offs are disabled until their scoped ADR-0058 approval workflow is implemented",
+            )
 
         return _record_release_in_session(
             session,
@@ -824,6 +888,7 @@ def restore(
                        l.account_id   AS account_id,
                        round(l.unit_price, 4) AS unit_price,
                        o.order_no     AS order_no,
+                       o.company_id   AS company_id,
                        l.line_no      AS line_no,
                        w.id           AS write_off_id,
                        w.kind         AS kind,
@@ -848,6 +913,11 @@ def restore(
                 ErrorCode.PROC_GRIR_RESTORE_INVALID,
                 f"{write_off_id} is itself a restore; undoing a restore is writing off again, "
                 "which is a write-off",
+            )
+        if line.company_id is not None:
+            raise AppError(
+                ErrorCode.PROC_GRIR_RESTORE_INVALID,
+                "company GR/IR restores are disabled until their scoped ADR-0058 approval workflow is implemented",
             )
 
         return _record_release_in_session(
@@ -900,12 +970,19 @@ def _record_release_in_session(  # noqa: PLR0913 — one act, five facts, both d
     correlation_id: str | None,
     restores_id: uuid.UUID | None,
 ) -> WriteOff:
-    """Post one release — a write-off or the restore of one — and return it.
+    """Post one legacy unscoped release — company operations remain fail-closed pending ADR-0058.
 
     One implementation for both directions: the row, the journal, the two legs, the proof at commit and the audit
     entry are the same shape, and only the sign and the table's `kind` differ. A second copy would be a second place
     for the legs to drift (the E23 lesson, applied to a direction instead of a side).
     """
+    if line.company_id is not None:
+        error = (
+            ErrorCode.PROC_GRIR_RESTORE_INVALID
+            if kind == "RESTORE"
+            else ErrorCode.PROC_GRIR_WRITE_OFF_INVALID
+        )
+        raise AppError(error, "company GR/IR releases are disabled until ADR-0058 approval is implemented")
     declared = gr_ir_account_id(session, tenant_id)
     if declared is None:
         raise AppError(
@@ -968,10 +1045,10 @@ def _record_release_in_session(  # noqa: PLR0913 — one act, five facts, both d
             text(
                 """
                 INSERT INTO prc.gr_ir_write_off (
-                    id, tenant_id, order_line_id, kind, restores_id, quantity, unit_price, amount,
+                    id, tenant_id, company_id, order_line_id, kind, restores_id, quantity, unit_price, amount,
                     written_off_on, reason, entry_id, correlation_id, created_by
                 ) VALUES (
-                    :id, :t, :line, :kind, :restores, :qty, :price, :amount,
+                    :id, :t, :company, :line, :kind, :restores, :qty, :price, :amount,
                     :on, :reason, :entry, :corr, :by
                 )
                 """
@@ -979,6 +1056,7 @@ def _record_release_in_session(  # noqa: PLR0913 — one act, five facts, both d
             {
                 "id": str(row_id),
                 "t": str(tenant_id),
+                "company": str(line.company_id) if line.company_id else None,
                 "line": str(line.line_id),
                 "kind": kind,
                 "restores": str(restores_id) if restores_id else None,
@@ -1037,6 +1115,7 @@ def _record_release_in_session(  # noqa: PLR0913 — one act, five facts, both d
         entry_id=entry.id,
         kind=kind,
         restores_id=restores_id,
+        company_id=line.company_id,
     )
 
 
@@ -1046,12 +1125,12 @@ def write_off_list(tenant_id: uuid.UUID) -> list[WriteOff]:
         rows = session.execute(
             text(
                 """
-                SELECT w.id, o.order_no, l.line_no, w.quantity, w.unit_price, w.amount,
+                SELECT w.id, w.company_id, o.order_no, l.line_no, w.quantity, w.unit_price, w.amount,
                        w.written_off_on, w.reason, w.entry_id, w.kind, w.restores_id
                   FROM prc.gr_ir_write_off w
                   JOIN prc.purchase_order_line l ON l.id = w.order_line_id
                   JOIN prc.purchase_order o      ON o.id = l.order_id
-                 WHERE w.tenant_id = :t
+                 WHERE w.tenant_id = :t AND o.company_id IS NULL AND w.company_id IS NULL
                  ORDER BY w.written_off_on DESC, o.order_no, l.line_no
                 """
             ),
@@ -1070,6 +1149,7 @@ def write_off_list(tenant_id: uuid.UUID) -> list[WriteOff]:
             entry_id=row.entry_id,
             kind=str(row.kind),
             restores_id=row.restores_id,
+            company_id=row.company_id,
         )
         for row in rows
     ]
@@ -1091,6 +1171,7 @@ class StrandedLine:
     #: Claimed by an earlier catch-up.
     caught_up: Decimal
     unit_price: Decimal
+    company_id: uuid.UUID | None = None
 
     @property
     def room(self) -> Decimal:
@@ -1136,6 +1217,7 @@ class CatchUpEntry:
     accrued_on: datetime.date
     reason: str
     entry_id: uuid.UUID
+    company_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -1204,6 +1286,21 @@ def catch_up(  # noqa: PLR0913 — one act: what, when, why, who, and the declar
     """
     reason = _catch_up_reason(reason)
     with tenant_session(tenant_id, actor) as session:
+        for request in lines:
+            requested_company = session.execute(
+                text(
+                    "SELECT o.company_id FROM prc.purchase_order o "
+                    "JOIN prc.purchase_order_line l ON l.order_id = o.id AND l.tenant_id = o.tenant_id "
+                    "WHERE o.tenant_id = :tenant AND o.order_no = :order_no AND l.line_no = :line_no"
+                ),
+                {"tenant": str(tenant_id), "order_no": request.order_no, "line_no": request.line_no},
+            ).scalar_one_or_none()
+            if requested_company is not None:
+                raise AppError(
+                    ErrorCode.PROC_GRIR_CATCH_UP_INVALID,
+                    "company GR/IR catch-ups are disabled until their scoped ADR-0058 approval workflow is implemented",
+                )
+
         if declare_account_code is not None:
             _declare_in_session(
                 session,
@@ -1262,12 +1359,12 @@ def catch_up_list(tenant_id: uuid.UUID) -> list[CatchUpEntry]:
         rows = session.execute(
             text(
                 """
-                SELECT c.id, c.batch_id, o.order_no, l.line_no, c.quantity, c.unit_price, c.amount,
+                SELECT c.id, c.batch_id, c.company_id, o.order_no, l.line_no, c.quantity, c.unit_price, c.amount,
                        c.accrued_on, c.reason, c.entry_id
                   FROM prc.gr_ir_catch_up c
                   JOIN prc.purchase_order_line l ON l.id = c.order_line_id
                   JOIN prc.purchase_order o      ON o.id = l.order_id
-                 WHERE c.tenant_id = :t
+                 WHERE c.tenant_id = :t AND o.company_id IS NULL AND c.company_id IS NULL
                  ORDER BY c.accrued_on DESC, o.order_no, l.line_no
                 """
             ),
@@ -1285,6 +1382,7 @@ def catch_up_list(tenant_id: uuid.UUID) -> list[CatchUpEntry]:
             accrued_on=row.accrued_on,
             reason=str(row.reason),
             entry_id=row.entry_id,
+            company_id=row.company_id,
         )
         for row in rows
     ]
@@ -1308,15 +1406,15 @@ def _stranded_rows(session: Session, tenant_id: uuid.UUID) -> dict[tuple[str, in
     rows = session.execute(
         text(
             """
-            SELECT l.id AS line_id, l.account_id, o.order_no, l.line_no, a.code AS account_code,
+            SELECT l.id AS line_id, l.account_id, o.order_no, o.company_id, l.line_no, a.code AS account_code,
                    round(l.unit_price, 4) AS unit_price,
                    prc.gr_ir_stranded(l.id) AS stranded,
-                   prc.gr_ir_caught_up(l.id) AS caught_up
+                   prc.gr_ir_caught_up_scoped(l.id, NULL) AS caught_up
               FROM prc.purchase_order_line l
               JOIN prc.purchase_order o ON o.id = l.order_id
               JOIN fin.account a        ON a.id = l.account_id
-             WHERE l.tenant_id = :t
-               AND prc.gr_ir_stranded(l.id) - prc.gr_ir_caught_up(l.id) > 0
+             WHERE l.tenant_id = :t AND o.company_id IS NULL
+               AND prc.gr_ir_stranded(l.id) - prc.gr_ir_caught_up_scoped(l.id, NULL) > 0
              ORDER BY o.order_no, l.line_no
             """
         ),
@@ -1332,6 +1430,7 @@ def _stranded_rows(session: Session, tenant_id: uuid.UUID) -> dict[tuple[str, in
             stranded=Decimal(str(row.stranded)),
             caught_up=Decimal(str(row.caught_up)),
             unit_price=Decimal(str(row.unit_price)),
+            company_id=row.company_id,
         )
         for row in rows
     }
@@ -1451,10 +1550,10 @@ def _record_catch_up_in_session(  # noqa: PLR0913 — one act, five facts, and t
             text(
                 """
                 INSERT INTO prc.gr_ir_catch_up (
-                    id, tenant_id, batch_id, order_line_id, quantity, unit_price, amount,
+                    id, tenant_id, company_id, batch_id, order_line_id, quantity, unit_price, amount,
                     accrued_on, reason, entry_id, correlation_id, created_by
                 ) VALUES (
-                    :id, :t, :batch, :line, :qty, :price, :amount,
+                    :id, :t, :company, :batch, :line, :qty, :price, :amount,
                     :on, :reason, :entry, :corr, :by
                 )
                 """
@@ -1462,6 +1561,7 @@ def _record_catch_up_in_session(  # noqa: PLR0913 — one act, five facts, and t
             {
                 "id": str(row_id),
                 "t": str(tenant_id),
+                "company": str(line.company_id) if line.company_id else None,
                 "batch": str(batch_id),
                 "line": str(line.line_id),
                 "qty": quantity,
@@ -1508,6 +1608,7 @@ def _record_catch_up_in_session(  # noqa: PLR0913 — one act, five facts, and t
         accrued_on=accrued_on,
         reason=reason,
         entry_id=entry.id,
+        company_id=line.company_id,
     )
 
 

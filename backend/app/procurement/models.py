@@ -243,7 +243,8 @@ class GrIrWriteOff(Base):
 
     A row rather than a quantity on the line, because the decision needs a who, a when, a why and the journal
     that carries it — and because a write-off is history: the guards in `103_gr_ir_write_off.sql` refuse an
-    update and a delete, and `app_rw` holds no grant for either.
+    update and a delete, and `app_rw` holds no grant for either. New rows carry their exact parent company when
+    scoped; company write operations remain blocked until ADR-0058 is implemented.
     """
 
     __tablename__ = "gr_ir_write_off"
@@ -254,6 +255,7 @@ class GrIrWriteOff(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.tenant.id"))
+    company_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     order_line_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("prc.purchase_order_line.id")
     )
@@ -281,7 +283,8 @@ class GrIrCatchUp(Base):
 
     A row per order line, grouped by `batch_id` — the act, not the line. The guards in `105_gr_ir_catch_up.sql`
     refuse an update and a delete, and `app_rw` holds no grant for either: what was received is a fact, and a
-    catch-up is the journal that finally says so.
+    catch-up is the journal that finally says so. Company ownership is explicit; company catch-ups remain blocked
+    until the approved ADR-0058 workflow is available.
     """
 
     __tablename__ = "gr_ir_catch_up"
@@ -293,6 +296,7 @@ class GrIrCatchUp(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.tenant.id"))
+    company_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     #: The migration this line belongs to: one decision, however many lines it accrued.
     batch_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
     order_line_id: Mapped[uuid.UUID] = mapped_column(

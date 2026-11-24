@@ -141,9 +141,13 @@ account and refuses a declaration against an account with a nonzero balance. Com
 reconciliation reads now use exact company filters and direct company ledger rows because the rollup is not
 company-keyed; responses state `receipts_enabled=false` and cannot yet reconcile company receipt activity. Migration
 `0040` makes the posting-time leg proof use an explicit company declaration and exact company-owned receipt/AP sources,
-while the separate receipt and company-journal gates remain closed. Release/catch-up still need company scope. Company
-matching/PO APIs and PostgreSQL proofs through `0036` passed CI; `0037`–`0040` and the latest company report slice
-require PostgreSQL CI verification. Period-close approval and company
+while the separate receipt and company-journal gates remain closed. The company accrual draft builder now resolves
+only the exact company declaration, checks company-owned line accounts, and uses the selected company's exact fiscal
+period and effective functional currency; this does not enable receipt posting. Migration `0041` also blocks company
+write-off, restore, and catch-up writes in service and SQL. Migration `0042` adds parent-checked company ownership
+and company-aware read helpers to release/catch-up records without backfilling old rows; approval-backed company writes
+remain disabled under ADR-0058. Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI; `0037`–`0042`,
+the company report slice, and the accrual/release probes require PostgreSQL CI verification. Period-close approval and company
 close paths remain blocked. No provisional companies or
 ownership backfill have been applied. Production-equivalent preflight, ownership reconciliation, and company-specific
 concurrency/RLS proofs remain outstanding.

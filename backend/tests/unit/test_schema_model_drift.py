@@ -52,6 +52,8 @@ from app.procurement.models import (
     CompanyMatching,
     CompanyMatchingConfirmation,
     ControlAccount,
+    GrIrCatchUp,
+    GrIrWriteOff,
     GoodsReceipt,
     GoodsReceiptLine,
     InvoiceMatch,
@@ -180,6 +182,8 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("prc", CompanyControlAccount),
         ("prc", CompanyMatching),
         ("prc", CompanyMatchingConfirmation),
+        ("prc", GrIrWriteOff),
+        ("prc", GrIrCatchUp),
     ],
 )
 def test_orm_matches_sql(schema: str, model: type) -> None:

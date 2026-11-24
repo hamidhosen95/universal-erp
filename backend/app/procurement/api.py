@@ -582,6 +582,7 @@ def _write_off_read(row: grir.WriteOff) -> GrirWriteOffRead:
         entry_id=row.entry_id,
         kind=row.kind,
         restores_id=row.restores_id,
+        company_id=row.company_id,
     )
 
 
@@ -688,6 +689,7 @@ def _catch_up_entry_read(entry: grir.CatchUpEntry) -> GrirCatchUpEntryRead:
         accrued_on=entry.accrued_on,
         reason=entry.reason,
         entry_id=entry.entry_id,
+        company_id=entry.company_id,
     )
 
 

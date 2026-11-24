@@ -850,6 +850,82 @@ def test_company_purchase_order_scope_approves_but_receipt_stays_blocked_until_g
     approved = procurement.approve_order(tenant, order.order_no, company_id=first["id"], actor=actor)
     assert approved.status == "APPROVED"
 
+    with pytest.raises(AppError) as blocked_company_write_off:
+        grir.write_off(
+            tenant,
+            order_no=order.order_no,
+            line_no=1,
+            quantity=D("1"),
+            written_off_on=today,
+            reason="company release gate test",
+            actor=actor,
+        )
+    assert blocked_company_write_off.value.code == ErrorCode.PROC_GRIR_WRITE_OFF_INVALID
+    assert "ADR-0058" in blocked_company_write_off.value.detail
+
+    with pytest.raises(AppError) as blocked_company_catch_up:
+        grir.catch_up(
+            tenant,
+            lines=[grir.CatchUpRequest(order_no=order.order_no, line_no=1)],
+            accrued_on=today,
+            reason="company catch-up gate test",
+            actor=actor,
+        )
+    assert blocked_company_catch_up.value.code == ErrorCode.PROC_GRIR_CATCH_UP_INVALID
+    assert "ADR-0058" in blocked_company_catch_up.value.detail
+
+    with tenant_session(tenant, actor) as session:
+        line_id = session.execute(
+            text(
+                "SELECT id FROM prc.purchase_order_line "
+                "WHERE tenant_id = :tenant AND order_id = :order AND line_no = 1"
+            ),
+            {"tenant": tenant, "order": order.id},
+        ).scalar_one()
+
+    with pytest.raises(DBAPIError) as blocked_direct_company_write_off:
+        with tenant_session(tenant, actor) as session:
+            session.execute(
+                text(
+                    "INSERT INTO prc.gr_ir_write_off "
+                    "(id, tenant_id, order_line_id, kind, quantity, unit_price, amount, written_off_on, "
+                    "reason, entry_id, created_by) "
+                    "VALUES (:id, :tenant, :line, 'WRITE_OFF', 1, 12.5, 12.5, :today, "
+                    "'direct company release test', :entry, :actor)"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "line": line_id,
+                    "today": today,
+                    "entry": uuid.uuid4(),
+                    "actor": actor.user_id,
+                },
+            )
+    assert "PROC-GRIR-WRITE-OFF-INVALID" in str(blocked_direct_company_write_off.value)
+
+    with pytest.raises(DBAPIError) as blocked_direct_company_catch_up:
+        with tenant_session(tenant, actor) as session:
+            session.execute(
+                text(
+                    "INSERT INTO prc.gr_ir_catch_up "
+                    "(id, tenant_id, batch_id, order_line_id, quantity, unit_price, amount, accrued_on, "
+                    "reason, entry_id, created_by) "
+                    "VALUES (:id, :tenant, :batch, :line, 1, 12.5, 12.5, :today, "
+                    "'direct company catch-up test', :entry, :actor)"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "batch": uuid.uuid4(),
+                    "line": line_id,
+                    "today": today,
+                    "entry": uuid.uuid4(),
+                    "actor": actor.user_id,
+                },
+            )
+    assert "PROC-GRIR-CATCH-UP-INVALID" in str(blocked_direct_company_catch_up.value)
+
     receipt = ReceiptCreate(
         receipt_no="CO-REC-10",
         received_on=today,
@@ -977,6 +1053,60 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
         actor=actor,
     )
     procurement.approve_order(tenant, legacy_order.order_no, actor=actor)
+    with tenant_session(tenant, actor) as session:
+        legacy_line_id = session.execute(
+            text(
+                "SELECT id FROM prc.purchase_order_line "
+                "WHERE tenant_id = :tenant AND order_id = :order AND line_no = 1"
+            ),
+            {"tenant": tenant, "order": legacy_order.id},
+        ).scalar_one()
+
+    with pytest.raises(DBAPIError) as forged_write_off_scope:
+        with tenant_session(tenant, actor) as session:
+            session.execute(
+                text(
+                    "INSERT INTO prc.gr_ir_write_off "
+                    "(id, tenant_id, company_id, order_line_id, kind, quantity, unit_price, amount, "
+                    "written_off_on, reason, entry_id, created_by) "
+                    "VALUES (:id, :tenant, :company, :line, 'WRITE_OFF', 1, 3, 3, :today, "
+                    "'forged company release scope', :entry, :actor)"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "company": first["id"],
+                    "line": legacy_line_id,
+                    "today": today,
+                    "entry": uuid.uuid4(),
+                    "actor": actor.user_id,
+                },
+            )
+    assert "ORG-ACCOUNT-COMPANY-CONFLICT" in str(forged_write_off_scope.value)
+
+    with pytest.raises(DBAPIError) as forged_catch_up_scope:
+        with tenant_session(tenant, actor) as session:
+            session.execute(
+                text(
+                    "INSERT INTO prc.gr_ir_catch_up "
+                    "(id, tenant_id, company_id, batch_id, order_line_id, quantity, unit_price, amount, "
+                    "accrued_on, reason, entry_id, created_by) "
+                    "VALUES (:id, :tenant, :company, :batch, :line, 1, 3, 3, :today, "
+                    "'forged company catch-up scope', :entry, :actor)"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "company": first["id"],
+                    "batch": uuid.uuid4(),
+                    "line": legacy_line_id,
+                    "today": today,
+                    "entry": uuid.uuid4(),
+                    "actor": actor.user_id,
+                },
+            )
+    assert "ORG-ACCOUNT-COMPANY-CONFLICT" in str(forged_catch_up_scope.value)
+
     legacy_receipt = procurement.record_receipt(
         tenant,
         legacy_order.order_no,
@@ -1046,3 +1176,96 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
     assert company_reconciliation.schedule_value == company_reconciliation.ledger_balance == D("0")
     assert second_reconciliation.declared is False
     assert second_reconciliation.agrees is False
+
+
+def test_company_grir_accrual_draft_uses_exact_account_currency_and_period(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    today = company_books["today"]
+    company = company_books["first"]
+
+    tenant_grir = fin.create_account(
+        tenant,
+        AccountCreate(code="91090", name="Legacy tenant GR/IR", account_type="LIABILITY"),
+        actor=actor,
+    )
+    grir.declare(tenant, account_code=tenant_grir.code, actor=actor)
+    company_grir = fin.create_account(
+        tenant,
+        AccountCreate(code="91091", name="Company GR/IR", account_type="LIABILITY"),
+        actor=actor,
+    )
+    company_service.assign_company_accounts(tenant, company["id"], [company_grir.id], actor=actor)
+
+    with tenant_session(tenant, actor) as session:
+        expense_id = session.execute(
+            text("SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :code"),
+            {"tenant": tenant, "code": company["expense"]},
+        ).scalar_one()
+        with pytest.raises(AppError) as no_company_declaration:
+            grir.build_receipt_accrual(
+                session,
+                tenant_id=tenant,
+                receipt_id=uuid.uuid4(),
+                receipt_no="COMPANY-ACCRUAL-NO-DECLARATION",
+                received_on=today,
+                lines=[(expense_id, D("12.50"), "company test goods")],
+                actor=actor,
+                correlation_id=None,
+                company_id=company["id"],
+            )
+        assert no_company_declaration.value.code == ErrorCode.PROC_GRIR_NOT_DECLARED
+
+    grir.declare_company(tenant, company["id"], account_code=company_grir.code, actor=actor)
+    period_id = _create_company_period(tenant, actor, company["id"], today, starts_on=today.replace(day=1))
+    with tenant_session(tenant, actor) as session:
+        expense_id = session.execute(
+            text("SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :code"),
+            {"tenant": tenant, "code": company["expense"]},
+        ).scalar_one()
+        second_expense_id = session.execute(
+            text("SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :code"),
+            {"tenant": tenant, "code": company_books["second"]["expense"]},
+        ).scalar_one()
+        with pytest.raises(AppError) as cross_company_line:
+            grir.build_receipt_accrual(
+                session,
+                tenant_id=tenant,
+                receipt_id=uuid.uuid4(),
+                receipt_no="COMPANY-ACCRUAL-CROSS-COMPANY-LINE",
+                received_on=today,
+                lines=[(second_expense_id, D("12.50"), "wrong company's goods")],
+                actor=actor,
+                correlation_id=None,
+                company_id=company["id"],
+            )
+        assert cross_company_line.value.code == ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT
+
+        entry = grir.build_receipt_accrual(
+            session,
+            tenant_id=tenant,
+            receipt_id=uuid.uuid4(),
+            receipt_no="COMPANY-ACCRUAL-DRAFT",
+            received_on=today,
+            lines=[(expense_id, D("12.50"), "company test goods")],
+            actor=actor,
+            correlation_id=None,
+            company_id=company["id"],
+        )
+        assert entry is not None
+        assert entry.company_id == company["id"]
+        assert entry.period_id == period_id
+        assert entry.currency == "USD"
+        assert entry.status == "DRAFT"
+        legs = session.execute(
+            text(
+                "SELECT a.code, l.debit, l.credit FROM fin.journal_line l "
+                "JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id "
+                "WHERE l.tenant_id = :tenant AND l.entry_id = :entry ORDER BY l.line_no"
+            ),
+            {"tenant": tenant, "entry": entry.id},
+        ).all()
+        assert [(row.code, Decimal(row.debit), Decimal(row.credit)) for row in legs] == [
+            (company["expense"], D("12.5000"), D("0.0000")),
+            (company_grir.code, D("0.0000"), D("12.5000")),
+        ]
