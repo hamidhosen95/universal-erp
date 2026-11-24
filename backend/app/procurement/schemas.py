@@ -356,6 +356,7 @@ class GrirWriteOffRead(BaseModel):
     #: `WRITE_OFF` or `RESTORE` (epic E25). A client that lists releases has to be able to tell them apart.
     kind: str = "WRITE_OFF"
     restores_id: uuid.UUID | None = None
+    company_id: uuid.UUID | None = None
 
 
 class GrirRestoreCreate(BaseModel):
@@ -442,6 +443,7 @@ class GrirCatchUpEntryRead(BaseModel):
     accrued_on: datetime.date
     reason: str
     entry_id: uuid.UUID
+    company_id: uuid.UUID | None = None
 
 
 class GrirCatchUpRead(BaseModel):

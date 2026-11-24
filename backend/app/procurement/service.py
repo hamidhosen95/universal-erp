@@ -787,6 +787,7 @@ def record_receipt(
                 lines=accrual_lines,
                 actor=actor,
                 correlation_id=correlation_id,
+                company_id=order.company_id,
             )
         except DBAPIError as exc:
             raise grir._translate(exc) from exc  # noqa: SLF001
