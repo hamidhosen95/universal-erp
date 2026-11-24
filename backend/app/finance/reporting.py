@@ -1586,6 +1586,11 @@ def run_close(
         period = session.get(FiscalPeriod, period_id, with_for_update=True)
         if period is None or period.tenant_id != tenant_id:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
+        if period.company_id is not None:
+            raise AppError(
+                ErrorCode.FIN_CLOSE_BLOCKED,
+                "company-period close checklist consumers are not yet company-scoped; this period remains open",
+            )
 
         run = CloseRun(
             id=uuid7(),
@@ -1782,6 +1787,11 @@ def post_closing_entries(
         )
         if period is None:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "no such fiscal period")
+        if period.company_id is not None:
+            raise AppError(
+                ErrorCode.FIN_CLOSE_BLOCKED,
+                "company-period result transfer is not yet company-scoped; this period remains unchanged",
+            )
         # Epic E17: this used to refuse a closed period, which made the lock a one-way door — a period
         # locked before its result was transferred could never transfer it, so the result was stranded
         # in the profit-and-loss accounts forever (defect D-84). The transfer is allowed after the lock

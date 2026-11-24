@@ -57,6 +57,7 @@ class FiscalPeriod(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    company_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     code: Mapped[str] = mapped_column(String)
     starts_on: Mapped[datetime.date] = mapped_column(Date)
     ends_on: Mapped[datetime.date] = mapped_column(Date)

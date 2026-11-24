@@ -266,12 +266,14 @@ def get_configuration_status(
             jurisdiction_code=config.jurisdiction_code,
             functional_currency=config.functional_currency,
             fiscal_calendar_variant=config.fiscal_calendar_variant,
-            tax_registration_set=tuple(config.tax_registration_set) if config.tax_registration_set else None,
+            tax_registration_set=tuple(config.tax_registration_set)
+            if config.tax_registration_set is not None
+            else None,
             sealing_dates=tuple(datetime.date.fromisoformat(d) for d in config.sealing_dates)
-            if config.sealing_dates
+            if config.sealing_dates is not None
             else None,
             lock_dates=tuple(datetime.date.fromisoformat(d) for d in config.lock_dates)
-            if config.lock_dates
+            if config.lock_dates is not None
             else None,
             source_provenance=config.source_provenance,
             correction_reason=config.correction_reason,
@@ -362,13 +364,13 @@ def confirm_configuration(
                 functional_currency=config.functional_currency,
                 fiscal_calendar_variant=config.fiscal_calendar_variant,
                 tax_registration_set=tuple(config.tax_registration_set)
-                if config.tax_registration_set
+                if config.tax_registration_set is not None
                 else None,
                 sealing_dates=tuple(datetime.date.fromisoformat(d) for d in config.sealing_dates)
-                if config.sealing_dates
+                if config.sealing_dates is not None
                 else None,
                 lock_dates=tuple(datetime.date.fromisoformat(d) for d in config.lock_dates)
-                if config.lock_dates
+                if config.lock_dates is not None
                 else None,
                 source_provenance=config.source_provenance,
                 correction_reason=config.correction_reason,

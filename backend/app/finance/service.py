@@ -52,6 +52,8 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("FIN-PERIOD-CLOSED", ErrorCode.FIN_PERIOD_CLOSED),
     ("FIN-PERIOD-OVERLAP", ErrorCode.FIN_PERIOD_OVERLAP),
     ("FIN-PERIOD-MISMATCH", ErrorCode.FIN_PERIOD_MISMATCH),
+    ("FIN-PERIOD-COMPANY-INVALID", ErrorCode.ORG_PARENT_INVALID),
+    ("FIN-CLOSE-COMPANY-SCOPE", ErrorCode.FIN_CLOSE_BLOCKED),
     ("FIN-RD-PROJECT-UNKNOWN", ErrorCode.FIN_RD_PROJECT_UNKNOWN),
     ("FIN-RD-PROJECT-CLOSED", ErrorCode.FIN_RD_PROJECT_CLOSED),
     ("FIN-CURRENCY-MISMATCH", ErrorCode.FIN_CURRENCY_MISMATCH),
@@ -147,6 +149,7 @@ def create_period(
         period = FiscalPeriod(
             id=uuid7(),
             tenant_id=tenant_id,
+            company_id=cmd.company_id,
             code=cmd.code,
             starts_on=cmd.starts_on,
             ends_on=cmd.ends_on,
@@ -168,7 +171,7 @@ def create_period(
             entity_type="fin.fiscal_period",
             entity_id=period.id,
             correlation_id=correlation_id,
-            detail={"code": cmd.code},
+            detail={"code": cmd.code, "company_id": str(cmd.company_id) if cmd.company_id else None},
         )
         session.refresh(period)
         session.expunge(period)
@@ -196,6 +199,11 @@ def close_period(
         period = session.get(FiscalPeriod, period_id, with_for_update=True)
         if period is None:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
+        if period.company_id is not None:
+            raise AppError(
+                ErrorCode.FIN_CLOSE_BLOCKED,
+                "company-period close controls are not yet company-scoped; this period remains open",
+            )
         if period.status == "CLOSED":
             raise AppError(ErrorCode.CONFLICT, "period is already closed")
         # E07: closing a period is not a money movement, so the amount is zero — a policy with a
@@ -254,6 +262,7 @@ def _find_period(
     tenant_id: uuid.UUID,
     on_date: datetime.date,
     *,
+    company_id: uuid.UUID | None = None,
     transfer_for: uuid.UUID | None = None,
 ) -> FiscalPeriod:
     """The period that covers `on_date`, refusing a locked one — except for a closing transfer.
@@ -272,15 +281,19 @@ def _find_period(
         select(FiscalPeriod)
         .where(
             FiscalPeriod.tenant_id == tenant_id,
+            FiscalPeriod.company_id.is_(None)
+            if company_id is None
+            else FiscalPeriod.company_id == company_id,
             FiscalPeriod.starts_on <= on_date,
             FiscalPeriod.ends_on >= on_date,
         )
         .with_for_update(read=True)
     )
     if period is None:
+        scope = f"for company {company_id}" if company_id is not None else "for unscoped tenant postings"
         raise AppError(
             ErrorCode.FIN_PERIOD_NOT_FOUND,
-            f"no fiscal period covers {on_date.isoformat()}; create one before posting",
+            f"no fiscal period covers {on_date.isoformat()} {scope}; create one before posting",
         )
     if period.status != "OPEN":
         if transfer_for is not None and transfer_for == period.id and on_date == period.ends_on:
@@ -616,7 +629,9 @@ def post_entry(
 
         _assert_manual_post_clears_the_gate(session, tenant_id, cmd)
 
-        period = _find_period(session, tenant_id, cmd.entry_date, transfer_for=closes_period_id)
+        period = _find_period(
+            session, tenant_id, cmd.entry_date, company_id=cmd.company_id, transfer_for=closes_period_id
+        )
         accounts, projects = _resolve_refs(session, tenant_id, cmd)
 
         entry = JournalEntry(
@@ -790,10 +805,16 @@ def post_batch(
         _assert_manual_batch_clears_the_gate(session, tenant_id, pending)
 
         accounts, projects = _resolve_batch_refs(session, tenant_id, [cmd_ for _, cmd_ in pending])
-        periods: dict[datetime.date, FiscalPeriod] = {}
+        periods: dict[tuple[datetime.date, uuid.UUID | None], FiscalPeriod] = {}
         for _, candidate in pending:
-            if candidate.entry_date not in periods:
-                periods[candidate.entry_date] = _find_period(session, tenant_id, candidate.entry_date)
+            period_key = (candidate.entry_date, candidate.company_id)
+            if period_key not in periods:
+                periods[period_key] = _find_period(
+                    session,
+                    tenant_id,
+                    candidate.entry_date,
+                    company_id=candidate.company_id,
+                )
 
         first_no = _next_entry_nos(session, tenant_id, len(pending))
         written: list[tuple[int, JournalEntryCreate, JournalEntry]] = []
@@ -804,7 +825,7 @@ def post_batch(
                 company_id=candidate.company_id,
                 entry_no=first_no + offset,
                 entry_date=candidate.entry_date,
-                period_id=periods[candidate.entry_date].id,
+                period_id=periods[(candidate.entry_date, candidate.company_id)].id,
                 currency=candidate.currency,
                 fx_rate=candidate.fx_rate,
                 description=candidate.description.strip(),
@@ -898,7 +919,9 @@ def post_draft(
         entry = _load_entry(session, tenant_id, entry_id)
         if entry.status != "DRAFT":
             raise AppError(ErrorCode.FIN_ENTRY_IMMUTABLE, f"entry is already {entry.status.lower()}")
-        _find_period(session, tenant_id, entry.entry_date)  # refuses a period closed since drafting
+        _find_period(
+            session, tenant_id, entry.entry_date, company_id=entry.company_id
+        )  # refuses a period closed since drafting
         # E07: a tenant may require a second human before a manual journal reaches the ledger.
         approval.require_approval(
             session,
@@ -943,7 +966,7 @@ def reverse_entry(
         # 31 January a Dhaka tenant is already on 1 February, and dating the reversal to January put it in a
         # *closed* period — the product refused an act the tenant was entitled to perform (ADR-0029).
         date = reversal_date or tenant_business_date(session, tenant_id)
-        period = _find_period(session, tenant_id, date)
+        period = _find_period(session, tenant_id, date, company_id=original.company_id)
 
         lines = session.scalars(
             select(JournalLine).where(JournalLine.entry_id == original.id).order_by(JournalLine.line_no)

@@ -67,8 +67,9 @@ review finance ownership of shared masters and produce a rollback/count report b
 Initial unit-model slice is implemented in migration `0028` / `backend/sql/113_organisation.sql` and
 `backend/app/platform/organisation/`: tenant-owned unit identity, half-open effective versions, bitemporal recorded history,
 forced tenant RLS, same-tenant composite parent references, parent-level/interval checks, database permission checks,
-human-only create/revise routes, audited reasoned backdating, as-of reads and version history. Automated PostgreSQL
-execution, concurrency and RLS tests have not yet run.
+human-only create/revise routes, audited reasoned backdating, as-of reads and version history. The PostgreSQL 16
+integration proof creates the company hierarchy and confirms configurations; canonical DDL also passes the PGlite
+isolation suite. Production RLS and company-specific concurrency probes remain outstanding.
 
 The next implementation slice adds `0029` / `backend/sql/114_company_configuration.sql` and
 `backend/app/platform/organisation/company_service.py`: effective/recorded-time configuration revisions, human-only
@@ -79,12 +80,19 @@ The manual journal API can name a company, and reversal entries retain that comp
 postings unless the effective configuration and current account-set snapshot have a human confirmation and every line
 uses an account owned by that company.
 
-This DDL has passed SQL parsing and the Alembic history check, and the Python unit/API suite, Ruff, strict mypy, and
-model-drift tests pass. It has **not** been applied to PostgreSQL; trigger ordering, RLS, concurrency, and posting
-behaviour remain unproven on a live engine. Existing account ownership is not backfilled, finance-generated AP/AR and
-other subledger entries are not yet assigned company scope, and the optional company_id means the legacy/non-company
-transition remains open. Account-set changes intentionally stale the old confirmation fingerprint, but the set is not
-itself bitemporal. Retirement operations and owner-supplied company bootstrap/configuration also remain open. Do not
+CI run `45354787850` applied Alembic through `0032` on PostgreSQL 16 and passed all four jobs; static analysis,
+Python unit/API tests, and the PGlite isolation/negative-control suites also pass. PostgreSQL 16 integration coverage
+creates two confirmed companies with distinct currencies, declares company AR/AP controls, verifies scoped AR/AP
+postings carry company scope onto their generated journals and matching company periods, and exercises currency/account
+ownership guards. CI run `45349149063` proved a scoped manual journal posts with confirmed company accounts, rejects an
+account owned by the other company, and refuses posting after the confirmed account-set snapshot becomes stale. New
+coverage in `45354787850` additionally proves company calendars can overlap the legacy calendar and each other, scoped
+postings do not fall back to a tenant period, database guards reject period/journal company mismatches and reassignment,
+and company-period close/result-transfer paths remain blocked until their consumers are scoped. This is CI evidence only:
+production-equivalent preflight, company-specific concurrency probes, and production RLS/data validation have not run. Existing account ownership is not backfilled, other subledger entries are
+not yet assigned company scope, and nullable `company_id` means the legacy/non-company transition remains open.
+Account-set changes intentionally stale the old confirmation fingerprint, but the set is not itself bitemporal.
+Retirement operations and owner-supplied company bootstrap/configuration also remain open. Do not
 silently treat a region, tenant slug or display name as a legal registration.
 
 ### E48.3 — Finance company scope and migration
@@ -103,16 +111,21 @@ the requested company; calls without a company retain the legacy unscoped-only v
 fail on posted scoped documents with missing/mismatched controls or missing effective currency. Aging bucket edges remain
 tenant-level. The database requires posted subledger/journal company equality and checks account ownership; credit set-offs and payment
 journals cannot cross company boundaries; the manual journal gate still binds to the exact confirmed configuration and
-current account-set fingerprint. Reversals preserve their source company. This remains a guarded first consumer, not full
-finance company scope: fields remain nullable, aging bucket configuration, periods/GR/IR/procurement/approvals and
-non-subledger close checklist consumers are not company-aware, and no provisional companies or ownership backfill have
-been applied. Migration 0031 has not been exercised against PostgreSQL.
+current account-set fingerprint. Reversals preserve their source company. Migration `0032` adds optional company
+ownership to fiscal periods, tenant/company-specific code uniqueness and overlap guards, and posting-time validation
+that a journal and its period name the same scope. Scoped postings require an exact company period; a tenant legacy
+period is not an implicit fallback. Existing periods remain tenant-owned and are not backfilled. Company-period close,
+checklist, and result-transfer paths deliberately fail closed because the close checklist, GR/IR, mappings and other
+close consumers are still tenant-scoped. Aging bucket configuration, GR/IR/procurement/approvals and non-subledger close
+consumers remain incomplete; no provisional companies or ownership backfill have been applied. CI run `45354787850`
+applied `upgrade head` through `0032` and passed PostgreSQL 16 integration. Production-equivalent preflight, ownership
+reconciliation, and company-specific concurrency/RLS proofs remain outstanding.
 
-1. Add a company identifier to every finance header and company-owned setup row; lines inherit the header's company
-   through database-enforced composite references rather than accepting arbitrary caller values.
-2. Move fiscal calendars/periods, chart and tax-registration set, GR/IR configuration, matching settings and
-   approval-policy lookup to the named company, retaining tenant RLS.
-3. Backfill existing rows under the approved mapping; prove every migrated row has exactly one in-tenant company,
+1. Add company scope to the remaining finance headers and company-owned setup rows; retain database-enforced tenant and
+   company consistency rather than accepting arbitrary caller values.
+2. Complete fiscal-calendar variant validation and company-scoped close steps, then scope chart/tax registrations,
+   GR/IR configuration, matching settings and approval-policy lookup while retaining tenant RLS.
+3. Backfill existing rows only under the approved mapping; prove every migrated row has exactly one in-tenant company,
    balances and projections remain identical, and no posted history or document number changes.
 4. Keep a migration report with per-tenant counts, unresolved values and a failure mode that rolls back atomically.
 
@@ -151,7 +164,8 @@ confirmation records bind to one exact configuration version and the account-set
 They still require PostgreSQL execution and concurrency/RLS verification. Configuration writes, account assignment,
 confirmation and posting share a tenant/company advisory lock, but its behavior is only parser- and contract-tested. A
 read-only operator instrument (`backend/tools/company_scope_preflight.py`) now reports tenant source values, ownership and
-history counts, and posted-entry balance exceptions; it has not been run against a live database. If an existing tenant
+history counts, current company-vs-legacy fiscal-period counts, and posted-entry balance exceptions; it has not been run
+against a live database. Run it after migration `0032` so the report sees the new period scope. If an existing tenant
 lacks a required source value, that field remains unconfigured and the provisional status cannot be cleared. The
 provisional-company creation, source-value copy, ownership backfill, rollback/count evidence and before/after
 reconciliation are not implemented yet.
