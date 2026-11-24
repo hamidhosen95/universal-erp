@@ -39,6 +39,7 @@ class OrderLineIn(BaseModel):
 
 
 class OrderCreate(BaseModel):
+    company_id: uuid.UUID | None = None
     order_no: str = Field(min_length=1, max_length=40)
     party_code: str = Field(min_length=1, max_length=32)
     order_date: datetime.date
@@ -81,6 +82,7 @@ class OrderLineRead(BaseModel):
 
 class OrderRead(BaseModel):
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     order_no: str
     party_code: str
     party_name: str
@@ -130,6 +132,7 @@ class ReceiptLineRead(BaseModel):
 
 class ReceiptRead(BaseModel):
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     receipt_no: str
     order_no: str
     received_on: datetime.date
@@ -146,6 +149,7 @@ class ReceiptRead(BaseModel):
 
 # ------------------------------------------------------------------ the match
 class MatchCreate(BaseModel):
+    company_id: uuid.UUID | None = None
     order_no: str = Field(min_length=1, max_length=40)
     order_line_no: int = Field(ge=1)
     document_no: str = Field(min_length=1, max_length=40)
@@ -200,9 +204,37 @@ class UnmatchedBillLine(BaseModel):
     amount: Decimal
 
 
-class UnmatchedReport(BaseModel):
-    """The exceptions a controller actually opens: goods here with no bill, bills with no order."""
+class MatchingSet(BaseModel):
+    """Set the explicit company matching rule; company scope never inherits tenant settings."""
 
+    company_id: uuid.UUID
+    requires_matching: bool
+
+
+class MatchingRead(BaseModel):
+    company_id: uuid.UUID
+    requires_matching: bool
+    version: int
+    confirmed: bool
+
+
+class MatchingConfirm(BaseModel):
+    company_id: uuid.UUID
+    reason: str = Field(min_length=8, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _trim_confirmation_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 8:
+            raise ValueError("reason must contain at least eight non-space characters")
+        return value
+
+
+class UnmatchedReport(BaseModel):
+    """The exceptions a controller actually opens in one selected scope."""
+
+    company_id: uuid.UUID | None = None
     received_not_billed: list[UnmatchedLine]
     billed_not_ordered: list[UnmatchedBillLine]
     matching_required: bool
@@ -217,6 +249,19 @@ class GrirSettingsRead(BaseModel):
     account_name: str | None
     declared_at: datetime.datetime | None
     declared_by: uuid.UUID | None
+
+
+class CompanyGrirSettingsRead(GrirSettingsRead):
+    """Company GR/IR setup status; `receipts_enabled` stays false until all consumers are scoped."""
+
+    company_id: uuid.UUID
+    receipts_enabled: bool = False
+
+
+class CompanyGrirDeclareIn(BaseModel):
+    """Set or withdraw a company's GR/IR declaration without changing the tenant legacy row."""
+
+    account_code: str | None = Field(default=None, max_length=32)
 
 
 class GrirDeclareIn(BaseModel):
@@ -262,6 +307,20 @@ class GrirReconciliationRead(BaseModel):
     difference: Decimal
     lines: int
     agrees: bool
+
+
+class CompanyGrirOpenRead(GrirOpenRead):
+    """Exact-company schedule while receipt posting is still explicitly disabled."""
+
+    company_id: uuid.UUID
+    receipts_enabled: bool = False
+
+
+class CompanyGrirReconciliationRead(GrirReconciliationRead):
+    """Exact-company ledger comparison while receipt posting is still explicitly disabled."""
+
+    company_id: uuid.UUID
+    receipts_enabled: bool = False
 
 
 class GrirWriteOffCreate(BaseModel):

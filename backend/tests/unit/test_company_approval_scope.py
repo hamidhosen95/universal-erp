@@ -36,13 +36,16 @@ class FakeSession:
 def test_company_policy_lookup_uses_only_that_company_scope() -> None:
     session = FakeSession()
 
-    assert service.policy_candidates(
-        session,
-        TENANT_ID,
-        "AP_PAYMENT",
-        "USD",
-        company_id=COMPANY_ID,
-    ) == []
+    assert (
+        service.policy_candidates(
+            session,
+            TENANT_ID,
+            "AP_PAYMENT",
+            "USD",
+            company_id=COMPANY_ID,
+        )
+        == []
+    )
 
     sql = str(session.statement)
     assert "platform.approval_policy.company_id IS NOT DISTINCT FROM" in sql
@@ -53,13 +56,16 @@ def test_company_policy_lookup_uses_only_that_company_scope() -> None:
 def test_company_request_lookup_does_not_return_tenant_or_sibling_requests() -> None:
     session = FakeSession()
 
-    assert service.latest_request(
-        session,
-        TENANT_ID,
-        "AP_PAYMENT",
-        uuid.uuid4(),
-        company_id=COMPANY_ID,
-    ) is None
+    assert (
+        service.latest_request(
+            session,
+            TENANT_ID,
+            "AP_PAYMENT",
+            uuid.uuid4(),
+            company_id=COMPANY_ID,
+        )
+        is None
+    )
 
     sql = str(session.statement)
     assert "platform.approval_request.company_id IS NOT DISTINCT FROM" in sql

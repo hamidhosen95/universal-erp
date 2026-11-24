@@ -47,7 +47,7 @@ from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
 from app.platform.ids import uuid7
-from app.procurement.models import ControlAccount
+from app.procurement.models import CompanyControlAccount, ControlAccount
 
 ZERO = Decimal("0")
 #: The widest difference between a ledger balance and the valued schedule that still counts as
@@ -72,6 +72,8 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("PROC-GRIR-WRITE-OFF-INVALID", ErrorCode.PROC_GRIR_WRITE_OFF_INVALID),
     ("PROC-GRIR-NOT-DECLARED", ErrorCode.PROC_GRIR_NOT_DECLARED),
     ("PROC-GRIR-ACCOUNT-INVALID", ErrorCode.PROC_GRIR_ACCOUNT_INVALID),
+    ("ORG-ACCOUNT-COMPANY-CONFLICT", ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT),
+    ("ORG-COMPANY-CONFIG-INVALID", ErrorCode.ORG_COMPANY_CONFIG_INVALID),
     ("PROC-GRIR-LEG-INVALID", ErrorCode.PROC_GRIR_LEG_INVALID),
 )
 
@@ -126,6 +128,119 @@ def _settings_in_session(session: Session, tenant_id: uuid.UUID) -> GrirSettings
         declared_at=row.declared_at,
         declared_by=row.declared_by,
     )
+
+
+def read_company_settings(tenant_id: uuid.UUID, company_id: uuid.UUID) -> GrirSettings:
+    """Read one company's explicit declaration; never fall back to the tenant legacy row."""
+    with tenant_session(tenant_id) as session:
+        _assert_company_scope(session, tenant_id, company_id)
+        return _company_settings_in_session(session, tenant_id, company_id)
+
+
+def _assert_company_scope(session: Session, tenant_id: uuid.UUID, company_id: uuid.UUID) -> None:
+    unit_type = session.execute(
+        text("SELECT unit_type FROM platform.organisation_unit WHERE tenant_id = :t AND id = :c"),
+        {"t": str(tenant_id), "c": str(company_id)},
+    ).scalar_one_or_none()
+    if unit_type is None:
+        raise AppError(ErrorCode.ORG_COMPANY_CONFIG_UNKNOWN, "company was not found in this tenant")
+    if unit_type != "COMPANY":
+        raise AppError(ErrorCode.ORG_COMPANY_CONFIG_INVALID, "GR/IR scope must name a company")
+
+
+def _company_settings_in_session(
+    session: Session, tenant_id: uuid.UUID, company_id: uuid.UUID
+) -> GrirSettings:
+    row = session.get(CompanyControlAccount, (tenant_id, company_id, GR_IR_KIND))
+    if row is None:
+        return UNDECLARED
+    account = session.get(Account, row.account_id)
+    return GrirSettings(
+        declared=True,
+        account_id=row.account_id,
+        account_code=account.code if account else None,
+        account_name=account.name if account else None,
+        declared_at=row.declared_at,
+        declared_by=row.declared_by,
+    )
+
+
+def declare_company(
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    *,
+    account_code: str | None,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> GrirSettings:
+    """Declare, re-point, or withdraw company GR/IR setup without touching tenant settings.
+
+    This is configuration groundwork only. The receipt path remains blocked until accounting,
+    release, and reconciliation consumers all understand company scope.
+    """
+    with tenant_session(tenant_id, actor) as session:
+        _assert_company_scope(session, tenant_id, company_id)
+        existing = session.get(CompanyControlAccount, (tenant_id, company_id, GR_IR_KIND))
+        if account_code is None:
+            if existing is None:
+                raise AppError(
+                    ErrorCode.PROC_GRIR_NOT_DECLARED,
+                    "this company has declared no GR/IR account to withdraw",
+                )
+            session.delete(existing)
+            action = "procurement.company_gr_ir.withdraw"
+            entity_id = None
+            account_id = existing.account_id
+        else:
+            account = session.scalar(
+                select(Account).where(
+                    Account.tenant_id == tenant_id,
+                    Account.company_id == company_id,
+                    Account.code == account_code,
+                )
+            )
+            if account is None:
+                raise AppError(
+                    ErrorCode.FIN_ACCOUNT_UNKNOWN,
+                    f"account {account_code} does not exist in this company",
+                )
+            account_id = account.id
+            if existing is None:
+                existing = CompanyControlAccount(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    kind=GR_IR_KIND,
+                    account_id=account.id,
+                    declared_at=datetime.datetime.now(datetime.UTC),
+                    declared_by=actor.user_id,
+                )
+                session.add(existing)
+                action = "procurement.company_gr_ir.declare"
+            else:
+                existing.account_id = account.id
+                existing.declared_at = datetime.datetime.now(datetime.UTC)
+                existing.declared_by = actor.user_id
+                action = "procurement.company_gr_ir.repoint"
+            entity_id = None
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action=action,
+            entity_type="prc.company_control_account",
+            entity_id=entity_id,
+            correlation_id=correlation_id,
+            detail={
+                "company_id": str(company_id),
+                "kind": GR_IR_KIND,
+                "account_id": str(account_id),
+            },
+        )
+        return _company_settings_in_session(session, tenant_id, company_id)
 
 
 def declare(
@@ -247,9 +362,15 @@ def _ask_about_stale_deliveries(session: Session) -> None:
         raise _translate(exc) from exc
 
 
-def gr_ir_account_id(session: Session, tenant_id: uuid.UUID) -> uuid.UUID | None:
-    row = session.get(ControlAccount, (tenant_id, GR_IR_KIND))
-    return row.account_id if row else None
+def gr_ir_account_id(
+    session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
+) -> uuid.UUID | None:
+    """Resolve only the explicitly requested declaration; company reads never inherit the tenant row."""
+    if company_id is not None:
+        company_row = session.get(CompanyControlAccount, (tenant_id, company_id, GR_IR_KIND))
+        return company_row.account_id if company_row else None
+    tenant_row = session.get(ControlAccount, (tenant_id, GR_IR_KIND))
+    return tenant_row.account_id if tenant_row else None
 
 
 def assert_declared(tenant_id: uuid.UUID) -> GrirSettings:
@@ -388,14 +509,23 @@ class OpenLine:
 
 
 def open_schedule(
-    tenant_id: uuid.UUID, *, as_of: datetime.date | None = None
+    tenant_id: uuid.UUID,
+    *,
+    as_of: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> tuple[list[OpenLine], Decimal]:
     with tenant_session(tenant_id) as session:
-        return _open_in_session(session, tenant_id, as_of)
+        if company_id is not None:
+            _assert_company_scope(session, tenant_id, company_id)
+        return _open_in_session(session, tenant_id, as_of, company_id=company_id)
 
 
 def _open_in_session(
-    session: Session, tenant_id: uuid.UUID, as_of: datetime.date | None
+    session: Session,
+    tenant_id: uuid.UUID,
+    as_of: datetime.date | None,
+    *,
+    company_id: uuid.UUID | None = None,
 ) -> tuple[list[OpenLine], Decimal]:
     """What the account *should* hold: received and not yet billed, valued at the order's price.
 
@@ -430,6 +560,11 @@ def _open_in_session(
               JOIN prc.purchase_order o      ON o.id = l.order_id
               JOIN fin.account a             ON a.id = l.account_id
              WHERE g.tenant_id = :t
+               AND o.company_id IS NOT DISTINCT FROM :company_id
+               AND r.company_id IS NOT DISTINCT FROM :company_id
+               -- Existing unscoped orders retain their historical line-account visibility. A company
+               -- schedule additionally proves its line account belongs to the selected company.
+               AND (:company_id IS NULL OR a.company_id = :company_id)
                AND r.received_on <= :as_of
              GROUP BY l.id, o.order_no, l.line_no, l.description, l.billed_quantity, l.unit_price, a.code
             HAVING sum(g.quantity) - l.billed_quantity
@@ -437,7 +572,7 @@ def _open_in_session(
              ORDER BY o.order_no, l.line_no
             """
         ),
-        {"t": str(tenant_id), "as_of": cutoff},
+        {"t": str(tenant_id), "as_of": cutoff, "company_id": company_id},
     ).all()
     lines = [
         OpenLine(
@@ -485,28 +620,49 @@ def cutoff_for(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> date
         return tenant_business_date(session, tenant_id)
 
 
-def reconcile(tenant_id: uuid.UUID, *, as_of: datetime.date | None = None) -> GrirReconciliation:
-    """The ledger's GR/IR balance against the valued open schedule. Reported, not thrown."""
+def reconcile(
+    tenant_id: uuid.UUID,
+    *,
+    as_of: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
+) -> GrirReconciliation:
+    """The exact selected scope's GR/IR balance against its valued open schedule."""
     with tenant_session(tenant_id) as session:
-        return _reconcile_in_session(session, tenant_id, as_of)
+        if company_id is not None:
+            _assert_company_scope(session, tenant_id, company_id)
+        return _reconcile_in_session(session, tenant_id, as_of, company_id=company_id)
 
 
 def reconcile_in_session(
-    session: Session, tenant_id: uuid.UUID, *, as_of: datetime.date | None = None
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    as_of: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> GrirReconciliation:
     """The same comparison, inside a caller's transaction — the close checklist's entry point."""
-    return _reconcile_in_session(session, tenant_id, as_of)
+    if company_id is not None:
+        _assert_company_scope(session, tenant_id, company_id)
+    return _reconcile_in_session(session, tenant_id, as_of, company_id=company_id)
 
 
 def _reconcile_in_session(
-    session: Session, tenant_id: uuid.UUID, as_of: datetime.date | None
+    session: Session,
+    tenant_id: uuid.UUID,
+    as_of: datetime.date | None,
+    *,
+    company_id: uuid.UUID | None = None,
 ) -> GrirReconciliation:
     cutoff = as_of or tenant_business_date(session, tenant_id)  # epic E20 (ADR-0029)
-    settings = _settings_in_session(session, tenant_id)
-    lines, value = _open_in_session(session, tenant_id, cutoff)
+    settings = (
+        _company_settings_in_session(session, tenant_id, company_id)
+        if company_id is not None
+        else _settings_in_session(session, tenant_id)
+    )
+    lines, value = _open_in_session(session, tenant_id, cutoff, company_id=company_id)
     if not settings.declared:
         return GrirReconciliation(False, None, cutoff, ZERO, value, ZERO - value, len(lines))
-    balance = _ledger_balance(session, tenant_id, as_of=cutoff)
+    balance = _ledger_balance(session, tenant_id, as_of=cutoff, company_id=company_id)
     return GrirReconciliation(
         True,
         settings.account_code,
@@ -518,10 +674,33 @@ def _reconcile_in_session(
     )
 
 
-def _ledger_balance(session: Session, tenant_id: uuid.UUID, *, as_of: datetime.date) -> Decimal:
-    account_id = gr_ir_account_id(session, tenant_id)
+def _ledger_balance(
+    session: Session,
+    tenant_id: uuid.UUID,
+    *,
+    as_of: datetime.date,
+    company_id: uuid.UUID | None = None,
+) -> Decimal:
+    account_id = gr_ir_account_id(session, tenant_id, company_id=company_id)
     if account_id is None:  # pragma: no cover - guarded by the caller reading the declaration
         return ZERO
+    if company_id is not None:
+        # The current rollup is tenant/account keyed, so it cannot safely answer a company query.
+        # Read the selected company ledger rows directly until the projection itself carries scope.
+        value = session.execute(
+            text(
+                """
+                SELECT coalesce(round(sum(l.base_debit - l.base_credit), 4), 0)
+                  FROM fin.journal_entry e
+                  JOIN fin.journal_line l ON l.tenant_id = e.tenant_id AND l.entry_id = e.id
+                 WHERE e.tenant_id = :t AND e.company_id = :company_id
+                   AND e.status IN ('POSTED', 'REVERSED')
+                   AND l.account_id = :a AND e.entry_date <= :as_of
+                """
+            ),
+            {"t": str(tenant_id), "company_id": str(company_id), "a": str(account_id), "as_of": as_of},
+        ).scalar()
+        return Decimal(value or 0)
     value = session.execute(
         text(
             """

@@ -260,9 +260,7 @@ def get_control(tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) ->
         )
 
 
-def aging_edges(
-    session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
-) -> list[int]:
+def aging_edges(session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> list[int]:
     """Resolve only the explicitly selected tenant or company bucket set."""
     row = (
         session.get(ArAging, tenant_id)
@@ -279,9 +277,7 @@ def aging_edges(
     return [int(edge) for edge in row.edges]
 
 
-def get_aging(
-    tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
-) -> list[AgingBucketOut]:
+def get_aging(tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> list[AgingBucketOut]:
     with tenant_session(tenant_id) as session:
         edges = aging_edges(session, tenant_id, company_id=company_id)
     return [

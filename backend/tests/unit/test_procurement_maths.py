@@ -264,8 +264,8 @@ def test_the_schema_arrives_after_the_tables_it_references() -> None:
 def test_the_service_translates_every_code_it_can_receive() -> None:
     """A refusal the database raises as text still reaches the client as a code."""
     markers = [marker for marker, _ in proc._DB_ERROR_CODES]
-    assert len(markers) == len(set(markers)) == 12
-    sql = _sql("96_procurement.sql")
+    assert len(markers) == len(set(markers)) == 15
+    sql = _sql("96_procurement.sql") + _sql("120_company_matching_scope.sql")
     for marker, code in proc._DB_ERROR_CODES:
         assert marker == str(code), f"{marker} does not match its code {code}"
         assert f"{marker}:" in sql, f"{marker} is not raised anywhere in the DDL"
@@ -290,6 +290,9 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         "PROC-GRIR-CATCH-UP-INVALID",
         "PROC-GRIR-CATCH-UP-OVER",
         "PROC-GRIR-CATCH-UP-IMMUTABLE",
+        # E48 — company declaration ownership and company-unit validation.
+        "ORG-ACCOUNT-COMPANY-CONFLICT",
+        "ORG-COMPANY-CONFIG-INVALID",
     }
     sql_all = (
         _sql("96_procurement.sql")
@@ -297,6 +300,8 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         + _sql("103_gr_ir_write_off.sql")
         + _sql("104_gr_ir_write_off_restore.sql")
         + _sql("105_gr_ir_catch_up.sql")
+        + _sql("122_company_grir_control.sql")
+        + _sql("124_company_grir_posting_gate.sql")
     )
     for marker, code in grir._DB_ERROR_CODES:  # noqa: SLF001
         assert marker == str(code), f"{marker} does not match its code {code}"

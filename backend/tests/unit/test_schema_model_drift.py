@@ -48,6 +48,9 @@ from app.finance.models import (
 from app.platform.tenancy.models import Tenant, TenantSetting
 from app.platform.organisation.models import OrganisationUnit, OrganisationUnitVersion
 from app.procurement.models import (
+    CompanyControlAccount,
+    CompanyMatching,
+    CompanyMatchingConfirmation,
     ControlAccount,
     GoodsReceipt,
     GoodsReceiptLine,
@@ -174,6 +177,9 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("prc", GoodsReceiptLine),
         ("prc", InvoiceMatch),
         ("prc", ControlAccount),
+        ("prc", CompanyControlAccount),
+        ("prc", CompanyMatching),
+        ("prc", CompanyMatchingConfirmation),
     ],
 )
 def test_orm_matches_sql(schema: str, model: type) -> None:

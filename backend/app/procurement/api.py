@@ -20,6 +20,10 @@ from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
 from app.procurement import grir, service
 from app.procurement.schemas import (
+    CompanyGrirDeclareIn,
+    CompanyGrirOpenRead,
+    CompanyGrirReconciliationRead,
+    CompanyGrirSettingsRead,
     GrirCatchUpCreate,
     GrirCatchUpEntryRead,
     GrirCatchUpRead,
@@ -29,6 +33,9 @@ from app.procurement.schemas import (
     GrirRestoreCreate,
     GrirWriteOffCreate,
     GrirWriteOffRead,
+    MatchingConfirm,
+    MatchingRead,
+    MatchingSet,
     GrirOpenRead,
     GrirReconciliationRead,
     GrirSettingsRead,
@@ -60,9 +67,10 @@ def list_orders(
         str | None, Query(alias="status", pattern="^(DRAFT|APPROVED|CLOSED|CANCELLED)$")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    company_id: uuid.UUID | None = None,
 ) -> list[OrderRead]:
     assert principal.tenant_id is not None
-    return service.list_orders(principal.tenant_id, status=order_status, limit=limit)
+    return service.list_orders(principal.tenant_id, status=order_status, company_id=company_id, limit=limit)
 
 
 @router.post(
@@ -90,9 +98,10 @@ def create_order(
 def get_order(
     order_no: str,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
-    return service.get_order(principal.tenant_id, order_no)
+    return service.get_order(principal.tenant_id, order_no, company_id=company_id)
 
 
 @router.put(
@@ -105,10 +114,16 @@ def replace_lines(
     cmd: OrderReplace,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_DRAFT))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.replace_lines(
-        principal.tenant_id, order_no, cmd, actor=principal, correlation_id=correlation_of(request)
+        principal.tenant_id,
+        order_no,
+        cmd,
+        actor=principal,
+        company_id=company_id,
+        correlation_id=correlation_of(request),
     )
 
 
@@ -121,10 +136,15 @@ def approve_order(
     order_no: str,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_APPROVE))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.approve_order(
-        principal.tenant_id, order_no, actor=principal, correlation_id=correlation_of(request)
+        principal.tenant_id,
+        order_no,
+        actor=principal,
+        company_id=company_id,
+        correlation_id=correlation_of(request),
     )
 
 
@@ -137,10 +157,15 @@ def cancel_order(
     order_no: str,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_MANAGE))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.cancel_order(
-        principal.tenant_id, order_no, actor=principal, correlation_id=correlation_of(request)
+        principal.tenant_id,
+        order_no,
+        actor=principal,
+        company_id=company_id,
+        correlation_id=correlation_of(request),
     )
 
 
@@ -154,6 +179,7 @@ def close_order(
     cmd: OrderClose,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_MANAGE))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.close_order(
@@ -161,6 +187,7 @@ def close_order(
         order_no,
         cmd,
         actor=principal,
+        company_id=company_id,
         correlation_id=correlation_of(request),
     )
 
@@ -173,9 +200,10 @@ def close_order(
 def match_report(
     order_no: str,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> OrderMatchReport:
     assert principal.tenant_id is not None
-    return service.match_report(principal.tenant_id, order_no)
+    return service.match_report(principal.tenant_id, order_no, company_id=company_id)
 
 
 # ------------------------------------------------------------------ receipts
@@ -187,9 +215,10 @@ def match_report(
 def list_receipts(
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
     order_no: str | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> list[ReceiptRead]:
     assert principal.tenant_id is not None
-    return service.list_receipts(principal.tenant_id, order_no=order_no)
+    return service.list_receipts(principal.tenant_id, order_no=order_no, company_id=company_id)
 
 
 @router.post(
@@ -203,6 +232,7 @@ def record_receipt(
     cmd: ReceiptCreate,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.RECEIPT_POST))],
+    company_id: uuid.UUID | None = None,
 ) -> ReceiptRead:
     assert principal.tenant_id is not None
     return service.record_receipt(
@@ -210,6 +240,7 @@ def record_receipt(
         order_no,
         cmd,
         actor=principal,
+        company_id=company_id,
         correlation_id=correlation_of(request),
     )
 
@@ -217,13 +248,15 @@ def record_receipt(
 @router.get(
     "/procurement/receipts/unmatched",
     response_model=UnmatchedReport,
+    response_model_exclude_none=True,
     summary="Exceptions: goods here with no bill, and posted bills that name no order",
 )
 def unmatched(
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> UnmatchedReport:
     assert principal.tenant_id is not None
-    return service.unmatched(principal.tenant_id)
+    return service.unmatched(principal.tenant_id, company_id=company_id)
 
 
 # ------------------------------------------------------------------ the match
@@ -240,6 +273,52 @@ def match_line(
 ) -> MatchRead:
     assert principal.tenant_id is not None
     return service.match_line(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+# --------------------------------------------------------- matching settings
+@router.get(
+    "/procurement/matching",
+    response_model=MatchingRead,
+    summary="Read the explicit company matching requirement",
+)
+def get_matching(
+    company_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_READ))],
+) -> MatchingRead:
+    assert principal.tenant_id is not None
+    return service.get_matching_setting(principal.tenant_id, company_id)
+
+
+@router.put(
+    "/procurement/matching",
+    response_model=MatchingRead,
+    summary="Set the company matching requirement (human-only; no tenant fallback)",
+)
+def set_matching(
+    cmd: MatchingSet,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_MANAGE))],
+) -> MatchingRead:
+    assert principal.tenant_id is not None
+    return service.set_matching_setting(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.post(
+    "/procurement/matching/confirm",
+    response_model=MatchingRead,
+    summary="Confirm the exact company matching-policy version (human-only)",
+)
+def confirm_matching(
+    cmd: MatchingConfirm,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_MANAGE))],
+) -> MatchingRead:
+    assert principal.tenant_id is not None
+    return service.confirm_matching_setting(
         principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
     )
 
@@ -291,6 +370,58 @@ def declare_gr_ir(
 
 
 @router.get(
+    "/procurement/companies/{company_id}/gr-ir",
+    response_model=CompanyGrirSettingsRead,
+    summary="Read explicit company GR/IR setup (company receipts remain disabled)",
+)
+def read_company_gr_ir(
+    company_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_READ))],
+) -> CompanyGrirSettingsRead:
+    assert principal.tenant_id is not None
+    settings = grir.read_company_settings(principal.tenant_id, company_id)
+    return CompanyGrirSettingsRead(
+        company_id=company_id,
+        receipts_enabled=False,
+        declared=settings.declared,
+        account_code=settings.account_code,
+        account_name=settings.account_name,
+        declared_at=settings.declared_at,
+        declared_by=settings.declared_by,
+    )
+
+
+@router.put(
+    "/procurement/companies/{company_id}/gr-ir",
+    response_model=CompanyGrirSettingsRead,
+    summary="Configure a company's GR/IR account; this does not enable company receipts",
+)
+def declare_company_gr_ir(
+    company_id: uuid.UUID,
+    cmd: CompanyGrirDeclareIn,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_MANAGE))],
+) -> CompanyGrirSettingsRead:
+    assert principal.tenant_id is not None
+    settings = grir.declare_company(
+        principal.tenant_id,
+        company_id,
+        account_code=cmd.account_code,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    return CompanyGrirSettingsRead(
+        company_id=company_id,
+        receipts_enabled=False,
+        declared=settings.declared,
+        account_code=settings.account_code,
+        account_name=settings.account_name,
+        declared_at=settings.declared_at,
+        declared_by=settings.declared_by,
+    )
+
+
+@router.get(
     "/procurement/gr-ir/open",
     response_model=GrirOpenRead,
     summary="The valued open schedule: received and not yet invoiced, at the order price",
@@ -304,6 +435,44 @@ def gr_ir_open(
     lines, total = grir.open_schedule(principal.tenant_id, as_of=cutoff)
     settings = grir.read_settings(principal.tenant_id)
     return GrirOpenRead(
+        declared=settings.declared,
+        as_of=cutoff,
+        total_value=total,
+        lines=[
+            OpenLineRead(
+                order_no=line.order_no,
+                line_no=line.line_no,
+                description=line.description,
+                received=line.received,
+                billed=line.billed,
+                written_off=line.written_off,
+                outstanding=line.outstanding,
+                unit_price=line.unit_price,
+                value=line.value,
+                account_code=line.account_code,
+            )
+            for line in lines
+        ],
+    )
+
+
+@router.get(
+    "/procurement/companies/{company_id}/gr-ir/open",
+    response_model=CompanyGrirOpenRead,
+    summary="Read the exact-company GR/IR schedule (company receipts remain disabled)",
+)
+def company_gr_ir_open(
+    company_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+) -> CompanyGrirOpenRead:
+    assert principal.tenant_id is not None
+    cutoff = grir.cutoff_for(principal.tenant_id, as_of)
+    settings = grir.read_company_settings(principal.tenant_id, company_id)
+    lines, total = grir.open_schedule(principal.tenant_id, as_of=cutoff, company_id=company_id)
+    return CompanyGrirOpenRead(
+        company_id=company_id,
+        receipts_enabled=False,
         declared=settings.declared,
         as_of=cutoff,
         total_value=total,
@@ -545,6 +714,42 @@ def gr_ir_reconciliation(
             f"{recon.schedule_value}; the difference is {recon.difference}",
         )
     return GrirReconciliationRead(
+        declared=recon.declared,
+        account_code=recon.account_code,
+        as_of=recon.as_of,
+        ledger_balance=recon.ledger_balance,
+        schedule_value=recon.schedule_value,
+        difference=recon.difference,
+        lines=recon.lines,
+        agrees=recon.agrees,
+    )
+
+
+@router.get(
+    "/procurement/companies/{company_id}/gr-ir/reconciliation",
+    response_model=CompanyGrirReconciliationRead,
+    summary="Reconcile one company's GR/IR ledger scope (company receipts remain disabled)",
+)
+def company_gr_ir_reconciliation(
+    company_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+    strict: Annotated[
+        bool,
+        Query(description="Refuse with PROC-GRIR-MISMATCH when this company's ledger and schedule disagree"),
+    ] = False,
+) -> CompanyGrirReconciliationRead:
+    assert principal.tenant_id is not None
+    recon = grir.reconcile(principal.tenant_id, as_of=as_of, company_id=company_id)
+    if strict and not recon.agrees:
+        raise AppError(
+            ErrorCode.PROC_GRIR_MISMATCH,
+            f"company {company_id} GR/IR carries {recon.ledger_balance} and its schedule accounts for "
+            f"{recon.schedule_value}; the difference is {recon.difference}",
+        )
+    return CompanyGrirReconciliationRead(
+        company_id=company_id,
+        receipts_enabled=False,
         declared=recon.declared,
         account_code=recon.account_code,
         as_of=recon.as_of,
