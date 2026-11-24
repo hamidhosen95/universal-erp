@@ -101,3 +101,10 @@ ON CONFLICT (code) DO NOTHING;
 INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('platform.notification.replay', 'platform', 'Put a buried delivery back in the queue', true)
 ON CONFLICT (code) DO NOTHING;
+
+-- Organisation model (epic E48 / ADR-0057). Reading an as-of tree is delegable; creating or correcting
+-- the legal and operational hierarchy is human-only.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('platform.organisation.read',   'platform', 'Read organisation units and effective-dated history', false),
+    ('platform.organisation.manage', 'platform', 'Create and correct organisation units and history', true)
+ON CONFLICT (code) DO NOTHING;

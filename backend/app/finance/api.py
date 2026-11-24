@@ -797,9 +797,10 @@ def update_party(
 def get_ar_control(
     principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
     party_type: Annotated[str, Query(pattern="^(CUSTOMER|SUPPLIER)$")] = "CUSTOMER",
+    company_id: uuid.UUID | None = None,
 ) -> ArControlRead:
     assert principal.tenant_id is not None
-    return ar_api.get_control(principal.tenant_id, party_type=party_type)
+    return ar_api.get_control(principal.tenant_id, party_type=party_type, company_id=company_id)
 
 
 @router.put(
@@ -817,6 +818,7 @@ def set_ar_control(
         principal.tenant_id,
         party_type=cmd.party_type,
         account_code=cmd.account_code,
+        company_id=cmd.company_id,
         actor=principal,
         correlation_id=correlation_of(request),
     )
@@ -874,6 +876,7 @@ def list_ar_documents(
     open_only: bool = False,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
+    company_id: uuid.UUID | None = None,
 ) -> list[ArDocumentRead]:
     assert principal.tenant_id is not None
     return ar_api.list_documents(
@@ -884,6 +887,7 @@ def list_ar_documents(
         open_only=open_only,
         limit=limit,
         offset=offset,
+        company_id=company_id,
     )
 
 
@@ -953,9 +957,10 @@ def create_ar_allocation(
 def ar_aging(
     principal: Annotated[Principal, Depends(require_permission(Permission.AR_READ))],
     as_of: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> AgingReportOut:
     assert principal.tenant_id is not None
-    return ar_api.aging_report(principal.tenant_id, as_of)
+    return ar_api.aging_report(principal.tenant_id, as_of, company_id=company_id)
 
 
 @router.get(
@@ -968,19 +973,21 @@ def ar_reconciliation(
     as_of: Annotated[
         datetime.date | None, Query(description="compare at this date instead of the whole book")
     ] = None,
+    company_id: uuid.UUID | None = None,
 ) -> ArReconciliationOut:
     assert principal.tenant_id is not None
     # Epic E22 / D-83: the same date the aging report prints, so the two can be read together.
-    return ar_api.reconciliation(principal.tenant_id, as_of=as_of)
+    return ar_api.reconciliation(principal.tenant_id, as_of=as_of, company_id=company_id)
 
 
 # =================================================================== payables (E06)
 @router.get("/ap/control", response_model=ArControlRead, summary="The declared payable control account")
 def get_ap_control(
     principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> ArControlRead:
     assert principal.tenant_id is not None
-    return ap_api.get_control(principal.tenant_id)
+    return ap_api.get_control(principal.tenant_id, company_id=company_id)
 
 
 @router.put(
@@ -997,6 +1004,7 @@ def set_ap_control(
     return ap_api.set_control(
         principal.tenant_id,
         account_code=cmd.account_code,
+        company_id=cmd.company_id,
         actor=principal,
         correlation_id=correlation_of(request),
     )
@@ -1062,9 +1070,15 @@ def list_ap_documents(
     principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
     party_code: str | None = None,
     document_status: Annotated[str | None, Query(alias="status", pattern="^(DRAFT|POSTED)$")] = None,
+    company_id: uuid.UUID | None = None,
 ) -> list[ApDocumentRead]:
     assert principal.tenant_id is not None
-    return ap_api.list_documents(principal.tenant_id, party_code=party_code, status=document_status)
+    return ap_api.list_documents(
+        principal.tenant_id,
+        party_code=party_code,
+        status=document_status,
+        company_id=company_id,
+    )
 
 
 @router.put(
@@ -1129,9 +1143,10 @@ def create_ap_allocation(
 def ap_aging(
     principal: Annotated[Principal, Depends(require_permission(Permission.AP_READ))],
     as_of: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> AgingReportOut:
     assert principal.tenant_id is not None
-    return ap_api.aging_report(principal.tenant_id, as_of)
+    return ap_api.aging_report(principal.tenant_id, as_of, company_id=company_id)
 
 
 @router.get(
@@ -1144,9 +1159,10 @@ def ap_reconciliation(
     as_of: Annotated[
         datetime.date | None, Query(description="compare at this date instead of the whole book")
     ] = None,
+    company_id: uuid.UUID | None = None,
 ) -> ApReconciliationOut:
     assert principal.tenant_id is not None
-    return ap_api.reconciliation(principal.tenant_id, as_of=as_of)
+    return ap_api.reconciliation(principal.tenant_id, as_of=as_of, company_id=company_id)
 
 
 @router.get(
@@ -1160,6 +1176,7 @@ def ap_duplicates(
     supplier_reference: str | None = None,
     amount: Annotated[float | None, Query(ge=0)] = None,
     document_date: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> list[ApDuplicateOut]:
     assert principal.tenant_id is not None
     return ap_api.duplicates(
@@ -1168,4 +1185,5 @@ def ap_duplicates(
         supplier_reference=supplier_reference,
         amount=None if amount is None else __import__("decimal").Decimal(str(amount)),
         document_date=document_date,
+        company_id=company_id,
     )

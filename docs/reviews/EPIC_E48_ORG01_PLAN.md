@@ -1,0 +1,157 @@
+# E48 — Organisation scope first (ORG-01)
+
+**Status: approved direction; implementation plan for review.** Owner decision: build the multi-company organisation
+model before adding more business data (ADR-0057). This is not a delivered epic, and D-51, D-59 and D-62 remain open
+until company scope reaches their consuming records.
+
+## 1. Decisions recorded
+
+The owner selected three directions on 14 November 2026:
+
+| Decision | Selected direction | Record |
+|---|---|---|
+| E07-8 / D-51 / D-59 / D-62 | Build `ORG-01` before more business data; keep tenant as the security boundary and add companies within it | ADR-0057 |
+| D-93 | Require a different human to approve every GR/IR write-off, restore and catch-up, for every amount | ADR-0058 |
+| ADR-0039 numbering option | Separate business-document sequences by company and document type; do not pool numbers with unreviewed gaps | ADR-0059 |
+
+The latter two decisions follow the organisation model so their requests and sequences can carry company scope. They are
+direction decisions, not implemented controls. The existing one-person GR/IR actions and current sequence code remain
+unchanged until their migration and negative controls are ready.
+
+## 2. Product boundary
+
+Implement the organisation portion of ORG-01, not the entire Organisation & Master Data tier. The acceptance target is
+FR-ORG-001 and FR-ORG-002:
+
+- The hierarchy is `group → legal entity → company → business unit → branch → department → cost centre → profit
+  centre`.
+- Nodes are tenant-owned, effective-dated, and answerable as of a supplied business date.
+- Company configuration includes functional currency, fiscal calendar variant, chart of accounts, tax-registration
+  set, and sealing/lock dates.
+- Each company-owned finance record names a company in addition to its tenant. A composite tenant/company reference
+  and RLS ensure a company from another tenant cannot be used.
+- Approval policy, procurement matching, and GR/IR account consumers move to company scope in the same programme;
+  an organisation tree without these consumers is not closure of their defects.
+
+Party, product, UoM, currency-rate, analytic-dimension, pricing, DOA-engine and intercompany accounting modules are
+not delivered merely by creating the organisation tree. `intercompany` flags are metadata only; no elimination or
+intercompany posting is included.
+
+## 3. Proposed implementation phases
+
+### E48.1 — Inventory and schema contract
+
+1. Enumerate every tenant-owned finance table, FK, unique index, RLS policy, trigger and service that owns or reads a
+   company-level fact.
+2. Specify hierarchy temporal semantics, as-of lookup, parent/child validity rules, company configuration versioning,
+   and composite tenant/company FKs before writing the migration.
+3. Map current tenant-level functional currency, periods/calendar, chart, tax registrations, lock dates, matching
+   setting, GR/IR account and approval policies to a company-level owner. Do not infer missing statutory values.
+4. Decide the legacy-data mapping and rollback policy with evidence from the existing schema. A migration must refuse
+   ambiguous ownership rather than attaching history to a guessed legal entity.
+
+Initial inventory is recorded in `docs/reviews/E48_ORG01_SCHEMA_INVENTORY.md`. It confirms that tenant currency and
+fiscal-year defaults live in `platform.tenant_setting`, periods and close status live in `fin.fiscal_period`, accounts
+have no chart identity table, company registrations have no dedicated table, GR/IR control is one row per tenant, and
+approval policies are tenant-scoped. This is repository evidence, not a live-database audit.
+
+On 14 November 2026 the owner clarified that effective intervals use half-open `[effective_from, effective_to)` dates;
+backdated corrections are allowed only through a human-authorized, reasoned, audited correction workflow that retains
+prior values; and accounts belong directly to the company, whose chart is its account set (no separate chart entity).
+Confirmation must bind to the specific company-configuration version and become stale when required settings change.
+E48.1's initial hierarchy and correction contract is reflected in the first migration; remaining inventory work is to
+review finance ownership of shared masters and produce a rollback/count report before finance-scope DDL.
+
+### E48.2 — Organisation domain and API
+
+Initial unit-model slice is implemented in migration `0028` / `backend/sql/113_organisation.sql` and
+`backend/app/platform/organisation/`: tenant-owned unit identity, half-open effective versions, bitemporal recorded history,
+forced tenant RLS, same-tenant composite parent references, parent-level/interval checks, database permission checks,
+human-only create/revise routes, audited reasoned backdating, as-of reads and version history. Automated PostgreSQL
+execution, concurrency and RLS tests have not yet run.
+
+The next implementation slice adds `0029` / `backend/sql/114_company_configuration.sql` and
+`backend/app/platform/organisation/company_service.py`: effective/recorded-time configuration revisions, human-only
+reasoned corrections, exact-version confirmations, confirmation-time account-set fingerprinting, company-owned account
+assignment, and a database gate called when a company-scoped journal entry is posted. Configuration and confirmation
+tables use forced tenant RLS; account and journal headers have optional company ownership for the legacy transition.
+The manual journal API can name a company, and reversal entries retain that company. The gate rejects company-scoped
+postings unless the effective configuration and current account-set snapshot have a human confirmation and every line
+uses an account owned by that company.
+
+This DDL has passed SQL parsing and the Alembic history check, and the Python unit/API suite, Ruff, strict mypy, and
+model-drift tests pass. It has **not** been applied to PostgreSQL; trigger ordering, RLS, concurrency, and posting
+behaviour remain unproven on a live engine. Existing account ownership is not backfilled, finance-generated AP/AR and
+other subledger entries are not yet assigned company scope, and the optional company_id means the legacy/non-company
+transition remains open. Account-set changes intentionally stale the old confirmation fingerprint, but the set is not
+itself bitemporal. Retirement operations and owner-supplied company bootstrap/configuration also remain open. Do not
+silently treat a region, tenant slug or display name as a legal registration.
+
+### E48.3 — Finance company scope and migration
+
+Progress: optional company identifiers exist on `fin.account`, `fin.journal_entry`, `fin.ar_document` and
+`fin.ap_document` (migrations `0029` and `0030`). Migration `0031` adds company-specific AR/AP control declarations
+with database ownership/type checks, RLS, locking against concurrent declaration changes, and read/write API support.
+Scoped AR/AP documents resolve the effective company functional currency for their document date; the database rejects
+missing or mismatched company currencies and uses the tenant currency only for legacy unscoped documents. Company-owned
+control accounts are required for scoped documents, while tenant controls remain for unscoped records. Scoped document
+creation checks company-owned control/tax/line accounts and propagates scope onto invoice, receipt, bill and payment
+journal entries. AP supplier-reference uniqueness now applies separately per company (with the legacy tenant-wide rule
+retained for unscoped bills); duplicate searches and document lists can be filtered by company. Company-filtered AR/AP
+reconciliation and aging now compare documents and ledger entries only within
+the requested company; calls without a company retain the legacy unscoped-only view. Period-close subledger steps also
+fail on posted scoped documents with missing/mismatched controls or missing effective currency. Aging bucket edges remain
+tenant-level. The database requires posted subledger/journal company equality and checks account ownership; credit set-offs and payment
+journals cannot cross company boundaries; the manual journal gate still binds to the exact confirmed configuration and
+current account-set fingerprint. Reversals preserve their source company. This remains a guarded first consumer, not full
+finance company scope: fields remain nullable, aging bucket configuration, periods/GR/IR/procurement/approvals and
+non-subledger close checklist consumers are not company-aware, and no provisional companies or ownership backfill have
+been applied. Migration 0031 has not been exercised against PostgreSQL.
+
+1. Add a company identifier to every finance header and company-owned setup row; lines inherit the header's company
+   through database-enforced composite references rather than accepting arbitrary caller values.
+2. Move fiscal calendars/periods, chart and tax-registration set, GR/IR configuration, matching settings and
+   approval-policy lookup to the named company, retaining tenant RLS.
+3. Backfill existing rows under the approved mapping; prove every migrated row has exactly one in-tenant company,
+   balances and projections remain identical, and no posted history or document number changes.
+4. Keep a migration report with per-tenant counts, unresolved values and a failure mode that rolls back atomically.
+
+### E48.4 — Consumer proofs and defect closure
+
+- Re-run finance contracts, RLS and negative controls on PostgreSQL; add cross-company and cross-tenant probes.
+- Prove a tenant with two companies can use distinct chart/calendar/currency/GR/IR/matching/approval settings and
+  cannot read or mutate the other company's records through a scoped API.
+- Close D-51, D-59 and D-62 individually only after their respective consumers, historical data and evidence are
+  company-aware. Org CRUD alone does not close them.
+- Freeze the ORG-01 API contract for downstream modules (13 dependents in the catalogue); publish migration,
+  ownership, and as-of semantics before starting E49/E50.
+
+## 4. Non-goals and sequencing
+
+- No bypass of RLS, no company-as-tenant split, no automatic intercompany journals, no consolidations, no HR reporting
+  tree, and no silent backfill from guessed legal information.
+- E49 will implement per-document-type company sequences under ADR-0059 after company ownership is stable.
+- E50 will implement mandatory maker-checker staging for GR/IR releases under ADR-0058 after company scope is stable.
+- The numbering throughput benefit is unproven. Any future claim is subject to ADR-0056's repeated-observation rule.
+
+## 5. Legacy-company migration decision
+
+The owner selected **one clearly marked provisional legacy company per existing tenant**. E48 may backfill existing
+finance rows to that provisional company and copy only values already present in the tenant configuration. The record
+must preserve which values were copied and which are missing; it must not describe a tenant name or region as a
+verified legal registration.
+
+The provisional company remains visibly unconfirmed. **New company-scoped postings stay blocked** until an authorized
+human confirms its legal identity and required company configuration. Existing posted history remains readable and
+unchanged; migration must not renumber documents, rewrite entry IDs, or alter the accounting answer. New tenants start
+with the same explicit company-setup flow rather than inheriting a hidden legal identity.
+
+The completeness predicate and human-only confirmation/audit path are implemented in the Python service and SQL draft;
+confirmation records bind to one exact configuration version and the account-set fingerprint at attestation time.
+They still require PostgreSQL execution and concurrency/RLS verification. Configuration writes, account assignment,
+confirmation and posting share a tenant/company advisory lock, but its behavior is only parser- and contract-tested. A
+read-only operator instrument (`backend/tools/company_scope_preflight.py`) now reports tenant source values, ownership and
+history counts, and posted-entry balance exceptions; it has not been run against a live database. If an existing tenant
+lacks a required source value, that field remains unconfigured and the provisional status cannot be cleared. The
+provisional-company creation, source-value copy, ownership backfill, rollback/count evidence and before/after
+reconciliation are not implemented yet.

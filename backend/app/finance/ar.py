@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.finance import service as ledger
+from app.finance.company_scope import assert_company_account_scope
 from app.finance.subledger import (  # noqa: F401 — re-exported for callers and tests
     DEBIT_TYPES,
     Bucket,
@@ -47,6 +48,7 @@ from app.finance.models import (
     ArAllocation,
     ArAging,
     ArControl,
+    CompanyArControl,
     ArDocument,
     ArLine,
     JournalEntry,
@@ -73,6 +75,7 @@ from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
 from app.platform.ids import uuid7
+from app.platform.organisation.models import OrganisationUnit
 
 ZERO = Decimal("0")
 
@@ -80,6 +83,8 @@ ZERO = Decimal("0")
 _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("FIN-AR-CONTROL-MISSING", ErrorCode.FIN_AR_CONTROL_MISSING),
     ("FIN-AR-CONTROL-INVALID", ErrorCode.FIN_AR_CONTROL_INVALID),
+    ("FIN-AP-CONTROL-MISSING", ErrorCode.FIN_AP_CONTROL_MISSING),
+    ("FIN-AP-CONTROL-INVALID", ErrorCode.FIN_AP_CONTROL_INVALID),
     ("FIN-PARTY-UNKNOWN", ErrorCode.FIN_PARTY_UNKNOWN),
     ("FIN-PARTY-INVALID", ErrorCode.FIN_PARTY_INVALID),
     ("FIN-AR-DOCUMENT-UNKNOWN", ErrorCode.FIN_AR_DOCUMENT_UNKNOWN),
@@ -97,6 +102,10 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("FIN-PERIOD-MISMATCH", ErrorCode.FIN_PERIOD_MISMATCH),
     ("FIN-ENTRY-UNBALANCED", ErrorCode.FIN_ENTRY_UNBALANCED),
     ("FIN-ENTRY-TOO-SHORT", ErrorCode.FIN_ENTRY_TOO_SHORT),
+    ("ORG-COMPANY-UNCONFIRMED", ErrorCode.ORG_COMPANY_UNCONFIRMED),
+    ("ORG-COMPANY-CONFIG-INVALID", ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE),
+    ("ORG-COMPANY-CONFIG-INCOMPLETE", ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE),
+    ("ORG-ACCOUNT-COMPANY-CONFLICT", ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT),
 )
 
 
@@ -229,15 +238,100 @@ def set_control(
     party_type: str,
     account_code: str,
     actor: Principal,
+    company_id: uuid.UUID | None = None,
     correlation_id: str | None = None,
 ) -> ArControlRead:
-    """Declare which account this tenant's receivables live in. Nothing is inferred from a code."""
+    """Declare a tenant or company control account; never infer one from account codes."""
     with tenant_session(tenant_id) as session:
         account = session.scalar(
             select(Account).where(Account.tenant_id == tenant_id, Account.code == account_code)
         )
         if account is None:
             raise AppError(ErrorCode.FIN_ACCOUNT_UNKNOWN, f"account {account_code} does not exist")
+        if company_id is not None:
+            expected_type = "ASSET" if party_type == "CUSTOMER" else "LIABILITY"
+            control_error = (
+                ErrorCode.FIN_AR_CONTROL_INVALID
+                if party_type == "CUSTOMER"
+                else ErrorCode.FIN_AP_CONTROL_INVALID
+            )
+            if account.account_type != expected_type or not account.is_postable or not account.is_active:
+                raise AppError(
+                    control_error,
+                    f"company control account must be an active, postable {expected_type.lower()} account",
+                )
+            company = session.scalar(
+                select(OrganisationUnit).where(
+                    OrganisationUnit.tenant_id == tenant_id,
+                    OrganisationUnit.id == company_id,
+                    OrganisationUnit.unit_type == "COMPANY",
+                )
+            )
+            if company is None:
+                raise AppError(ErrorCode.ORG_UNIT_UNKNOWN, f"company {company_id} does not exist")
+            if account.company_id != company_id:
+                raise AppError(
+                    ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT,
+                    "company control account must be assigned to the same company",
+                )
+            current_company_control = session.get(CompanyArControl, (tenant_id, company_id, party_type))
+            if current_company_control is None:
+                current_company_control = CompanyArControl(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    party_type=party_type,
+                    account_id=account.id,
+                    declared_by=actor.user_id,
+                )
+                session.add(current_company_control)
+            elif current_company_control.account_id != account.id:
+                document_table = "ar_document" if party_type == "CUSTOMER" else "ap_document"
+                posted = session.execute(
+                    text(
+                        f"SELECT count(*) FROM fin.{document_table} "
+                        "WHERE tenant_id = :tenant AND company_id = :company "
+                        "AND control_account_id = :account AND status = 'POSTED'"
+                    ),
+                    {
+                        "tenant": tenant_id,
+                        "company": company_id,
+                        "account": current_company_control.account_id,
+                    },
+                ).scalar_one()
+                if posted:
+                    raise AppError(
+                        control_error,
+                        "posted company documents already use this control account; a declaration change "
+                        "requires a controlled accounting migration",
+                    )
+                current_company_control.account_id = account.id
+                current_company_control.declared_by = actor.user_id
+            try:
+                session.flush()
+            except DBAPIError as exc:
+                raise _translate(exc) from exc
+            session.refresh(current_company_control)
+            audit.record(
+                session,
+                tenant_id=tenant_id,
+                principal=actor,
+                action=("finance.ar.control.set" if party_type == "CUSTOMER" else "finance.ap.control.set"),
+                entity_type="fin.company_ar_control",
+                entity_id=account.id,
+                correlation_id=correlation_id,
+                detail={
+                    "party_type": party_type,
+                    "company_id": str(company_id),
+                    "account_code": account.code,
+                },
+            )
+            return ArControlRead(
+                party_type=party_type,
+                company_id=company_id,
+                account_code=account.code,
+                account_name=account.name,
+                declared_at=current_company_control.declared_at,
+            )
 
         current = session.get(ArControl, (tenant_id, party_type))
         if current is not None and current.account_id != account.id:
@@ -296,24 +390,41 @@ def _declared_at(session: Session, tenant_id: uuid.UUID, party_type: str) -> dat
     return row.declared_at
 
 
-def control_of(session: Session, tenant_id: uuid.UUID, party_type: str = "CUSTOMER") -> ArControl:
-    control = session.get(ArControl, (tenant_id, party_type))
+def control_of(
+    session: Session,
+    tenant_id: uuid.UUID,
+    party_type: str = "CUSTOMER",
+    *,
+    company_id: uuid.UUID | None = None,
+) -> ArControl | CompanyArControl:
+    control: ArControl | CompanyArControl | None
+    if company_id is not None:
+        control = session.get(CompanyArControl, (tenant_id, company_id, party_type))
+    else:
+        control = session.get(ArControl, (tenant_id, party_type))
     if control is None:
-        raise AppError(
-            ErrorCode.FIN_AR_CONTROL_MISSING,
-            f"no {party_type.lower()} control account has been declared for this tenant",
+        scope = f" for company {company_id}" if company_id else " for this tenant"
+        missing_code = (
+            ErrorCode.FIN_AR_CONTROL_MISSING if party_type == "CUSTOMER" else ErrorCode.FIN_AP_CONTROL_MISSING
         )
+        raise AppError(missing_code, f"no {party_type.lower()} control account has been declared{scope}")
     return control
 
 
-def get_control(tenant_id: uuid.UUID, *, party_type: str = "CUSTOMER") -> ArControlRead:
+def get_control(
+    tenant_id: uuid.UUID,
+    *,
+    party_type: str = "CUSTOMER",
+    company_id: uuid.UUID | None = None,
+) -> ArControlRead:
     with tenant_session(tenant_id) as session:
-        control = control_of(session, tenant_id, party_type)
+        control = control_of(session, tenant_id, party_type, company_id=company_id)
         account = session.get(Account, control.account_id)
         assert account is not None
         session.refresh(control)
         return ArControlRead(
             party_type=party_type,
+            company_id=company_id,
             account_code=account.code,
             account_name=account.name,
             declared_at=control.declared_at,
@@ -398,14 +509,33 @@ def _accounts_by_code(session: Session, tenant_id: uuid.UUID, codes: Iterable[st
     return found
 
 
-def _functional_currency(session: Session, tenant_id: uuid.UUID) -> str | None:
-    """The tenant's own currency setting — the only currency this product will book."""
-    value = session.execute(
-        text(
-            "SELECT value #>> '{}' FROM platform.tenant_setting" " WHERE tenant_id = :t AND key = 'currency'"
-        ),
-        {"t": str(tenant_id)},
-    ).scalar()
+def _functional_currency(
+    session: Session,
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID | None = None,
+    on_date: datetime.date | None = None,
+) -> str | None:
+    """Resolve a company's effective currency, retaining tenant settings for legacy scope."""
+    if company_id is not None:
+        if on_date is None:
+            raise ValueError("a date is required to resolve an effective company currency")
+        value = session.execute(
+            text(
+                "SELECT functional_currency FROM platform.company_configuration "
+                "WHERE tenant_id = :tenant AND company_id = :company AND recorded_to IS NULL "
+                "AND effective_from <= :on_date AND (effective_to IS NULL OR :on_date < effective_to) "
+                "ORDER BY effective_from DESC LIMIT 1"
+            ),
+            {"tenant": tenant_id, "company": company_id, "on_date": on_date},
+        ).scalar()
+    else:
+        value = session.execute(
+            text(
+                "SELECT value #>> '{}' FROM platform.tenant_setting "
+                "WHERE tenant_id = :t AND key = 'currency'"
+            ),
+            {"t": str(tenant_id)},
+        ).scalar()
     return str(value).upper() if value else None
 
 
@@ -452,8 +582,14 @@ def create_document(
     with tenant_session(tenant_id) as session:
         party = _read_party(session, tenant_id, cmd.party_code)
         _assert_invoiceable(party)
-        control = control_of(session, tenant_id, "CUSTOMER")
-        currency = (cmd.currency or _functional_currency(session, tenant_id) or "").upper()
+        control = control_of(session, tenant_id, "CUSTOMER", company_id=cmd.company_id)
+        functional_currency = _functional_currency(session, tenant_id, cmd.company_id, cmd.document_date)
+        if cmd.company_id is not None and functional_currency is None:
+            raise AppError(
+                ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+                "the company has no effective functional currency for this document date",
+            )
+        currency = (cmd.currency or functional_currency or "").upper()
         if not currency:
             raise AppError(
                 ErrorCode.FIN_CURRENCY_MISMATCH,
@@ -466,9 +602,16 @@ def create_document(
             [line.account_code for line in cmd.lines]
             + ([cmd.tax_account_code] if cmd.tax_account_code else []),
         )
+        assert_company_account_scope(
+            session,
+            tenant_id,
+            cmd.company_id,
+            [control.account_id, *(account.id for account in accounts.values())],
+        )
         document = ArDocument(
             id=uuid7(),
             tenant_id=tenant_id,
+            company_id=cmd.company_id,
             document_no=cmd.document_no,
             document_type=cmd.document_type,
             party_id=party.id,
@@ -674,6 +817,7 @@ def _post_in_session(
     entry = JournalEntry(
         id=uuid7(),
         tenant_id=tenant_id,
+        company_id=document.company_id,
         entry_no=ledger._next_entry_no(session, tenant_id),  # noqa: SLF001
         entry_date=document.document_date,
         period_id=period.id,
@@ -777,6 +921,7 @@ def _document_read(session: Session, tenant_id: uuid.UUID, document: ArDocument)
 
     return ArDocumentRead(
         id=document.id,
+        company_id=document.company_id,
         document_no=document.document_no,
         document_type=document.document_type,
         party_code=party.code,
@@ -819,9 +964,12 @@ def list_documents(
     open_only: bool = False,
     limit: int = 50,
     offset: int = 0,
+    company_id: uuid.UUID | None = None,
 ) -> list[ArDocumentRead]:
     with tenant_session(tenant_id) as session:
         statement = select(ArDocument).where(ArDocument.tenant_id == tenant_id)
+        if company_id is not None:
+            statement = statement.where(ArDocument.company_id == company_id)
         if party_code:
             party = _read_party(session, tenant_id, party_code)
             statement = statement.where(ArDocument.party_id == party.id)
@@ -931,6 +1079,7 @@ def _post_settlement(
     entry = JournalEntry(
         id=uuid7(),
         tenant_id=tenant_id,
+        company_id=document.company_id,
         entry_no=ledger._next_entry_no(session, tenant_id),  # noqa: SLF001
         entry_date=on,
         period_id=period.id,
@@ -996,19 +1145,29 @@ def _allocated_by(as_of: datetime.date) -> ColumnElement[Decimal]:
     return total(ArAllocation.document_id) + total(ArAllocation.source_document_id)
 
 
-def _open_items(session: Session, tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> list[OpenItem]:
+def _open_items(
+    session: Session,
+    tenant_id: uuid.UUID,
+    as_of: datetime.date | None = None,
+    *,
+    company_id: uuid.UUID | None = None,
+) -> list[OpenItem]:
     """Open items — as they are now, or as they stood on `as_of` (epic E22, D-83).
 
     With a date, a document's open amount is its total minus what was allocated to it **on or before** that
     date, and a document dated after it did not exist yet. Without one, the maintained column is the answer and
     the question is "now" — which is what the aging report used to ask while *printing* a past date.
     """
+    company_filter = (
+        ArDocument.company_id == company_id if company_id is not None else ArDocument.company_id.is_(None)
+    )
     if as_of is None:
         rows = session.execute(
             select(Party.code, Party.name, ArDocument.due_date, ArDocument.open_amount)
             .join(Party, Party.id == ArDocument.party_id)
             .where(
                 ArDocument.tenant_id == tenant_id,
+                company_filter,
                 ArDocument.status == "POSTED",
                 ArDocument.open_amount != ZERO,
             )
@@ -1033,6 +1192,7 @@ def _open_items(session: Session, tenant_id: uuid.UUID, as_of: datetime.date | N
         .join(Party, Party.id == ArDocument.party_id)
         .where(
             ArDocument.tenant_id == tenant_id,
+            company_filter,
             ArDocument.status == "POSTED",
             ArDocument.document_date <= as_of,
         )
@@ -1045,7 +1205,11 @@ def _open_items(session: Session, tenant_id: uuid.UUID, as_of: datetime.date | N
 
 
 def reconciliation(
-    tenant_id: uuid.UUID, *, party_type: str = "CUSTOMER", as_of: datetime.date | None = None
+    tenant_id: uuid.UUID,
+    *,
+    party_type: str = "CUSTOMER",
+    as_of: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> ArReconciliationOut:
     """The subledger and the ledger, computed two ways. A difference refuses the report.
 
@@ -1054,7 +1218,9 @@ def reconciliation(
     when no date is given.
     """
     with tenant_session(tenant_id) as session:
-        return reconcile_in_session(session, tenant_id, party_type=party_type, as_of=as_of)
+        return reconcile_in_session(
+            session, tenant_id, party_type=party_type, as_of=as_of, company_id=company_id
+        )
 
 
 def reconcile_in_session(
@@ -1063,6 +1229,7 @@ def reconcile_in_session(
     *,
     party_type: str = "CUSTOMER",
     as_of: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> ArReconciliationOut:
     """The same comparison, inside a caller's transaction — the close checklist's entry point.
 
@@ -1070,20 +1237,28 @@ def reconcile_in_session(
     invoiced against its schedule and said nothing at all about receivables, although the same
     function, the same control account and the same "two computations must agree" argument applied.
     """
-    control = control_of(session, tenant_id, party_type)
+    control = control_of(session, tenant_id, party_type, company_id=company_id)
     account = session.get(Account, control.account_id)
     assert account is not None
 
     # Epic E22 / D-83: one date on both sides. With `as_of`, the subledger is what was open **then** and the
     # ledger is the control account **then**; without it, both are the whole book. The aging report always
     # supplies its own date, so a report can no longer be about two different days.
+    company_document_scope = (
+        ArDocument.company_id == company_id if company_id is not None else ArDocument.company_id.is_(None)
+    )
+    company_entry_scope = (
+        JournalEntry.company_id == company_id if company_id is not None else JournalEntry.company_id.is_(None)
+    )
     documents = [
         ArDocument.tenant_id == tenant_id,
+        company_document_scope,
         ArDocument.status == "POSTED",
         ArDocument.control_account_id == control.account_id,
     ]
     entries = [
         JournalLine.tenant_id == tenant_id,
+        company_entry_scope,
         JournalLine.account_id == control.account_id,
         JournalEntry.status == "POSTED",
     ]
@@ -1116,6 +1291,7 @@ def reconcile_in_session(
 
     result = reconcile(Decimal(str(subledger)), Decimal(str(ledger_total)))
     return ArReconciliationOut(
+        company_id=company_id,
         party_type=party_type,
         control_account_code=account.code,
         subledger_open=result.subledger,
@@ -1127,17 +1303,25 @@ def reconcile_in_session(
     )
 
 
-def control_declared(session: Session, tenant_id: uuid.UUID, party_type: str = "CUSTOMER") -> bool:
-    """Whether this tenant has declared a control account at all.
-
-    The close checklist needs the difference between "reconciled" and "nothing to reconcile": a
-    tenant that sells nothing has no receivables, and reporting its close as a failure would teach it
-    to ignore the step.
-    """
+def control_declared(
+    session: Session,
+    tenant_id: uuid.UUID,
+    party_type: str = "CUSTOMER",
+    *,
+    company_id: uuid.UUID | None = None,
+) -> bool:
+    """Whether the relevant tenant or company scope has a declared control account."""
+    if company_id is not None:
+        return session.get(CompanyArControl, (tenant_id, company_id, party_type)) is not None
     return session.get(ArControl, (tenant_id, party_type)) is not None
 
 
-def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> AgingReportOut:
+def aging_report(
+    tenant_id: uuid.UUID,
+    as_of: datetime.date | None = None,
+    *,
+    company_id: uuid.UUID | None = None,
+) -> AgingReportOut:
     """Age the open items — but only if the subledger agrees with the ledger first.
 
     `as_of` defaults to the **tenant's** business day (epic E20, ADR-0029): an item due yesterday is overdue
@@ -1148,7 +1332,7 @@ def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> Ag
             as_of = tenant_business_date(session, tenant_id)
     # Epic E22 / D-83: the check is made at the report's own date, and against items as they stood then —
     # otherwise a month-end aging could only be issued at an instant when nothing had happened since.
-    check = reconciliation(tenant_id, as_of=as_of)
+    check = reconciliation(tenant_id, as_of=as_of, company_id=company_id)
     result = reconcile(check.subledger_open, check.ledger_balance)
     assert_reconciled(
         result,
@@ -1158,13 +1342,19 @@ def aging_report(tenant_id: uuid.UUID, as_of: datetime.date | None = None) -> Ag
 
     with tenant_session(tenant_id) as session:
         edges = aging_edges(session, tenant_id)
-        items = _open_items(session, tenant_id, as_of=as_of)
+        items = _open_items(session, tenant_id, as_of=as_of, company_id=company_id)
         rows, totals, grand = age(items, as_of, edges)
-        currency = _functional_currency(session, tenant_id) or ""
+        currency = _functional_currency(session, tenant_id, company_id, as_of) or ""
+        if company_id is not None and not currency:
+            raise AppError(
+                ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+                "the company has no effective functional currency for the aging report date",
+            )
 
     buckets = buckets_from_edges(edges)
     return AgingReportOut(
         as_of=as_of,
+        company_id=company_id,
         currency=currency,
         control_account_code=check.control_account_code,
         edges=edges,

@@ -30,7 +30,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -1359,29 +1359,118 @@ def subledger_step(
 ) -> tuple[str, str, str]:
     """One subledger, reconciled against its control account **at the period end** (epics E14, E22, E23).
 
-    Skips — with its reason — when the tenant has declared no control account for that side: a tenant that
-    sells nothing has no receivables, and reporting its close as a failure would teach it to ignore the step.
-    Never demands a nil balance: an open invoice is a business, not a problem.
+    Skips — with its reason — when neither the legacy tenant scope nor any company has declared a control
+    account for that side. Every declared scope is reconciled separately at period end; the checklist never
+    adds distinct companies' control accounts together. It never demands a nil balance: an open invoice is
+    a business, not a problem.
     """
     from app.finance import ap, ar  # noqa: PLC0415 - reporting is imported by their module family
 
     party_type, label, plural = SUBLEDGER_STEPS[code]
     module = ar if party_type == "CUSTOMER" else ap
-    if not module.control_declared(session, tenant_id, party_type):
+    from app.finance.models import (  # noqa: PLC0415 - shared finance models
+        ApDocument,
+        ArDocument,
+        CompanyArControl,
+    )
+    from app.platform.organisation.models import CompanyConfigurationVersion  # noqa: PLC0415
+
+    document_model = ArDocument if party_type == "CUSTOMER" else ApDocument
+    missing_company_ids = session.scalars(
+        select(document_model.company_id)
+        .where(
+            document_model.tenant_id == tenant_id,
+            document_model.company_id.is_not(None),
+            document_model.status == "POSTED",
+            document_model.document_date <= ends_on,
+            ~select(CompanyArControl.company_id)
+            .where(
+                CompanyArControl.tenant_id == document_model.tenant_id,
+                CompanyArControl.company_id == document_model.company_id,
+                CompanyArControl.party_type == party_type,
+                CompanyArControl.account_id == document_model.control_account_id,
+            )
+            .exists(),
+        )
+        .distinct()
+    ).all()
+    missing_currency_company_ids = session.scalars(
+        select(document_model.company_id)
+        .where(
+            document_model.tenant_id == tenant_id,
+            document_model.company_id.is_not(None),
+            document_model.status == "POSTED",
+            document_model.document_date <= ends_on,
+            ~select(CompanyConfigurationVersion.company_id)
+            .where(
+                CompanyConfigurationVersion.tenant_id == document_model.tenant_id,
+                CompanyConfigurationVersion.company_id == document_model.company_id,
+                CompanyConfigurationVersion.recorded_to.is_(None),
+                CompanyConfigurationVersion.functional_currency == document_model.currency,
+                CompanyConfigurationVersion.effective_from <= document_model.document_date,
+                or_(
+                    CompanyConfigurationVersion.effective_to.is_(None),
+                    document_model.document_date < CompanyConfigurationVersion.effective_to,
+                ),
+            )
+            .exists(),
+        )
+        .distinct()
+    ).all()
+    scopes: list[uuid.UUID | None] = []
+    if module.control_declared(session, tenant_id, party_type):
+        scopes.append(None)  # the legacy tenant declaration covers only unscoped records
+    scopes.extend(
+        session.scalars(
+            select(CompanyArControl.company_id).where(
+                CompanyArControl.tenant_id == tenant_id,
+                CompanyArControl.party_type == party_type,
+            )
+        ).all()
+    )
+    if not scopes and not missing_company_ids and not missing_currency_company_ids:
         return (
             code,
             STEP_SKIPPED,
             f"no {label} control account is declared; {plural} are not reconciled",
         )
-    # E22 / D-83: the period, not the present. A February receipt banked before the January close must not
-    # decide whether January reconciles — the GR/IR step has read `period.ends_on` since E09-6.
-    result = module.reconcile_in_session(session, tenant_id, as_of=ends_on)
-    return (
-        code,
-        STEP_PASSED if result.reconciled else STEP_FAILED,
-        f"ledger {result.ledger_balance} against a subledger of {result.subledger_open} "
-        f"({result.open_document_count} open document(s), difference {result.difference})",
+    # E22 / D-83: reconcile every declared control scope at period end, never mixing balances from
+    # different companies into a tenant-level account comparison.
+    outcomes = [
+        (scope, module.reconcile_in_session(session, tenant_id, as_of=ends_on, company_id=scope))
+        for scope in scopes
+    ]
+    failed_count = (
+        sum(not result.reconciled for _, result in outcomes)
+        + len(missing_company_ids)
+        + len(missing_currency_company_ids)
     )
+    status = STEP_FAILED if failed_count else STEP_PASSED
+    details = []
+    if missing_company_ids:
+        shown = ", ".join(str(company_id) for company_id in missing_company_ids[:4])
+        suffix = "" if len(missing_company_ids) <= 4 else ", …"
+        details.append(
+            f"posted company documents lack a matching {label} control in "
+            f"{len(missing_company_ids)} company scope(s): {shown}{suffix}"
+        )
+    if missing_currency_company_ids:
+        shown = ", ".join(str(company_id) for company_id in missing_currency_company_ids[:4])
+        suffix = "" if len(missing_currency_company_ids) <= 4 else ", …"
+        details.append(
+            f"posted company documents lack matching effective functional currency in "
+            f"{len(missing_currency_company_ids)} company scope(s): {shown}{suffix}"
+        )
+    for scope, result in sorted(outcomes, key=lambda item: item[1].reconciled):
+        prefix = f"company {scope}: " if scope is not None else "unscoped tenant: "
+        details.append(
+            f"{prefix}ledger {result.ledger_balance} against a subledger of {result.subledger_open} "
+            f"({result.open_document_count} open document(s), difference {result.difference})"
+        )
+    detail = "; ".join(details)
+    if len(detail) > 480:
+        detail = detail[:440].rsplit("; ", 1)[0] + f"; scopes={len(details)}, failed={failed_count}"
+    return code, status, detail
 
 
 #: A step answers one of three things, and "not checked" is not "fine": a tenant that declares no

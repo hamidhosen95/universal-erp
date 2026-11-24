@@ -1,0 +1,333 @@
+"""Read-only evidence for the E48 legacy-company ownership migration.
+
+This instrument runs against the admin database role and makes no changes. It inventories
+what can be copied from the existing tenant settings, how much ledger/subledger history is
+present, and whether the proposed first-wave account/journal ownership is still unassigned.
+It deliberately does not turn tenant name, slug, or region into legal identity, and does not
+claim the result proves live migration safety; the output is an input to the reviewed migration.
+
+Usage (from ``backend/`` after migration 0031):
+
+    python tools/company_scope_preflight.py
+    python tools/company_scope_preflight.py --out /secure/path/company-scope-preflight.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import re
+import sys
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.pool import NullPool
+
+_BACKEND = Path(__file__).resolve().parent.parent
+if str(_BACKEND) not in sys.path:
+    sys.path.insert(0, str(_BACKEND))
+
+_CURRENCY = re.compile(r"^[A-Z]{3}$")
+
+
+@dataclass(frozen=True, slots=True)
+class TenantFacts:
+    tenant_id: uuid.UUID
+    slug: str
+    tenant_name: str
+    currency_setting: str | None
+    fiscal_year_variant_setting: str | None
+    existing_company_count: int
+    confirmed_company_count: int
+    company_configuration_row_count: int
+    company_confirmation_row_count: int
+    companies_not_posting_ready: int
+    account_count: int
+    accounts_with_ledger_history: int
+    already_owned_account_count: int
+    journal_entry_count: int
+    posted_entry_count: int
+    already_scoped_entry_count: int
+    journal_line_count: int
+    fiscal_period_count: int
+    ar_document_count: int
+    ap_document_count: int
+    scoped_ar_document_count: int
+    scoped_ap_document_count: int
+    scoped_ar_documents_missing_company_control: int
+    scoped_ap_documents_missing_company_control: int
+    scoped_documents_missing_effective_currency: int
+    purchase_order_count: int
+    ar_control_row_count: int
+    ar_control_accounts_company_owned: int
+    company_control_row_count: int
+    companies_missing_effective_currency: int
+    companies_missing_customer_or_supplier_control: int
+    aging_configuration_row_count: int
+    posted_unbalanced_entry_count: int
+
+
+def _row_report(facts: TenantFacts) -> dict[str, Any]:
+    """Derive explicit unknowns and safe next-step flags without inventing source data."""
+    missing: list[str] = [
+        "legal_name",
+        "jurisdiction_code",
+        "tax_registration_set",
+        "sealing_dates",
+        "lock_dates",
+    ]
+    if facts.currency_setting is None or not _CURRENCY.fullmatch(facts.currency_setting):
+        missing.append("functional_currency")
+    if not facts.fiscal_year_variant_setting:
+        missing.append("fiscal_calendar_variant")
+    if facts.account_count == 0:
+        missing.append("chart_of_accounts")
+    ownership_clear = facts.existing_company_count == 0 and facts.already_owned_account_count == 0
+    journal_scope_clear = facts.already_scoped_entry_count == 0
+    return {
+        "tenant_id": str(facts.tenant_id),
+        "tenant_slug": facts.slug,
+        # Display-only context; never used as legal identity.
+        "tenant_display_name": facts.tenant_name,
+        "provisional_company_legal_identity": None,
+        "source_values": {
+            "functional_currency": {
+                "value": facts.currency_setting,
+                "source": "platform.tenant_setting[currency]" if facts.currency_setting is not None else None,
+                "valid_format": bool(facts.currency_setting and _CURRENCY.fullmatch(facts.currency_setting)),
+            },
+            "fiscal_calendar_variant": {
+                "value": facts.fiscal_year_variant_setting,
+                "source": "platform.tenant_setting[fiscal_year_variant]"
+                if facts.fiscal_year_variant_setting is not None
+                else None,
+            },
+        },
+        "required_company_configuration_still_missing": missing,
+        "counts": {
+            "existing_company_units": facts.existing_company_count,
+            "companies_marked_confirmed": facts.confirmed_company_count,
+            "company_configuration_versions": facts.company_configuration_row_count,
+            "company_confirmation_records": facts.company_confirmation_row_count,
+            "companies_not_currently_posting_ready": facts.companies_not_posting_ready,
+            "accounts": facts.account_count,
+            "accounts_with_posted_or_draft_ledger_lines": facts.accounts_with_ledger_history,
+            "accounts_already_company_owned": facts.already_owned_account_count,
+            "journal_entries": facts.journal_entry_count,
+            "posted_entries": facts.posted_entry_count,
+            "journal_entries_already_company_scoped": facts.already_scoped_entry_count,
+            "journal_lines": facts.journal_line_count,
+            "fiscal_periods": facts.fiscal_period_count,
+            "ar_documents": facts.ar_document_count,
+            "ap_documents": facts.ap_document_count,
+            "company_scoped_ar_documents": facts.scoped_ar_document_count,
+            "company_scoped_ap_documents": facts.scoped_ap_document_count,
+            "scoped_ar_documents_missing_company_control": facts.scoped_ar_documents_missing_company_control,
+            "scoped_ap_documents_missing_company_control": facts.scoped_ap_documents_missing_company_control,
+            "scoped_documents_missing_effective_currency": facts.scoped_documents_missing_effective_currency,
+            "purchase_orders": facts.purchase_order_count,
+            "tenant_level_ar_ap_control_rows": facts.ar_control_row_count,
+            "tenant_level_controls_currently_on_company_owned_accounts": facts.ar_control_accounts_company_owned,
+            "company_level_control_rows": facts.company_control_row_count,
+            "companies_missing_effective_functional_currency": facts.companies_missing_effective_currency,
+            "companies_missing_customer_or_supplier_control": facts.companies_missing_customer_or_supplier_control,
+            "tenant_level_aging_configuration_rows": facts.aging_configuration_row_count,
+            "posted_entries_failing_balance_check": facts.posted_unbalanced_entry_count,
+        },
+        "first_wave_ownership_unassigned": ownership_clear and journal_scope_clear,
+        "account_backfill_needs_controlled_history_path": facts.accounts_with_ledger_history > 0,
+        "safe_to_auto_confirm": False,
+        "writes_performed": False,
+    }
+
+
+def _facts(conn: Any) -> list[TenantFacts]:
+    """Read tenant settings and ownership/history counts using one stable SQL snapshot."""
+    result = conn.execute(
+        text(
+            """
+            SELECT t.id AS tenant_id, t.slug, t.name AS tenant_name,
+                   currency.value #>> '{}' AS currency_setting,
+                   fiscal.value #>> '{}' AS fiscal_year_variant_setting,
+                   (SELECT count(*) FROM platform.organisation_unit u
+                     WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY') AS existing_company_count,
+                   (SELECT count(*) FROM platform.organisation_unit u
+                     WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY'
+                       AND u.company_confirmation = 'CONFIRMED') AS confirmed_company_count,
+                   (SELECT count(*) FROM platform.company_configuration c WHERE c.tenant_id = t.id)
+                       AS company_configuration_row_count,
+                   (SELECT count(*) FROM platform.company_confirmation c WHERE c.tenant_id = t.id)
+                       AS company_confirmation_row_count,
+                   (SELECT count(*) FROM platform.organisation_unit u
+                     WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY'
+                       AND NOT EXISTS (
+                           SELECT 1 FROM platform.company_configuration c
+                            WHERE c.tenant_id = u.tenant_id AND c.company_id = u.id
+                              AND c.recorded_to IS NULL AND c.effective_from <= CURRENT_DATE
+                              AND (c.effective_to IS NULL OR CURRENT_DATE < c.effective_to)
+                              AND EXISTS (
+                                  SELECT 1 FROM platform.company_confirmation cf
+                                   WHERE cf.tenant_id = c.tenant_id AND cf.company_id = c.company_id
+                                     AND cf.configuration_id = c.id
+                                     AND cf.account_set_fingerprint = md5(coalesce((
+                                         SELECT string_agg(a.id::text, ',' ORDER BY a.id)
+                                           FROM fin.account a
+                                          WHERE a.tenant_id = u.tenant_id AND a.company_id = u.id
+                                     ), ''))
+                              )
+                       )) AS companies_not_posting_ready,
+                   (SELECT count(*) FROM fin.account a WHERE a.tenant_id = t.id) AS account_count,
+                   (SELECT count(DISTINCT a.id) FROM fin.account a
+                      JOIN fin.journal_line l ON l.tenant_id = a.tenant_id AND l.account_id = a.id
+                     WHERE a.tenant_id = t.id) AS accounts_with_ledger_history,
+                   (SELECT count(*) FROM fin.account a
+                     WHERE a.tenant_id = t.id AND a.company_id IS NOT NULL) AS already_owned_account_count,
+                   (SELECT count(*) FROM fin.journal_entry e WHERE e.tenant_id = t.id) AS journal_entry_count,
+                   (SELECT count(*) FROM fin.journal_entry e
+                     WHERE e.tenant_id = t.id AND e.status = 'POSTED') AS posted_entry_count,
+                   (SELECT count(*) FROM fin.journal_entry e
+                     WHERE e.tenant_id = t.id AND e.company_id IS NOT NULL) AS already_scoped_entry_count,
+                   (SELECT count(*) FROM fin.journal_line l WHERE l.tenant_id = t.id) AS journal_line_count,
+                   (SELECT count(*) FROM fin.fiscal_period p WHERE p.tenant_id = t.id) AS fiscal_period_count,
+                   (SELECT count(*) FROM fin.ar_document d WHERE d.tenant_id = t.id) AS ar_document_count,
+                   (SELECT count(*) FROM fin.ap_document d WHERE d.tenant_id = t.id) AS ap_document_count,
+                   (SELECT count(*) FROM fin.ar_document d
+                     WHERE d.tenant_id = t.id AND d.company_id IS NOT NULL) AS scoped_ar_document_count,
+                   (SELECT count(*) FROM fin.ap_document d
+                     WHERE d.tenant_id = t.id AND d.company_id IS NOT NULL) AS scoped_ap_document_count,
+                   (SELECT count(*) FROM fin.ar_document d
+                     WHERE d.tenant_id = t.id AND d.company_id IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM fin.company_ar_control c
+                                        WHERE c.tenant_id = d.tenant_id AND c.company_id = d.company_id
+                                          AND c.party_type = 'CUSTOMER'
+                                          AND c.account_id = d.control_account_id))
+                       AS scoped_ar_documents_missing_company_control,
+                   (SELECT count(*) FROM fin.ap_document d
+                     WHERE d.tenant_id = t.id AND d.company_id IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM fin.company_ar_control c
+                                        WHERE c.tenant_id = d.tenant_id AND c.company_id = d.company_id
+                                          AND c.party_type = 'SUPPLIER'
+                                          AND c.account_id = d.control_account_id))
+                       AS scoped_ap_documents_missing_company_control,
+                   (SELECT count(*) FROM (
+                       SELECT d.id FROM fin.ar_document d
+                        WHERE d.tenant_id = t.id AND d.company_id IS NOT NULL
+                          AND NOT EXISTS (SELECT 1 FROM platform.company_configuration c
+                                           WHERE c.tenant_id = d.tenant_id AND c.company_id = d.company_id
+                                             AND c.recorded_to IS NULL AND c.functional_currency = d.currency
+                                             AND c.effective_from <= d.document_date
+                                             AND (c.effective_to IS NULL OR d.document_date < c.effective_to))
+                       UNION ALL
+                       SELECT d.id FROM fin.ap_document d
+                        WHERE d.tenant_id = t.id AND d.company_id IS NOT NULL
+                          AND NOT EXISTS (SELECT 1 FROM platform.company_configuration c
+                                           WHERE c.tenant_id = d.tenant_id AND c.company_id = d.company_id
+                                             AND c.recorded_to IS NULL AND c.functional_currency = d.currency
+                                             AND c.effective_from <= d.document_date
+                                             AND (c.effective_to IS NULL OR d.document_date < c.effective_to))
+                   ) scoped_without_currency) AS scoped_documents_missing_effective_currency,
+                   (SELECT count(*) FROM prc.purchase_order po WHERE po.tenant_id = t.id) AS purchase_order_count,
+                   (SELECT count(*) FROM fin.ar_control c WHERE c.tenant_id = t.id) AS ar_control_row_count,
+                   (SELECT count(*) FROM fin.ar_control c
+                      JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
+                     WHERE c.tenant_id = t.id AND a.company_id IS NOT NULL) AS ar_control_accounts_company_owned,
+                   (SELECT count(*) FROM fin.company_ar_control c WHERE c.tenant_id = t.id)
+                       AS company_control_row_count,
+                   (SELECT count(*) FROM platform.organisation_unit u
+                     WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY'
+                       AND NOT EXISTS (
+                           SELECT 1 FROM platform.company_configuration c
+                            WHERE c.tenant_id = u.tenant_id AND c.company_id = u.id
+                              AND c.recorded_to IS NULL AND c.functional_currency IS NOT NULL
+                              AND c.effective_from <= CURRENT_DATE
+                              AND (c.effective_to IS NULL OR CURRENT_DATE < c.effective_to)
+                       )) AS companies_missing_effective_currency,
+                   (SELECT count(*) FROM platform.organisation_unit u
+                     WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY'
+                       AND (NOT EXISTS (SELECT 1 FROM fin.company_ar_control c
+                                         WHERE c.tenant_id = u.tenant_id AND c.company_id = u.id
+                                           AND c.party_type = 'CUSTOMER')
+                         OR NOT EXISTS (SELECT 1 FROM fin.company_ar_control c
+                                         WHERE c.tenant_id = u.tenant_id AND c.company_id = u.id
+                                           AND c.party_type = 'SUPPLIER')))
+                       AS companies_missing_customer_or_supplier_control,
+                   (SELECT count(*) FROM fin.ar_aging ag WHERE ag.tenant_id = t.id) AS aging_configuration_row_count,
+                   (SELECT count(DISTINCT unbalanced.id) FROM (
+                       SELECT e.id
+                         FROM fin.journal_entry e
+                         JOIN fin.journal_line l ON l.tenant_id = e.tenant_id AND l.entry_id = e.id
+                        WHERE e.tenant_id = t.id AND e.status = 'POSTED'
+                        GROUP BY e.id
+                       HAVING sum(l.base_debit) <> sum(l.base_credit)
+                       UNION ALL
+                       SELECT e.id
+                         FROM fin.journal_entry e
+                         JOIN fin.journal_line l ON l.tenant_id = e.tenant_id AND l.entry_id = e.id
+                        WHERE e.tenant_id = t.id AND e.status = 'POSTED'
+                        GROUP BY e.id, l.currency
+                       HAVING sum(l.base_debit) <> sum(l.base_credit)
+                   ) unbalanced) AS posted_unbalanced_entry_count
+              FROM platform.tenant t
+              LEFT JOIN platform.tenant_setting currency
+                ON currency.tenant_id = t.id AND currency.key = 'currency'
+              LEFT JOIN platform.tenant_setting fiscal
+                ON fiscal.tenant_id = t.id AND fiscal.key = 'fiscal_year_variant'
+             ORDER BY t.slug, t.id
+            """
+        )
+    )
+    return [TenantFacts(**dict(row._mapping)) for row in result]
+
+
+def build_report(rows: list[TenantFacts]) -> dict[str, Any]:
+    return {
+        "report": "E48 legacy company ownership preflight",
+        "generated_at": datetime.datetime.now(datetime.UTC).isoformat(),
+        "schema_requirement": "0031 company_finance_configuration",
+        "read_only": True,
+        "tenant_count": len(rows),
+        "tenants": [_row_report(row) for row in rows],
+        "limitations": [
+            "Tenant name, slug, and region are not legal identity and are not copied into company legal fields.",
+            "Counts do not prove balance preservation; the reviewed migration must compare before/after ledger answers.",
+            "This report does not backfill AP/AR, procurement, fiscal periods, approvals, or GR/IR ownership.",
+            "Company control and currency counts are configuration-readiness indicators, not proof of posting or balance preservation.",
+            "Aging bucket edges remain tenant-level; control accounts and functional currency now support company scope.",
+            "Run against the production-equivalent database with the admin role and retain the output with migration evidence.",
+        ],
+    }
+
+
+def _engine() -> Engine:
+    from app.platform.config import get_settings
+
+    settings = get_settings()
+    return create_engine(str(settings.database_admin_url), poolclass=NullPool, future=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="optional JSON output path; stdout remains quiet")
+    args = parser.parse_args(argv)
+    engine = _engine()
+    try:
+        with engine.connect() as conn:
+            rows = _facts(conn)
+    finally:
+        engine.dispose()
+    payload = json.dumps(build_report(rows), indent=2, sort_keys=True) + "\n"
+    if args.out:
+        args.out.write_text(payload, encoding="utf-8")
+        print(f"Wrote read-only E48 preflight for {len(rows)} tenants to {args.out}")  # noqa: T201
+    else:
+        sys.stdout.write(payload)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

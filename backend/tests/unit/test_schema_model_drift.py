@@ -46,6 +46,7 @@ from app.finance.models import (
     StatementSection,
 )
 from app.platform.tenancy.models import Tenant, TenantSetting
+from app.platform.organisation.models import OrganisationUnit, OrganisationUnitVersion
 from app.procurement.models import (
     ControlAccount,
     GoodsReceipt,
@@ -136,6 +137,8 @@ def _sql_columns(schema: str, table: str) -> set[str]:
     [
         ("platform", Tenant),
         ("platform", TenantSetting),
+        ("platform", OrganisationUnit),
+        ("platform", OrganisationUnitVersion),
         ("platform", PermissionRecord),
         ("platform", Role),
         ("platform", RolePermission),

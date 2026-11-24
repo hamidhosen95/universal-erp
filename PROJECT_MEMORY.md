@@ -6,9 +6,9 @@
 | Field | Value |
 |---|---|
 | Last updated | **14 November 2026** |
-| Current phase | P1 remains in progress. E01–E47 are delivered; **D-116 is closed** by merged PR #54 (all four GitHub CI jobs pass). |
-| Next phase | E47 and D-116 are closed by merged PR #54. Its seven-repeat evidence and ADR-0056 rule are complete; all 30 p95 comparisons overlap, which does not establish equality. D-112 remains unresolved by this evidence; D-108 is provisional operating policy, not a proven latency ranking. Continue with owner decisions (D-93, ORG-01/D-62, numbering trade-off), D-66, D-73, D-94–D-105, remaining approval-kernel scope, and the 100M-line run. |
-| Branch | `arena/4d5526d6-universal-erp` (active; branched from `main` @ `85644ec8d11938ab6cd45e3a6af4a0465c7c316a`) |
+| Current phase | P1 remains in progress. E01–E47 are delivered; **D-116 is closed** by merged PR #54. Owner decisions authorize ORG-01 first, mandatory maker-checker for every GR/IR release, and document-type numbering. E48 has organisation-unit schema/API, exact-version human confirmation, company-owned accounts and a fail-closed scoped-journal gate. Migrations 0029/0030 add optional company scope; 0031 adds company AR/AP controls and effective company-currency enforcement. Scoped AR/AP documents resolve company settings by document date, propagate scope to generated journals, and retain tenant-level settings only for legacy unscoped documents. Python checks and SQL parsing pass; PostgreSQL migration/RLS/concurrency evidence remains absent. Provisional-company backfill and company scope for aging-bucket configuration, periods, procurement, GR/IR, approvals, other close consumers and broader ownership reconciliation remain pending; AR/AP reports and subledger close checks now reconcile company scopes separately, and close fails rather than skipping posted scoped documents without a matching control or effective currency; AP duplicate-reference uniqueness is company-specific for scoped bills while unscoped legacy uniqueness remains tenant-wide. |
+| Next phase | Continue E48 (ORG-01) under ADR-0057 and `docs/reviews/EPIC_E48_ORG01_PLAN.md`: run the read-only `backend/tools/company_scope_preflight.py` against a production-equivalent database after `0031` (it now reports company confirmation/posting-readiness alongside scoped-document control/currency gaps); validate company configuration/confirmation, scoped manual journal, company controls and currency rejection behavior on PostgreSQL; then design provisional-company backfill from observed counts/source values with controlled ledger-history handling and reconciliation. Extend company scope across aging, periods, GR/IR, procurement and approval consumers with preservation evidence. New company-scoped manual postings remain blocked until exact-version human confirmation; AR/AP documents additionally require the company's control declarations and effective currency. E49 (per-document-type company sequences, ADR-0059) and E50 (mandatory GR/IR approvals, ADR-0058) follow company scope. D-112 remains unresolved; D-108's capacity settings remain provisional policy. Other open work includes D-66's deployment probe, D-73, D-94–D-105, remaining approval-kernel scope and the 100M-line run. |
+| Branch | `arena/05cb834c-universal-erp` (active; branched from `main` @ `46c9369ef0fd50b1cebf6d797661c606ab8e8a0e`) |
 | Product version delivered | **no ERP business function yet** — the platform is real, the product is not |
 | Modules `PRODUCTION_READY` | **0 of 187** |
 | Master specification | v1.1, 14 Nov 2026 — **unmodified** |
@@ -396,6 +396,21 @@ Full text: `docs/reviews/PHASE0_GATE.md` §4, `docs/plan/RISKS.md` §4.
 
 ## 6. Next safe task
 
+**Next safe task: E48 — ORG-01 first** (`docs/reviews/EPIC_E48_ORG01_PLAN.md`, ADR-0057). The owner selected
+multi-company scope before more business data, mandatory maker-checker for every GR/IR write-off, restore and catch-up
+(ADR-0058), and separate document-type sequences (ADR-0059). These are recorded decisions, not implemented product
+behavior. The owner selected one explicitly provisional legacy company per tenant; copy only known tenant settings,
+preserve provenance, and block new scoped postings until a human confirms legal identity and required company
+configuration. E48 now has a pure confirmation-completeness predicate in `backend/app/platform/organisation/confirmation.py`
+with unit tests and a detailed repository schema/FK/RLS/trigger/consumer inventory in
+`docs/reviews/E48_ORG01_SCHEMA_INVENTORY.md`. The owner selected half-open intervals, human-authorized audited
+backdated corrections with prior values preserved, configuration-version-bound confirmation, and direct account
+ownership by company. Initial unit schema/API is in migration `0028` and `backend/app/platform/organisation/`; its
+bitemporal correction history is queryable by effective date and recorded time. Next: add persisted company configuration,
+confirmation/audit lifecycle and fail-closed posting gate; then bootstrap one provisional company per tenant and migrate
+finance consumers. No migration has been executed against PostgreSQL, no legacy backfill or finance company scope is
+implemented, and D-51/D-59/D-62 remain open. E49 numbering and E50 approvals follow E48.
+
 **E47 is delivered and D-116 is closed** (merged PR #54; `docs/reviews/EPIC_E47.md`, ADR-0056). The five-configuration capacity
 matrix now runs seven independent repeats per cell; each p50, p95, p99 and throughput median is accompanied by its
 observed min–max range, with all repeats preserved in `evidence/platform/capacity.txt`. The verdict report is
@@ -473,9 +488,11 @@ What follows, in the order the evidence argues for it:
    request removes one statement, one `set_config` and one commit per service call and buys 0.25–0.43 ms on a read —
    and a route that catches a failed write then answers 200 with the write gone. One transaction per **service call**
    stays (ADR-0046, D-119 closed as decided), and the budget is a test rather than a memory (D-120 closed).
-2. **The owner decisions, which nothing proceeds past**: **D-93**'s thresholds, **ORG-01**/E07-8 with **D-62** (there is
-   still no organisation model, so the approval policy, the matching declaration, the GR/IR account, the schedule and
-   the fleet remain tenant-wide), and the numbering trade-off ADR-0039 measured.
+2. **Owner decisions recorded 14 Nov 2026; implementations still gated in order:** ORG-01 is authorized first
+   (ADR-0057; the legacy-company mapping path is the immediate migration decision), D-93 is resolved as mandatory
+   distinct-human approval for every GR/IR release/catch-up amount (ADR-0058), and document-type numbering is selected
+   (ADR-0059). D-51/D-59/D-62 remain open until E48 company scope reaches their consumers. E49 numbering and E50
+   approvals must follow that company boundary.
 3. **The long tail on the record**: **D-113–D-115 are closed in E44** (unexpected grants, one tenant per `plan`, one
    transaction per backfill), **D-117 and D-118 in E43** (the in-process saturation gauge and the unchecked
    `--workers N` pool), **D-121 is closed in E46** (two API tests asserted the absence of a database; they now assert the route's answer,
@@ -610,6 +627,11 @@ evidence/phase0/                      ← actual test output
 
 | Date | Change | By |
 |---|---|---|
+| 14 Nov 2026 | E48.2 initial organisation-unit implementation: migration `0028` / SQL `113_organisation.sql`, tenant-scoped ORM, human-only permissions, create/as-of/history/revise API, overlap/parent/RLS/immutability triggers, and bitemporal correction planner retaining previously known values. The complete unit/API suite passed (790 tests); targeted temporal/schema/permission tests also passed. Strict mypy and Ruff passed. No live PostgreSQL migration or RLS test ran; persisted company configuration, confirmation/posting gate, provisional backfill and finance scope remain unimplemented. | CTO / architect agent |
+| 14 Nov 2026 | Owner clarified E48 schema directions: half-open `[effective_from, effective_to)` intervals; backdated correction only through a human-authorized, reasoned, audited workflow that preserves prior values; company owns accounts directly (no separate chart entity); confirmation binds to the exact company-configuration version and is invalidated by required-setting changes. ADR-0057, E48 plan, and inventory updated. The correction history is implemented in the initial unit schema/helper; concurrent database behavior still needs PostgreSQL validation. | CTO / architect agent |
+| 14 Nov 2026 | E48.1 repository inventory expanded at `docs/reviews/E48_ORG01_SCHEMA_INVENTORY.md` and linked from the E48 plan. It maps likely company-owned tables, current natural keys and bare-ID relationships, tenant RLS conventions, integrity triggers, and first-wave services; records tenant-level settings/period/GR/IR/approval facts and the absence of company-registration identity tables. No live database was available; this inventory is not a migration proof. | CTO / architect agent |
+| 14 Nov 2026 | E48 started: added the pure `CompanyConfiguration` confirmation-readiness predicate and focused unit tests. It distinguishes absent tax-registration/sealing/lock-date sets from explicitly empty sets and makes no claim to authorize or verify legal identity. Company configuration/confirmation, finance scope and legacy backfill remain unimplemented; D-51/D-59/D-62 and D-93 remain open. |
+| 14 Nov 2026 | Owner decisions recorded for E48–E50: prioritize ORG-01 before more business data; require maker-checker on every GR/IR write-off, restore and catch-up at every amount; adopt company/document-type number series rather than pooled gaps. ADR-0057–0059 record these as accepted directions. The owner also selected one provisional legacy company per tenant: copy only known tenant configuration, preserve provenance, and block new scoped postings until a human confirms legal identity and required settings. E48 plan (`docs/reviews/EPIC_E48_ORG01_PLAN.md`) defines FR-ORG-001/002 scope. No runtime behavior changed; D-51/D-59/D-62 and D-93 are not yet closed. |
 | 14 Nov 2026 | E47 delivered and D-116 closed by merged PR #54 (`8cb63176ecaf230f442e90080ff6288f58d9d4d7`); all four GitHub CI jobs pass. D-116 uses seven independent repeats for each of 15 capacity cells and reports p50/p95/p99/RPS medians with observed min–max ranges. `evidence/platform/capacity.txt` preserves repeat-level results; `capacity_interval.txt` finds 0 of 30 separated p95 comparisons. Overlap means inconclusive, not equal; the matrix is not an SLA or confidence interval. ADR-0056 governs; deployment guidance no longer claims the old E35 comparisons establish a latency ranking. D-112 remains unresolved; D-108 is provisional policy; ADR-0052's hard connection budget is unaffected. Ruff/format, strict mypy, unit/API tests, six focused interval tests, live-PostgreSQL integration tests, and all four PR CI jobs passed. Reproduce: `ERP_CAP_ENTRIES=300000 ERP_CAP_ROUNDS=2 ERP_CAP_REPEATS=7 ./tools/run_capacity_checks.sh` | CTO / architect agent |
 | 14 Nov 2026 | Phase 0 delivered: 13 ADRs, PRD/FRS/SRS, architecture, DB design, security, deployment, accounting engine, BD localisation, backlog, roadmap, budget, QA strategy, licence register, 187-module machine-readable catalogue + validator (27 tests passing) | CTO / architect agent |
 | 14 Nov 2026 | Catalogue defects found by the validator and fixed: 1 dependency cycle, 4 scheduling contradictions, 6 edition mismatches | CTO / architect agent |
