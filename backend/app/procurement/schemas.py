@@ -200,9 +200,37 @@ class UnmatchedBillLine(BaseModel):
     amount: Decimal
 
 
-class UnmatchedReport(BaseModel):
-    """The exceptions a controller actually opens: goods here with no bill, bills with no order."""
+class MatchingSet(BaseModel):
+    """Set the explicit company matching rule; company scope never inherits tenant settings."""
 
+    company_id: uuid.UUID
+    requires_matching: bool
+
+
+class MatchingRead(BaseModel):
+    company_id: uuid.UUID
+    requires_matching: bool
+    version: int
+    confirmed: bool
+
+
+class MatchingConfirm(BaseModel):
+    company_id: uuid.UUID
+    reason: str = Field(min_length=8, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _trim_confirmation_reason(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 8:
+            raise ValueError("reason must contain at least eight non-space characters")
+        return value
+
+
+class UnmatchedReport(BaseModel):
+    """The exceptions a controller actually opens in one selected scope."""
+
+    company_id: uuid.UUID | None = None
     received_not_billed: list[UnmatchedLine]
     billed_not_ordered: list[UnmatchedBillLine]
     matching_required: bool

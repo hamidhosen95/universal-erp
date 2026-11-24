@@ -264,8 +264,8 @@ def test_the_schema_arrives_after_the_tables_it_references() -> None:
 def test_the_service_translates_every_code_it_can_receive() -> None:
     """A refusal the database raises as text still reaches the client as a code."""
     markers = [marker for marker, _ in proc._DB_ERROR_CODES]
-    assert len(markers) == len(set(markers)) == 12
-    sql = _sql("96_procurement.sql")
+    assert len(markers) == len(set(markers)) == 15
+    sql = _sql("96_procurement.sql") + _sql("120_company_matching_scope.sql")
     for marker, code in proc._DB_ERROR_CODES:
         assert marker == str(code), f"{marker} does not match its code {code}"
         assert f"{marker}:" in sql, f"{marker} is not raised anywhere in the DDL"

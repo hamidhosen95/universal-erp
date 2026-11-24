@@ -19,6 +19,8 @@ from app.finance import ap, ar, reporting
 from app.finance import service as fin
 from app.platform.approval import service as approval
 from app.platform.approval.schemas import ActionKind, PolicySet, RequestCreate
+from app.procurement import service as procurement
+from app.procurement.schemas import MatchingConfirm, MatchingSet
 from app.finance.schemas import (
     AccountCreate,
     ApDocumentCreate,
@@ -637,3 +639,92 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
         actor=actor,
     )
     assert created.company_id == first["id"]
+
+
+def test_company_matching_setting_never_falls_back_to_tenant_policy(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    second = company_books["second"]
+    with admin_session() as session:
+        session.execute(
+            text(
+                "INSERT INTO platform.tenant_setting (tenant_id, key, value) "
+                "VALUES (:tenant, 'procurement.matching_required', 'true'::jsonb) "
+                "ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value"
+            ),
+            {"tenant": tenant},
+        )
+
+    with tenant_session(tenant, actor) as session:
+        assert procurement.matching_required(session, tenant) is True
+        with pytest.raises(AppError) as no_company_setting:
+            procurement.matching_required(session, tenant, company_id=first["id"])
+    assert no_company_setting.value.code == ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE
+
+    first_policy = procurement.set_matching_setting(
+        tenant,
+        MatchingSet(company_id=first["id"], requires_matching=True),
+        actor=actor,
+    )
+    second_policy = procurement.set_matching_setting(
+        tenant,
+        MatchingSet(company_id=second["id"], requires_matching=False),
+        actor=actor,
+    )
+    with pytest.raises(AppError) as unconfirmed:
+        with tenant_session(tenant, actor) as session:
+            procurement.matching_required(session, tenant, company_id=first["id"])
+    assert unconfirmed.value.code == ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE
+
+    confirmed_first = procurement.confirm_matching_setting(
+        tenant,
+        MatchingConfirm(company_id=first["id"], reason="Verified first company procurement requirements"),
+        actor=actor,
+    )
+    confirmed_second = procurement.confirm_matching_setting(
+        tenant,
+        MatchingConfirm(company_id=second["id"], reason="Verified second company procurement requirements"),
+        actor=actor,
+    )
+    assert first_policy.confirmed is False and confirmed_first.confirmed is True
+    assert second_policy.confirmed is False and confirmed_second.confirmed is True
+    with tenant_session(tenant, actor) as session:
+        assert procurement.matching_required(session, tenant, company_id=first["id"]) is True
+        assert procurement.matching_required(session, tenant, company_id=second["id"]) is False
+        assert procurement.matching_required(session, tenant) is True
+
+    procurement.set_matching_setting(
+        tenant,
+        MatchingSet(company_id=first["id"], requires_matching=False),
+        actor=actor,
+    )
+    with pytest.raises(AppError) as stale_confirmation:
+        with tenant_session(tenant, actor) as session:
+            procurement.matching_required(session, tenant, company_id=first["id"])
+    assert stale_confirmation.value.code == ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE
+
+
+def test_company_matching_database_rejects_non_company_scope(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    today = company_books["today"]
+    business_unit, _ = organisation.create_unit(
+        tenant,
+        UnitCreate(
+            unit_type="BUSINESS_UNIT",
+            code="BU-MATCH",
+            name="Not a company",
+            parent_unit_id=first["id"],
+            effective_from=today,
+        ),
+        actor=actor,
+    )
+    with pytest.raises(AppError) as invalid_owner:
+        procurement.set_matching_setting(
+            tenant,
+            MatchingSet(company_id=business_unit.id, requires_matching=True),
+            actor=actor,
+        )
+    assert invalid_owner.value.code == ErrorCode.ORG_PARENT_INVALID

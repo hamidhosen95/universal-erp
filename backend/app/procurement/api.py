@@ -29,6 +29,9 @@ from app.procurement.schemas import (
     GrirRestoreCreate,
     GrirWriteOffCreate,
     GrirWriteOffRead,
+    MatchingConfirm,
+    MatchingRead,
+    MatchingSet,
     GrirOpenRead,
     GrirReconciliationRead,
     GrirSettingsRead,
@@ -217,13 +220,15 @@ def record_receipt(
 @router.get(
     "/procurement/receipts/unmatched",
     response_model=UnmatchedReport,
+    response_model_exclude_none=True,
     summary="Exceptions: goods here with no bill, and posted bills that name no order",
 )
 def unmatched(
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> UnmatchedReport:
     assert principal.tenant_id is not None
-    return service.unmatched(principal.tenant_id)
+    return service.unmatched(principal.tenant_id, company_id=company_id)
 
 
 # ------------------------------------------------------------------ the match
@@ -240,6 +245,52 @@ def match_line(
 ) -> MatchRead:
     assert principal.tenant_id is not None
     return service.match_line(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+# --------------------------------------------------------- matching settings
+@router.get(
+    "/procurement/matching",
+    response_model=MatchingRead,
+    summary="Read the explicit company matching requirement",
+)
+def get_matching(
+    company_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_READ))],
+) -> MatchingRead:
+    assert principal.tenant_id is not None
+    return service.get_matching_setting(principal.tenant_id, company_id)
+
+
+@router.put(
+    "/procurement/matching",
+    response_model=MatchingRead,
+    summary="Set the company matching requirement (human-only; no tenant fallback)",
+)
+def set_matching(
+    cmd: MatchingSet,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_MANAGE))],
+) -> MatchingRead:
+    assert principal.tenant_id is not None
+    return service.set_matching_setting(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.post(
+    "/procurement/matching/confirm",
+    response_model=MatchingRead,
+    summary="Confirm the exact company matching-policy version (human-only)",
+)
+def confirm_matching(
+    cmd: MatchingConfirm,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_MANAGE))],
+) -> MatchingRead:
+    assert principal.tenant_id is not None
+    return service.confirm_matching_setting(
         principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
     )
 

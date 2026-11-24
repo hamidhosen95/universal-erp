@@ -38,11 +38,16 @@ from app.procurement import grir
 from app.procurement.models import (
     GoodsReceipt,
     GoodsReceiptLine,
+    CompanyMatching,
+    CompanyMatchingConfirmation,
     InvoiceMatch,
     PurchaseOrder,
     PurchaseOrderLine,
 )
 from app.procurement.schemas import (
+    MatchingConfirm,
+    MatchingRead,
+    MatchingSet,
     MatchCreate,
     MatchRead,
     OrderClose,
@@ -78,6 +83,9 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("PROC-MATCH-INVALID", ErrorCode.PROC_MATCH_INVALID),
     ("PROC-UNMATCHED-BILL", ErrorCode.PROC_UNMATCHED_BILL),
     ("PROC-PERIOD-CLOSED", ErrorCode.PROC_PERIOD_CLOSED),
+    ("ORG-COMPANY-CONFIG-INCOMPLETE", ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE),
+    ("ORG-PARENT-INVALID", ErrorCode.ORG_PARENT_INVALID),
+    ("ORG-ACCOUNT-COMPANY-CONFLICT", ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT),
 )
 
 #: The two unique constraints a client can reach without a guard function in front of them. The
@@ -121,10 +129,137 @@ def _functional_currency(session: Session, tenant_id: uuid.UUID) -> str | None:
     return str(value).upper() if value else None
 
 
-def matching_required(session: Session, tenant_id: uuid.UUID) -> bool:
-    """The tenant's own declaration, defaulting to "no" — no control limit ships in code."""
-    value = session.execute(text("SELECT prc.matching_required(:t)"), {"t": str(tenant_id)}).scalar()
+def matching_required(
+    session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
+) -> bool:
+    """Resolve the exact matching scope; a company without its own declaration fails closed."""
+    try:
+        value = session.execute(
+            text("SELECT prc.matching_required(:tenant, :company)"),
+            {"tenant": str(tenant_id), "company": str(company_id) if company_id else None},
+        ).scalar()
+    except DBAPIError as exc:
+        raise _translate(exc) from exc
     return bool(value)
+
+
+def _matching_setting_read(
+    session: Session, tenant_id: uuid.UUID, company_id: uuid.UUID
+) -> MatchingRead:
+    row = session.get(CompanyMatching, (tenant_id, company_id))
+    if row is None:
+        raise AppError(
+            ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+            "company procurement matching has not been explicitly configured",
+        )
+    session.refresh(row)
+    confirmed = (
+        session.scalar(
+            select(CompanyMatchingConfirmation.version).where(
+                CompanyMatchingConfirmation.tenant_id == tenant_id,
+                CompanyMatchingConfirmation.company_id == company_id,
+                CompanyMatchingConfirmation.version == row.version,
+            )
+        )
+        is not None
+    )
+    return MatchingRead(
+        company_id=company_id,
+        requires_matching=row.requires_matching,
+        version=row.version,
+        confirmed=confirmed,
+    )
+
+
+def get_matching_setting(tenant_id: uuid.UUID, company_id: uuid.UUID) -> MatchingRead:
+    with tenant_session(tenant_id) as session:
+        return _matching_setting_read(session, tenant_id, company_id)
+
+
+def set_matching_setting(
+    tenant_id: uuid.UUID,
+    cmd: MatchingSet,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> MatchingRead:
+    with tenant_session(tenant_id, actor) as session:
+        row = session.get(CompanyMatching, (tenant_id, cmd.company_id))
+        if row is None:
+            row = CompanyMatching(
+                tenant_id=tenant_id,
+                company_id=cmd.company_id,
+                requires_matching=cmd.requires_matching,
+                created_by=actor.user_id,
+            )
+            session.add(row)
+        else:
+            if row.requires_matching != cmd.requires_matching:
+                row.requires_matching = cmd.requires_matching
+                row.updated_by = actor.user_id
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.matching.set",
+            entity_type="prc.company_matching",
+            entity_id=cmd.company_id,
+            correlation_id=correlation_id,
+            detail={"company_id": str(cmd.company_id), "requires_matching": cmd.requires_matching},
+        )
+        return _matching_setting_read(session, tenant_id, cmd.company_id)
+
+
+def confirm_matching_setting(
+    tenant_id: uuid.UUID,
+    cmd: MatchingConfirm,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> MatchingRead:
+    with tenant_session(tenant_id, actor) as session:
+        row = session.get(CompanyMatching, (tenant_id, cmd.company_id))
+        if row is None:
+            raise AppError(
+                ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+                "set the company matching policy before confirming it",
+            )
+        already_confirmed = session.get(
+            CompanyMatchingConfirmation, (tenant_id, cmd.company_id, row.version)
+        )
+        if already_confirmed is not None:
+            return _matching_setting_read(session, tenant_id, cmd.company_id)
+        confirmation = CompanyMatchingConfirmation(
+            tenant_id=tenant_id,
+            company_id=cmd.company_id,
+            version=row.version,
+            confirmed_by=actor.user_id,
+            reason=cmd.reason.strip(),
+        )
+        session.add(confirmation)
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.matching.confirm",
+            entity_type="prc.company_matching_confirmation",
+            entity_id=cmd.company_id,
+            correlation_id=correlation_id,
+            detail={
+                "company_id": str(cmd.company_id),
+                "version": row.version,
+                "reason": cmd.reason.strip(),
+            },
+        )
+        return _matching_setting_read(session, tenant_id, cmd.company_id)
 
 
 def assert_bill_postable(session: Session, tenant_id: uuid.UUID, document_id: uuid.UUID) -> None:
@@ -134,7 +269,12 @@ def assert_bill_postable(session: Session, tenant_id: uuid.UUID, document_id: uu
     lines rather than a constraint. The trigger `prc.assert_bill_matched()` still runs and is still
     the authority — this check is the readable half of the same rule, never a replacement for it.
     """
-    if not matching_required(session, tenant_id):
+    company_id = session.scalar(
+        select(ApDocument.company_id).where(
+            ApDocument.tenant_id == tenant_id, ApDocument.id == document_id
+        )
+    )
+    if not matching_required(session, tenant_id, company_id=company_id):
         return
     unmatched = session.execute(
         text(
@@ -797,33 +937,42 @@ def match_line(
         )
 
 
-def unmatched(tenant_id: uuid.UUID) -> UnmatchedReport:
-    """Goods here with no bill, and bills that name no order — the two exceptions worth a screen."""
+def unmatched(
+    tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
+) -> UnmatchedReport:
+    """Return exact-scope AP exceptions; hide tenant-owned receipt data from company reports."""
     with tenant_session(tenant_id) as session:
-        received_not_billed = [
-            UnmatchedLine(
-                order_no=row.order_no,
-                order_line_no=row.line_no,
-                description=row.description,
-                quantity=row.outstanding,
-            )
-            for row in session.execute(
-                select(
-                    PurchaseOrder.order_no,
-                    PurchaseOrderLine.line_no,
-                    PurchaseOrderLine.description,
-                    (PurchaseOrderLine.received_quantity - PurchaseOrderLine.billed_quantity).label(
-                        "outstanding"
-                    ),
+        # POs and receipts are still tenant-owned. Never leak them into a company-specific
+        # report; that consumer stays empty until procurement ownership is implemented together.
+        received_not_billed = (
+            []
+            if company_id is not None
+            else [
+                UnmatchedLine(
+                    order_no=row.order_no,
+                    order_line_no=row.line_no,
+                    description=row.description,
+                    quantity=row.outstanding,
                 )
-                .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
-                .where(
-                    PurchaseOrderLine.tenant_id == tenant_id,
-                    PurchaseOrderLine.received_quantity > PurchaseOrderLine.billed_quantity,
+                for row in session.execute(
+                    select(
+                        PurchaseOrder.order_no,
+                        PurchaseOrderLine.line_no,
+                        PurchaseOrderLine.description,
+                        (
+                            PurchaseOrderLine.received_quantity
+                            - PurchaseOrderLine.billed_quantity
+                        ).label("outstanding"),
+                    )
+                    .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
+                    .where(
+                        PurchaseOrderLine.tenant_id == tenant_id,
+                        PurchaseOrderLine.received_quantity > PurchaseOrderLine.billed_quantity,
+                    )
+                    .order_by(PurchaseOrder.order_no, PurchaseOrderLine.line_no)
                 )
-                .order_by(PurchaseOrder.order_no, PurchaseOrderLine.line_no)
-            )
-        ]
+            ]
+        )
         billed_not_ordered = [
             UnmatchedBillLine(
                 document_no=row.document_no,
@@ -843,6 +992,7 @@ def unmatched(tenant_id: uuid.UUID) -> UnmatchedReport:
                 .join(ApLine, ApLine.document_id == ApDocument.id)
                 .where(
                     ApDocument.tenant_id == tenant_id,
+                    ApDocument.company_id.is_not_distinct_from(company_id),
                     ApDocument.status == "POSTED",
                     ~select(InvoiceMatch.id).where(InvoiceMatch.document_line_id == ApLine.id).exists(),
                 )
@@ -850,7 +1000,8 @@ def unmatched(tenant_id: uuid.UUID) -> UnmatchedReport:
             )
         ]
         return UnmatchedReport(
+            company_id=company_id,
             received_not_billed=received_not_billed,
             billed_not_ordered=billed_not_ordered,
-            matching_required=matching_required(session, tenant_id),
+            matching_required=matching_required(session, tenant_id, company_id=company_id),
         )

@@ -130,6 +130,9 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/receipts", "POST"),
         ("/api/v1/procurement/receipts/unmatched", "GET"),
         ("/api/v1/procurement/matches", "POST"),
+        ("/api/v1/procurement/matching", "GET"),
+        ("/api/v1/procurement/matching", "PUT"),
+        ("/api/v1/procurement/matching/confirm", "POST"),
         # E09 — the GR/IR accrual
         ("/api/v1/procurement/gr-ir", "GET"),
         ("/api/v1/procurement/gr-ir", "PUT"),
@@ -145,7 +148,7 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir/catch-ups", "GET"),
         ("/api/v1/procurement/gr-ir/catch-ups", "POST"),
     }
-    assert len(operations) == 22
+    assert len(operations) == 25
 
 
 def test_every_route_declares_a_permission_and_a_tag() -> None:

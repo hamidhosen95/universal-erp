@@ -185,6 +185,40 @@ class ControlAccount(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
 
 
+class CompanyMatching(Base):
+    """Explicit procurement matching policy for one company (no tenant-setting fallback)."""
+
+    __tablename__ = "company_matching"
+    __table_args__ = {"schema": "prc"}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    requires_matching: Mapped[bool] = mapped_column()
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=FetchedValue()
+    )
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
+
+
+class CompanyMatchingConfirmation(Base):
+    """Human confirmation bound to one exact company matching-policy version."""
+
+    __tablename__ = "company_matching_confirmation"
+    __table_args__ = {"schema": "prc"}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, primary_key=True)
+    confirmed_at: Mapped[datetime.datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=FetchedValue()
+    )
+    confirmed_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    reason: Mapped[str] = mapped_column(String)
+
+
 class GrIrWriteOff(Base):
     """A released accrual (epic E24, defect D-60): the receipt that will never be invoiced.
 

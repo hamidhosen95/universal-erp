@@ -128,16 +128,22 @@ require an exact company period; a tenant legacy period is not an implicit fallb
 and are not backfilled. Company-period close, checklist, and result-transfer paths deliberately fail closed because the
 close checklist, GR/IR, mappings and other close consumers are still tenant-scoped. GR/IR and procurement remain
 incomplete; approval company scope currently covers company-owned AP documents and journals only, while company PO and
-period-close approval paths remain blocked. No provisional companies or ownership backfill have been applied. CI run
-`45354787850` applied `upgrade head` through `0032` and passed PostgreSQL 16 integration; migrations `0033` and `0034`
-and their new PostgreSQL proofs have not yet run in CI. Production-equivalent preflight, ownership reconciliation, and
-company-specific concurrency/RLS proofs remain outstanding.
+period-close approval paths remain blocked. Migration `0035` adds an explicit company procurement-matching setting
+under tenant RLS. Company AP bills resolve only their own setting; a missing setting fails closed even when a legacy
+tenant rule exists. Company bills cannot match against tenant-owned POs, and company unmatched reports do not expose
+tenant-owned receipt lines; company AP exceptions are filtered by their exact scope. Company matching APIs and
+PostgreSQL proofs are added, but company-scoped migration proofs through `0035` still await PostgreSQL CI. Company
+purchase-order ownership and GR/IR receipt/accrual scope remain unfinished; PO matching and receiving stay blocked until
+those consumers move together. No provisional companies or ownership backfill have been
+applied. CI run `45354787850` applied `upgrade head` through `0032` and passed PostgreSQL 16 integration. Production-
+equivalent preflight, ownership reconciliation, and company-specific concurrency/RLS proofs remain outstanding.
 
 1. Add company scope to the remaining finance headers and company-owned setup rows; retain database-enforced tenant and
    company consistency rather than accepting arbitrary caller values.
 2. Complete fiscal-calendar variant validation and company-scoped close steps; scope procurement orders, GR/IR
-   declarations, matching settings and the remaining approval actions (purchase order and period close) while retaining
-   tenant RLS. Approval policy lookup for company-owned AP documents and journals is implemented in migration `0034`.
+   declarations and company order-to-bill matching, then finish the approval actions (purchase order and period close)
+   while retaining tenant RLS. AP-document matching policy lookup and company AP/journal approval lookup are implemented
+   in migrations `0035` and `0034`, respectively.
 3. Backfill existing rows only under the approved mapping; prove every migrated row has exactly one in-tenant company,
    balances and projections remain identical, and no posted history or document number changes.
 4. Keep a migration report with per-tenant counts, unresolved values and a failure mode that rolls back atomically.
