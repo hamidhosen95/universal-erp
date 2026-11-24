@@ -146,9 +146,11 @@ only the exact company declaration, checks company-owned line accounts, and uses
 period and effective functional currency; this does not enable receipt posting. Migration `0041` also blocks company
 write-off, restore, and catch-up writes in service and SQL. Migration `0042` adds parent-checked company ownership
 and company-aware read helpers to release/catch-up records without backfilling old rows; approval-backed company writes
-remain disabled under ADR-0058. Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI; `0037`–`0042`,
-the company report slice, and the accrual/release probes require PostgreSQL CI verification. Period-close approval and company
-close paths remain blocked. No provisional companies or
+remain disabled under ADR-0058. Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI. CI run `45430284232` applied migrations through
+`0042` on PostgreSQL 16 and passed static analysis, unit/API tests, the database-free PostgreSQL suite, isolation/AI-authority
+checks, and the full integration suite, including the company GR/IR scope, accrual and release-gate probes. This verifies the
+current fail-closed implementation, not production data, production-equivalent preflight, company-specific concurrency, or
+company receipt posting (which remains blocked). Period-close approval and company close paths remain blocked. No provisional companies or
 ownership backfill have been applied. Production-equivalent preflight, ownership reconciliation, and company-specific
 concurrency/RLS proofs remain outstanding.
 
@@ -167,6 +169,10 @@ concurrency/RLS proofs remain outstanding.
 ### E48.4 — Consumer proofs and defect closure
 
 - Re-run finance contracts, RLS and negative controls on PostgreSQL; add cross-company and cross-tenant probes.
+- Add a company-keyed ledger projection and company-selectable statements. The current `fin.account_rollup` and
+  statement queries are tenant-keyed, so they cannot isolate company reports; a GR/IR-specific direct ledger scan is
+  not a substitute for reporting across finance consumers. Preserve existing unscoped answers and prove projection
+  rebuild parity before switching report readers.
 - Prove a tenant with two companies can use distinct chart/calendar/currency/GR/IR/matching/approval settings and
   cannot read or mutate the other company's records through a scoped API.
 - Close D-51, D-59 and D-62 individually only after their respective consumers, historical data and evidence are
