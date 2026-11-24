@@ -47,7 +47,7 @@ from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
 from app.platform.ids import uuid7
-from app.procurement.models import ControlAccount
+from app.procurement.models import CompanyControlAccount, ControlAccount
 
 ZERO = Decimal("0")
 #: The widest difference between a ledger balance and the valued schedule that still counts as
@@ -72,6 +72,8 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("PROC-GRIR-WRITE-OFF-INVALID", ErrorCode.PROC_GRIR_WRITE_OFF_INVALID),
     ("PROC-GRIR-NOT-DECLARED", ErrorCode.PROC_GRIR_NOT_DECLARED),
     ("PROC-GRIR-ACCOUNT-INVALID", ErrorCode.PROC_GRIR_ACCOUNT_INVALID),
+    ("ORG-ACCOUNT-COMPANY-CONFLICT", ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT),
+    ("ORG-COMPANY-CONFIG-INVALID", ErrorCode.ORG_COMPANY_CONFIG_INVALID),
     ("PROC-GRIR-LEG-INVALID", ErrorCode.PROC_GRIR_LEG_INVALID),
 )
 
@@ -126,6 +128,119 @@ def _settings_in_session(session: Session, tenant_id: uuid.UUID) -> GrirSettings
         declared_at=row.declared_at,
         declared_by=row.declared_by,
     )
+
+
+def read_company_settings(tenant_id: uuid.UUID, company_id: uuid.UUID) -> GrirSettings:
+    """Read one company's explicit declaration; never fall back to the tenant legacy row."""
+    with tenant_session(tenant_id) as session:
+        _assert_company_scope(session, tenant_id, company_id)
+        return _company_settings_in_session(session, tenant_id, company_id)
+
+
+def _assert_company_scope(session: Session, tenant_id: uuid.UUID, company_id: uuid.UUID) -> None:
+    unit_type = session.execute(
+        text("SELECT unit_type FROM platform.organisation_unit WHERE tenant_id = :t AND id = :c"),
+        {"t": str(tenant_id), "c": str(company_id)},
+    ).scalar_one_or_none()
+    if unit_type is None:
+        raise AppError(ErrorCode.ORG_COMPANY_CONFIG_UNKNOWN, "company was not found in this tenant")
+    if unit_type != "COMPANY":
+        raise AppError(ErrorCode.ORG_COMPANY_CONFIG_INVALID, "GR/IR scope must name a company")
+
+
+def _company_settings_in_session(
+    session: Session, tenant_id: uuid.UUID, company_id: uuid.UUID
+) -> GrirSettings:
+    row = session.get(CompanyControlAccount, (tenant_id, company_id, GR_IR_KIND))
+    if row is None:
+        return UNDECLARED
+    account = session.get(Account, row.account_id)
+    return GrirSettings(
+        declared=True,
+        account_id=row.account_id,
+        account_code=account.code if account else None,
+        account_name=account.name if account else None,
+        declared_at=row.declared_at,
+        declared_by=row.declared_by,
+    )
+
+
+def declare_company(
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    *,
+    account_code: str | None,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> GrirSettings:
+    """Declare, re-point, or withdraw company GR/IR setup without touching tenant settings.
+
+    This is configuration groundwork only. The receipt path remains blocked until accounting,
+    release, and reconciliation consumers all understand company scope.
+    """
+    with tenant_session(tenant_id, actor) as session:
+        _assert_company_scope(session, tenant_id, company_id)
+        existing = session.get(CompanyControlAccount, (tenant_id, company_id, GR_IR_KIND))
+        if account_code is None:
+            if existing is None:
+                raise AppError(
+                    ErrorCode.PROC_GRIR_NOT_DECLARED,
+                    "this company has declared no GR/IR account to withdraw",
+                )
+            session.delete(existing)
+            action = "procurement.company_gr_ir.withdraw"
+            entity_id = None
+            account_id = existing.account_id
+        else:
+            account = session.scalar(
+                select(Account).where(
+                    Account.tenant_id == tenant_id,
+                    Account.company_id == company_id,
+                    Account.code == account_code,
+                )
+            )
+            if account is None:
+                raise AppError(
+                    ErrorCode.FIN_ACCOUNT_UNKNOWN,
+                    f"account {account_code} does not exist in this company",
+                )
+            account_id = account.id
+            if existing is None:
+                existing = CompanyControlAccount(
+                    tenant_id=tenant_id,
+                    company_id=company_id,
+                    kind=GR_IR_KIND,
+                    account_id=account.id,
+                    declared_at=datetime.datetime.now(datetime.UTC),
+                    declared_by=actor.user_id,
+                )
+                session.add(existing)
+                action = "procurement.company_gr_ir.declare"
+            else:
+                existing.account_id = account.id
+                existing.declared_at = datetime.datetime.now(datetime.UTC)
+                existing.declared_by = actor.user_id
+                action = "procurement.company_gr_ir.repoint"
+            entity_id = None
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action=action,
+            entity_type="prc.company_control_account",
+            entity_id=entity_id,
+            correlation_id=correlation_id,
+            detail={
+                "company_id": str(company_id),
+                "kind": GR_IR_KIND,
+                "account_id": str(account_id),
+            },
+        )
+        return _company_settings_in_session(session, tenant_id, company_id)
 
 
 def declare(

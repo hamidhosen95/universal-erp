@@ -24,7 +24,7 @@ from fastapi.testclient import TestClient
 from app.platform.identity.permissions import Permission
 from app.main import create_app
 from app.platform.errors import AppError, ErrorCode
-from app.procurement import service as proc
+from app.procurement import grir, service as proc
 from app.procurement.schemas import (
     MatchRead,
     OrderLineRead,
@@ -136,6 +136,8 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         # E09 — the GR/IR accrual
         ("/api/v1/procurement/gr-ir", "GET"),
         ("/api/v1/procurement/gr-ir", "PUT"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir", "GET"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir", "PUT"),
         ("/api/v1/procurement/gr-ir/open", "GET"),
         ("/api/v1/procurement/gr-ir/reconciliation", "GET"),
         # E24 — releasing an accrual that will never be invoiced (D-60)
@@ -148,7 +150,7 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir/catch-ups", "GET"),
         ("/api/v1/procurement/gr-ir/catch-ups", "POST"),
     }
-    assert len(operations) == 25
+    assert len(operations) == 27
 
 
 def test_every_route_declares_a_permission_and_a_tag() -> None:
@@ -421,6 +423,37 @@ def test_an_unknown_status_filter_is_a_422(api: TestClient, monkeypatch) -> None
     monkeypatch.setattr(proc, "list_orders", lambda *a, **k: [_order_read(status="APPROVED")])
     assert api.get("/api/v1/procurement/orders", params={"status": "PAID"}).status_code == 422
     assert api.get("/api/v1/procurement/orders", params={"status": "APPROVED"}).status_code == 200
+
+
+def test_company_grir_setup_is_never_reported_as_receipt_enabled(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    company_id = uuid.uuid4()
+    snapshot = grir.GrirSettings(
+        declared=True,
+        account_id=uuid.uuid4(),
+        account_code="2300",
+        account_name="Goods received not invoiced",
+        declared_at=datetime.datetime(2026, 11, 14, tzinfo=datetime.UTC),
+        declared_by=USER,
+    )
+    monkeypatch.setattr(grir, "read_company_settings", lambda tenant_id, requested_company: snapshot)
+    monkeypatch.setattr(grir, "declare_company", lambda *a, **k: snapshot)
+
+    read = api.get(f"/api/v1/procurement/companies/{company_id}/gr-ir")
+    assert read.status_code == 200
+    assert read.json()["company_id"] == str(company_id)
+    assert read.json()["declared"] is True
+    assert read.json()["receipts_enabled"] is False
+
+    changed = api.put(f"/api/v1/procurement/companies/{company_id}/gr-ir", json={"account_code": "2300"})
+    assert changed.status_code == 200
+    assert changed.json()["receipts_enabled"] is False
+
+
+def test_company_grir_write_requires_settings_manage(api: TestClient, as_principal) -> None:  # type: ignore[no-untyped-def]
+    as_principal(principal(tenant_id=TENANT, permissions={Permission.SETTINGS_READ}))
+    response = api.put(f"/api/v1/procurement/companies/{uuid.uuid4()}/gr-ir", json={"account_code": "2300"})
+    assert response.status_code == 403
+    assert response.json()["code"] == ErrorCode.AUTH_FORBIDDEN.value
 
 
 def test_cancelling_and_closing_answer_with_the_order(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]

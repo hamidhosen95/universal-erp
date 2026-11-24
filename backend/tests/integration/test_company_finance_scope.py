@@ -46,6 +46,7 @@ from app.platform.identity.principal import Principal
 from app.platform.identity.service import bootstrap_owner
 from app.platform.organisation import company_service, service as organisation
 from app.platform.organisation.schemas import CompanyConfigurationWrite, UnitCreate
+from app.procurement import grir
 
 pytestmark = pytest.mark.integration
 
@@ -876,3 +877,50 @@ def test_company_purchase_order_scope_approves_but_receipt_stays_blocked_until_g
                 },
             )
     assert "PROC-RECEIPT-INVALID" in str(blocked_database_receipt.value)
+
+
+def test_company_grir_control_is_explicit_company_owned_and_does_not_enable_receipts(
+    company_books,
+) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    second = company_books["second"]
+
+    account = fin.create_account(
+        tenant,
+        AccountCreate(code="80109", name="Company GR/IR", account_type="LIABILITY"),
+        actor=actor,
+    )
+    company_service.assign_company_accounts(tenant, first["id"], [account.id], actor=actor)
+    declared = grir.declare_company(tenant, first["id"], account_code=account.code, actor=actor)
+    assert declared.declared is True
+    assert declared.account_code == account.code
+    assert grir.read_company_settings(tenant, first["id"]).account_id == account.id
+    assert grir.read_company_settings(tenant, second["id"]).declared is False
+    assert grir.read_settings(tenant).declared is False
+
+    with pytest.raises(AppError) as wrong_company_account:
+        grir.declare_company(tenant, first["id"], account_code=str(second["ap_control"]), actor=actor)
+    assert wrong_company_account.value.code == ErrorCode.FIN_ACCOUNT_UNKNOWN
+
+    with pytest.raises(DBAPIError) as direct_cross_company_insert:
+        with tenant_session(tenant, actor) as session:
+            session.execute(
+                text(
+                    "INSERT INTO prc.company_control_account "
+                    "(tenant_id, company_id, kind, account_id, declared_by) "
+                    "SELECT :tenant, :company, 'GR_IR', a.id, :actor "
+                    "FROM fin.account a WHERE a.tenant_id = :tenant AND a.code = :account_code"
+                ),
+                {
+                    "tenant": tenant,
+                    "company": first["id"],
+                    "actor": actor.user_id,
+                    "account_code": second["ap_control"],
+                },
+            )
+    assert "ORG-ACCOUNT-COMPANY-CONFLICT" in str(direct_cross_company_insert.value)
+
+    withdrawn = grir.declare_company(tenant, first["id"], account_code=None, actor=actor)
+    assert withdrawn.declared is False

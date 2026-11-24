@@ -186,6 +186,22 @@ class ControlAccount(Base):
     version: Mapped[int] = mapped_column(Integer, server_default=FetchedValue())
 
 
+class CompanyControlAccount(Base):
+    """Explicit company-owned GR/IR declaration; not yet used to enable company receipts."""
+
+    __tablename__ = "company_control_account"
+    __table_args__ = {"schema": "prc"}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    kind: Mapped[str] = mapped_column(String, primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.account.id"))
+    declared_at: Mapped[datetime.datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=FetchedValue()
+    )
+    declared_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
 class CompanyMatching(Base):
     """Explicit procurement matching policy for one company (no tenant-setting fallback)."""
 

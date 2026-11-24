@@ -20,6 +20,8 @@ from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
 from app.procurement import grir, service
 from app.procurement.schemas import (
+    CompanyGrirDeclareIn,
+    CompanyGrirSettingsRead,
     GrirCatchUpCreate,
     GrirCatchUpEntryRead,
     GrirCatchUpRead,
@@ -357,6 +359,58 @@ def declare_gr_ir(
         correlation_id=correlation_of(request),
     )
     return GrirSettingsRead(
+        declared=settings.declared,
+        account_code=settings.account_code,
+        account_name=settings.account_name,
+        declared_at=settings.declared_at,
+        declared_by=settings.declared_by,
+    )
+
+
+@router.get(
+    "/procurement/companies/{company_id}/gr-ir",
+    response_model=CompanyGrirSettingsRead,
+    summary="Read explicit company GR/IR setup (company receipts remain disabled)",
+)
+def read_company_gr_ir(
+    company_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_READ))],
+) -> CompanyGrirSettingsRead:
+    assert principal.tenant_id is not None
+    settings = grir.read_company_settings(principal.tenant_id, company_id)
+    return CompanyGrirSettingsRead(
+        company_id=company_id,
+        receipts_enabled=False,
+        declared=settings.declared,
+        account_code=settings.account_code,
+        account_name=settings.account_name,
+        declared_at=settings.declared_at,
+        declared_by=settings.declared_by,
+    )
+
+
+@router.put(
+    "/procurement/companies/{company_id}/gr-ir",
+    response_model=CompanyGrirSettingsRead,
+    summary="Configure a company's GR/IR account; this does not enable company receipts",
+)
+def declare_company_gr_ir(
+    company_id: uuid.UUID,
+    cmd: CompanyGrirDeclareIn,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.SETTINGS_MANAGE))],
+) -> CompanyGrirSettingsRead:
+    assert principal.tenant_id is not None
+    settings = grir.declare_company(
+        principal.tenant_id,
+        company_id,
+        account_code=cmd.account_code,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    return CompanyGrirSettingsRead(
+        company_id=company_id,
+        receipts_enabled=False,
         declared=settings.declared,
         account_code=settings.account_code,
         account_name=settings.account_name,

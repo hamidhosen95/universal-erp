@@ -250,6 +250,19 @@ class GrirSettingsRead(BaseModel):
     declared_by: uuid.UUID | None
 
 
+class CompanyGrirSettingsRead(GrirSettingsRead):
+    """Company GR/IR setup status; `receipts_enabled` stays false until all consumers are scoped."""
+
+    company_id: uuid.UUID
+    receipts_enabled: bool = False
+
+
+class CompanyGrirDeclareIn(BaseModel):
+    """Set or withdraw a company's GR/IR declaration without changing the tenant legacy row."""
+
+    account_code: str | None = Field(default=None, max_length=32)
+
+
 class GrirDeclareIn(BaseModel):
     """Declare, re-point or withdraw. A null code withdraws the declaration."""
 

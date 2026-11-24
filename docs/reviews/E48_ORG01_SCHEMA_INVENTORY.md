@@ -14,7 +14,7 @@ not make it company-scoped, and no company assignment is safe to infer from a te
 | Functional currency on postings | `fin.journal_entry.currency` and generated base amounts from line currency/rate; tenant `currency` setting is only a default | Existing posted amounts and generated/base values must not be recalculated or rewritten during scope migration. A company's functional currency must govern new postings without changing the historical source values. |
 | Tax registrations | No company registration-set table found. `fin.party.tax_id` is counterparty data, not a company's legal registration. | Never reuse a party tax ID or infer the company's registration set. Missing registrations stay explicitly unconfigured; an authorized company setup must explicitly supply even an empty set. |
 | Period sealing / lock dates | Period `status`, `closed_at`, and `closed_by`; no separate company seal/lock-date policy table found | Do not translate a closed period into a legal sealing date. Preserve actual period lifecycle and design company-level policy separately. |
-| GR/IR account | `prc.control_account` (`kind='GR_IR'`) is currently one row per tenant; validation is in `sql/97_gr_ir.sql` and later GR/IR migrations | E48 must decide and migrate configuration ownership with evidence; do not duplicate, re-point, or bypass its balance guards while adding company scope. |
+| GR/IR account | Legacy `prc.control_account` (`kind='GR_IR'`) remains one row per tenant; migration `0037` adds a separate `prc.company_control_account` declaration keyed by tenant/company/kind | Company declarations validate exact company account ownership and liability type, but remain configuration-only. They do not inherit the tenant declaration and do not enable receipt/accrual/reconciliation or releases. |
 | Procurement matching | `prc.purchase_order`, `purchase_order_line`, `goods_receipt`, `goods_receipt_line`, `invoice_match`; matching validation is in `sql/96_procurement.sql` and `sql/121_company_procurement_orders.sql` | PO headers now accept optional company ownership and company-matched accounts; existing rows remain unscoped. Receipts inherit the PO scope but company receipts fail closed until GR/IR journals and controls are scoped. |
 | Approval policies | `platform.approval_policy` effective-dated by tenant/action/currency; requests store tenant/action/subject | Company must become part of the policy lookup and request snapshot; this is a downstream consumer, not solved by an org tree. Existing requests/history must remain queryable. |
 
@@ -166,12 +166,55 @@ does not decide whether any historical period should be assigned to a company. I
 safe; a reviewed backfill still needs before/after reconciliation and a controlled exception for accounts with ledger
 history (the regular API intentionally refuses assigning those accounts).
 
+## GR/IR company-scope implementation boundary (inspected after migration 0037)
+
+The tenant GR/IR path is a connected accounting invariant, not just a declaration row. The following consumers currently
+resolve the single `prc.control_account` row by `(tenant_id, kind)` and/or aggregate all tenant ledger activity:
+
+- `backend/app/procurement/grir.py`: tenant `read_settings` / `declare`, `gr_ir_account_id`, receipt-accrual construction
+  and posting, valued open schedule, `reconcile` / `_ledger_balance`, write-off and restore release records, and catch-up
+  preview / execution / history remain tenant-scoped. Migration `0037` adds separate company declaration read/write
+  methods, but these are not consumed by the accounting/reconciliation path.
+- `backend/sql/97_gr_ir.sql`: legacy declaration/account validity and balance guards, `gr_ir_account` / expected-movement
+  functions, receipt-accrual pairing, journal-leg proof, and tenant RLS. Later lifecycle DDL in
+  `103_gr_ir_write_off.sql`, `104_gr_ir_write_off_restore.sql`, and `105_gr_ir_catch_up.sql` similarly keys release
+  state and guards by tenant/source, not company.
+- `backend/app/procurement/api.py` and `schemas.py`: legacy settings, open schedule, reconciliation, write-off, restore,
+  and catch-up endpoints still expose no company scope. New `/procurement/companies/{company_id}/gr-ir` setup routes
+  are available, and responses explicitly report `receipts_enabled=false` until the remaining consumers are scoped.
+
+Migration `0036` deliberately blocks company-owned receipts in SQL before the legacy tenant accrual trigger can accept
+one; the procurement service also rejects the same scope. Do not remove or relax either guard until the full vertical
+slice below is implemented and verified. PO company ownership and AP matching do not establish GR/IR ownership.
+
+The next GR/IR slice must therefore be staged in this order, retaining the original tenant-keyed declaration and all
+legacy-unscoped behavior:
+
+1. **Configuration foundation implemented in migration `0037`**: `prc.company_control_account` has separate
+   `(tenant_id, company_id, kind)` identity, forced tenant RLS, exact-company active/postable/liability account checks,
+   supplier-control exclusion, human actor requirement and nonzero-balance protection on re-point/withdraw. New settings
+   routes never inherit the tenant declaration and return `receipts_enabled=false`. No legacy declaration is copied.
+   This does not make the accounting consumer company-aware.
+2. Carry immutable company scope from PO through receipt, receipt lines, accrual journal, GR/IR release/catch-up records,
+   and their parent references. Validate company configuration/account confirmation and exact-company fiscal period for
+   every generated journal. Keep tenant-only documents on the unchanged tenant path.
+3. Retarget SQL accrual-leg proof, account balance/repoint/removal guards, open schedule, write-off/restore/catch-up
+   calculations and reconciliation to `(tenant_id, company_id)` for scoped activity. Company reads must never fall back
+   to tenant-wide balances or declarations; unscoped reads must remain unscoped-only once scoped records exist.
+4. Implement ADR-0058 as proposal → independent human decision → completion for every write-off, restore and catch-up.
+   Snapshot all source lines, quantities, date, reason, company and derived amount; rejected/pending/stale/missing approval
+   must create no release row, journal, or consumed entry number. Preserve legacy direct actions only for unscoped records
+   until an explicitly reviewed compatibility decision changes them.
+5. Only then remove the `0036` company-receipt block. Prove SQL and service-level refusals before that change, as well as
+   two-company isolation, cross-company account/receipt/release rejection, tenant RLS, exact period/configuration
+   matching, ledger-to-schedule equality, and maker-checker bypass negatives on PostgreSQL 16.
+
+The declaration/settings foundation is implemented; the rest is still incomplete. Company receipts remain blocked,
+GR/IR accrual/release/reconciliation remain tenant-scoped, ADR-0058 runtime lifecycle remains unimplemented, and
+company-period close remains blocked. Next implementation work must carry company ownership through receipt headers/lines,
+accrual journals, release/catch-up records and company-specific reconciliation before removing either receipt guard.
+
 ## Verification boundary
 
 This inventory was derived from repository SQL DDL, ORM mappings and service defaults. It is not evidence that a running database has
-no out-of-band changes. CI run `45354787850` applied migrations through `0032` and passed all four jobs. PostgreSQL 16
-integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus
-company-calendar overlap and strict period matching, company-scoped manual posting, cross-company account rejection,
-period reassignment/close database guards, and stale account-set confirmation refusal. The canonical SQL also passes the
-PGlite isolation and finance negative-control suites. These checks do not validate production data, out-of-band changes,
-company-specific concurrency, or a production-equivalent preflight run.
+no out-of-band changes. CI run `45385362974` applied migrations through `0036` and passed all four jobs for commit `b805618`, including PostgreSQL 16 migrations/integration tests, static/unit/API tests, the database-free PostgreSQL suite, and isolation/AI-authority tests. Earlier CI run `45354787850` applied migrations through `0032` and passed all four jobs. PostgreSQL 16 integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus company-calendar overlap and strict period matching, company-scoped manual posting, cross-company account rejection, period reassignment/close database guards, and stale account-set confirmation refusal. The canonical SQL also passes the PGlite isolation and finance negative-control suites. These checks do not validate production data, out-of-band changes, company-specific concurrency, or a production-equivalent preflight run. For the current uncommitted `0037` slice, local Ruff, format, mypy, and full unit/API suites pass; migration history resolves `0037` as head. PostgreSQL integration tests for `0037` are present but skipped locally because no integration database is configured, so its DDL and trigger behavior still require PostgreSQL CI execution.

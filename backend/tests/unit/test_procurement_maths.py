@@ -290,6 +290,9 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         "PROC-GRIR-CATCH-UP-INVALID",
         "PROC-GRIR-CATCH-UP-OVER",
         "PROC-GRIR-CATCH-UP-IMMUTABLE",
+        # E48 — company declaration ownership and company-unit validation.
+        "ORG-ACCOUNT-COMPANY-CONFLICT",
+        "ORG-COMPANY-CONFIG-INVALID",
     }
     sql_all = (
         _sql("96_procurement.sql")
@@ -297,6 +300,7 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         + _sql("103_gr_ir_write_off.sql")
         + _sql("104_gr_ir_write_off_restore.sql")
         + _sql("105_gr_ir_catch_up.sql")
+        + _sql("122_company_grir_control.sql")
     )
     for marker, code in grir._DB_ERROR_CODES:  # noqa: SLF001
         assert marker == str(code), f"{marker} does not match its code {code}"
