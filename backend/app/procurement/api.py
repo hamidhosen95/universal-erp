@@ -21,6 +21,8 @@ from app.platform.identity.principal import Principal
 from app.procurement import grir, service
 from app.procurement.schemas import (
     CompanyGrirDeclareIn,
+    CompanyGrirOpenRead,
+    CompanyGrirReconciliationRead,
     CompanyGrirSettingsRead,
     GrirCatchUpCreate,
     GrirCatchUpEntryRead,
@@ -454,6 +456,44 @@ def gr_ir_open(
     )
 
 
+@router.get(
+    "/procurement/companies/{company_id}/gr-ir/open",
+    response_model=CompanyGrirOpenRead,
+    summary="Read the exact-company GR/IR schedule (company receipts remain disabled)",
+)
+def company_gr_ir_open(
+    company_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_READ))],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+) -> CompanyGrirOpenRead:
+    assert principal.tenant_id is not None
+    cutoff = grir.cutoff_for(principal.tenant_id, as_of)
+    settings = grir.read_company_settings(principal.tenant_id, company_id)
+    lines, total = grir.open_schedule(principal.tenant_id, as_of=cutoff, company_id=company_id)
+    return CompanyGrirOpenRead(
+        company_id=company_id,
+        receipts_enabled=False,
+        declared=settings.declared,
+        as_of=cutoff,
+        total_value=total,
+        lines=[
+            OpenLineRead(
+                order_no=line.order_no,
+                line_no=line.line_no,
+                description=line.description,
+                received=line.received,
+                billed=line.billed,
+                written_off=line.written_off,
+                outstanding=line.outstanding,
+                unit_price=line.unit_price,
+                value=line.value,
+                account_code=line.account_code,
+            )
+            for line in lines
+        ],
+    )
+
+
 @router.post(
     "/procurement/gr-ir/write-offs",
     response_model=GrirWriteOffRead,
@@ -674,6 +714,42 @@ def gr_ir_reconciliation(
             f"{recon.schedule_value}; the difference is {recon.difference}",
         )
     return GrirReconciliationRead(
+        declared=recon.declared,
+        account_code=recon.account_code,
+        as_of=recon.as_of,
+        ledger_balance=recon.ledger_balance,
+        schedule_value=recon.schedule_value,
+        difference=recon.difference,
+        lines=recon.lines,
+        agrees=recon.agrees,
+    )
+
+
+@router.get(
+    "/procurement/companies/{company_id}/gr-ir/reconciliation",
+    response_model=CompanyGrirReconciliationRead,
+    summary="Reconcile one company's GR/IR ledger scope (company receipts remain disabled)",
+)
+def company_gr_ir_reconciliation(
+    company_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    as_of: Annotated[datetime.date | None, Query()] = None,
+    strict: Annotated[
+        bool,
+        Query(description="Refuse with PROC-GRIR-MISMATCH when this company's ledger and schedule disagree"),
+    ] = False,
+) -> CompanyGrirReconciliationRead:
+    assert principal.tenant_id is not None
+    recon = grir.reconcile(principal.tenant_id, as_of=as_of, company_id=company_id)
+    if strict and not recon.agrees:
+        raise AppError(
+            ErrorCode.PROC_GRIR_MISMATCH,
+            f"company {company_id} GR/IR carries {recon.ledger_balance} and its schedule accounts for "
+            f"{recon.schedule_value}; the difference is {recon.difference}",
+        )
+    return CompanyGrirReconciliationRead(
+        company_id=company_id,
+        receipts_enabled=False,
         declared=recon.declared,
         account_code=recon.account_code,
         as_of=recon.as_of,

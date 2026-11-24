@@ -206,9 +206,11 @@ legacy-unscoped behavior:
    it leaves historical rows untouched and retains the receipt block. Still carry scope onto accrual journals and
    GR/IR release/catch-up records with scoped parent references. Validate company configuration/account confirmation
    and the exact-company fiscal period for every generated journal. Keep tenant-only documents on the unchanged path.
-3. Retarget SQL accrual-leg proof, account balance/repoint/removal guards, open schedule, write-off/restore/catch-up
-   calculations and reconciliation to `(tenant_id, company_id)` for scoped activity. Company reads must never fall back
-   to tenant-wide balances or declarations; unscoped reads must remain unscoped-only once scoped records exist.
+3. Company open-schedule and reconciliation read paths now filter exactly by `(tenant_id, company_id)`; ledger balance
+   reads use the selected company's journal rows because `fin.account_rollup` is not company-keyed. Both APIs report
+   `receipts_enabled=false`, and legacy reads are restricted to unscoped PO/receipt/account rows. Still retarget the
+   posting-time GR/IR leg proof, balance/repoint/removal guards, and write-off/restore/catch-up calculations to company
+   scope before any company receipt can post. Never fall back to tenant declarations or balances.
 4. Implement ADR-0058 as proposal → independent human decision → completion for every write-off, restore and catch-up.
    Snapshot all source lines, quantities, date, reason, company and derived amount; rejected/pending/stale/missing approval
    must create no release row, journal, or consumed entry number. Preserve legacy direct actions only for unscoped records
@@ -217,10 +219,11 @@ legacy-unscoped behavior:
    two-company isolation, cross-company account/receipt/release rejection, tenant RLS, exact period/configuration
    matching, ledger-to-schedule equality, and maker-checker bypass negatives on PostgreSQL 16.
 
-The declaration/settings foundation is implemented; the rest is still incomplete. Company receipts remain blocked,
-GR/IR accrual/release/reconciliation remain tenant-scoped, ADR-0058 runtime lifecycle remains unimplemented, and
-company-period close remains blocked. Next implementation work must carry company ownership through receipt headers/lines,
-accrual journals, release/catch-up records and company-specific reconciliation before removing either receipt guard.
+The declaration/settings and exact-company read/report foundations are implemented; company receipts remain blocked,
+and the posting-time accrual proof plus release/catch-up calculations remain tenant-scoped. Read-only company
+reconciliation cannot yet reconcile company receipt activity because none can post. ADR-0058 runtime lifecycle and
+company-period close remain unimplemented. Next carry company identity into accrual journals and prove the receipt leg,
+then scope release/catch-up records before considering removal of either receipt guard.
 
 ## Verification boundary
 

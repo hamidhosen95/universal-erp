@@ -138,6 +138,8 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir", "PUT"),
         ("/api/v1/procurement/companies/{company_id}/gr-ir", "GET"),
         ("/api/v1/procurement/companies/{company_id}/gr-ir", "PUT"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir/open", "GET"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir/reconciliation", "GET"),
         ("/api/v1/procurement/gr-ir/open", "GET"),
         ("/api/v1/procurement/gr-ir/reconciliation", "GET"),
         # E24 — releasing an accrual that will never be invoiced (D-60)
@@ -150,7 +152,7 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir/catch-ups", "GET"),
         ("/api/v1/procurement/gr-ir/catch-ups", "POST"),
     }
-    assert len(operations) == 27
+    assert len(operations) == 29
 
 
 def test_every_route_declares_a_permission_and_a_tag() -> None:
@@ -447,6 +449,34 @@ def test_company_grir_setup_is_never_reported_as_receipt_enabled(api: TestClient
     changed = api.put(f"/api/v1/procurement/companies/{company_id}/gr-ir", json={"account_code": "2300"})
     assert changed.status_code == 200
     assert changed.json()["receipts_enabled"] is False
+
+
+def test_company_grir_reports_are_exact_scope_and_remain_disabled(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    company_id = uuid.uuid4()
+    settings = grir.GrirSettings(True, uuid.uuid4(), "2300", "Company GR/IR", None, USER)
+    called: dict[str, uuid.UUID | None] = {}
+    monkeypatch.setattr(grir, "cutoff_for", lambda tenant_id, as_of: TODAY)
+    monkeypatch.setattr(grir, "read_company_settings", lambda tenant_id, requested_company: settings)
+
+    def open_schedule(tenant_id, *, as_of, company_id=None):  # type: ignore[no-untyped-def]
+        called["open_company"] = company_id
+        return [], D("0")
+
+    def reconcile(tenant_id, *, as_of=None, company_id=None):  # type: ignore[no-untyped-def]
+        called["reconcile_company"] = company_id
+        return grir.GrirReconciliation(True, "2300", TODAY, D("0"), D("0"), D("0"), 0)
+
+    monkeypatch.setattr(grir, "open_schedule", open_schedule)
+    monkeypatch.setattr(grir, "reconcile", reconcile)
+
+    opened = api.get(f"/api/v1/procurement/companies/{company_id}/gr-ir/open")
+    reconciled = api.get(f"/api/v1/procurement/companies/{company_id}/gr-ir/reconciliation")
+    assert opened.status_code == reconciled.status_code == 200
+    assert opened.json()["company_id"] == reconciled.json()["company_id"] == str(company_id)
+    assert opened.json()["receipts_enabled"] is reconciled.json()["receipts_enabled"] is False
+    assert opened.json()["lines"] == []
+    assert reconciled.json()["agrees"] is True
+    assert called == {"open_company": company_id, "reconcile_company": company_id}
 
 
 def test_company_grir_write_requires_settings_manage(api: TestClient, as_principal) -> None:  # type: ignore[no-untyped-def]

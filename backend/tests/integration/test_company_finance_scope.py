@@ -1009,3 +1009,29 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
     assert "receipt company scope must exactly match its purchase order" in str(
         mismatched_receipt_scope.value
     )
+
+    company_grir_account = fin.create_account(
+        tenant,
+        AccountCreate(code="8110", name="Company-specific GR/IR", account_type="LIABILITY"),
+        actor=actor,
+    )
+    company_service.assign_company_accounts(tenant, first["id"], [company_grir_account.id], actor=actor)
+    grir.declare_company(tenant, first["id"], account_code=company_grir_account.code, actor=actor)
+
+    tenant_lines, tenant_total = grir.open_schedule(tenant, as_of=today)
+    company_lines, company_total = grir.open_schedule(tenant, as_of=today, company_id=first["id"])
+    second_company_lines, second_company_total = grir.open_schedule(
+        tenant, as_of=today, company_id=company_books["second"]["id"]
+    )
+    assert [line.order_no for line in tenant_lines] == [legacy_order.order_no]
+    assert tenant_total == D("3.0000")
+    assert company_lines == [] and company_total == D("0")
+    assert second_company_lines == [] and second_company_total == D("0")
+
+    company_reconciliation = grir.reconcile(tenant, as_of=today, company_id=first["id"])
+    second_reconciliation = grir.reconcile(tenant, as_of=today, company_id=company_books["second"]["id"])
+    assert company_reconciliation.declared is True
+    assert company_reconciliation.agrees is True
+    assert company_reconciliation.schedule_value == company_reconciliation.ledger_balance == D("0")
+    assert second_reconciliation.declared is False
+    assert second_reconciliation.agrees is False

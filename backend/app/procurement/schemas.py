@@ -309,6 +309,20 @@ class GrirReconciliationRead(BaseModel):
     agrees: bool
 
 
+class CompanyGrirOpenRead(GrirOpenRead):
+    """Exact-company schedule while receipt posting is still explicitly disabled."""
+
+    company_id: uuid.UUID
+    receipts_enabled: bool = False
+
+
+class CompanyGrirReconciliationRead(GrirReconciliationRead):
+    """Exact-company ledger comparison while receipt posting is still explicitly disabled."""
+
+    company_id: uuid.UUID
+    receipts_enabled: bool = False
+
+
 class GrirWriteOffCreate(BaseModel):
     """Release the accrual on one order line (epic E24, defect D-60)."""
 

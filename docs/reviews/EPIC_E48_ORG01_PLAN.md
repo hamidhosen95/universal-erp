@@ -137,10 +137,12 @@ Migration `0037` adds an additive `prc.company_control_account` declaration plus
 tenant RLS, exact-company account/liability checks and a visible `receipts_enabled=false` response. Migration `0038`
 adds explicit company scope to receipt headers and lines, checked against their exact PO/receipt parent; it does not
 backfill history or lift the receipt guard. Migration `0039` blocks direct company journal postings to a declared GR/IR
-account and refuses a declaration against an account with a nonzero balance. These are fail-closed controls, not the
-missing accrual/reconciliation consumer. Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI;
-`0037`–`0039` and their integration proofs still need PostgreSQL CI verification. Period-close approval and company close
-paths remain blocked. No provisional companies or
+account and refuses a declaration against an account with a nonzero balance. Company-scoped open-schedule and
+reconciliation reads now use exact company filters and direct company ledger rows because the rollup is not
+company-keyed; responses state `receipts_enabled=false` and cannot yet reconcile company receipt activity. Accrual-leg
+proof and release/catch-up remain unscoped. Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI;
+`0037`–`0039` and the latest company report slice require PostgreSQL CI verification. Period-close approval and company
+close paths remain blocked. No provisional companies or
 ownership backfill have been applied. Production-equivalent preflight, ownership reconciliation, and company-specific
 concurrency/RLS proofs remain outstanding.
 
