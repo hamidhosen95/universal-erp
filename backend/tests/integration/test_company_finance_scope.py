@@ -17,6 +17,8 @@ from sqlalchemy.exc import DBAPIError
 
 from app.finance import ap, ar, reporting
 from app.finance import service as fin
+from app.platform.approval import service as approval
+from app.platform.approval.schemas import ActionKind, PolicySet, RequestCreate
 from app.finance.schemas import (
     AccountCreate,
     ApDocumentCreate,
@@ -474,3 +476,164 @@ def test_company_period_close_fails_closed_until_close_consumers_are_scoped(comp
                 {"actor": actor.user_id, "tenant": tenant, "period": period_id},
             )
     assert "FIN-CLOSE-COMPANY-SCOPE" in str(direct_database_close.value)
+
+
+def test_company_aging_is_explicit_and_never_inherits_tenant_buckets(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    second = company_books["second"]
+    ar.set_aging(tenant, [0, 31, 61, 91], actor=actor)
+
+    with pytest.raises(AppError) as no_company_configuration:
+        ar.get_aging(tenant, company_id=first["id"])
+    assert no_company_configuration.value.code == ErrorCode.FIN_AR_AGING_INVALID
+    assert "not used as a fallback" in no_company_configuration.value.detail
+
+    ar.set_aging(tenant, [0, 15, 45, 90], company_id=first["id"], actor=actor)
+    ar.set_aging(tenant, [0, 20, 60, 120], company_id=second["id"], actor=actor)
+    assert [bucket.from_days for bucket in ar.get_aging(tenant)] == [0, 31, 61, 91]
+    assert [bucket.from_days for bucket in ar.get_aging(tenant, company_id=first["id"])] == [0, 15, 45, 90]
+    assert [bucket.from_days for bucket in ap.get_aging(tenant, company_id=second["id"])] == [0, 20, 60, 120]
+
+    with pytest.raises(DBAPIError) as invalid_database_edges:
+        with admin_session() as session:
+            session.execute(
+                text(
+                    "UPDATE fin.company_ar_aging SET edges = ARRAY[0, 0] "
+                    "WHERE tenant_id = :tenant AND company_id = :company"
+                ),
+                {"tenant": tenant, "company": first["id"]},
+            )
+    assert "company_ar_aging_edges_chk" in str(invalid_database_edges.value)
+
+
+def test_company_aging_database_rejects_non_company_owner(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    today = company_books["today"]
+    business_unit, _ = organisation.create_unit(
+        tenant,
+        UnitCreate(
+            unit_type="BUSINESS_UNIT",
+            code="BU-AGING",
+            name="Not a company",
+            parent_unit_id=first["id"],
+            effective_from=today,
+        ),
+        actor=actor,
+    )
+
+    with pytest.raises(DBAPIError) as invalid_owner:
+        with admin_session() as session:
+            session.execute(
+                text(
+                    "INSERT INTO fin.company_ar_aging (tenant_id, company_id, edges) "
+                    "VALUES (:tenant, :company, ARRAY[0, 30, 60])"
+                ),
+                {"tenant": tenant, "company": business_unit.id},
+            )
+    assert "ORG-PARENT-INVALID" in str(invalid_owner.value)
+
+
+def test_company_approval_lookup_is_exact_and_company_requests_match_subject(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    second = company_books["second"]
+    today = company_books["today"]
+    _create_company_period(tenant, actor, first["id"], today, starts_on=today.replace(day=1))
+
+    draft = fin.post_entry(
+        tenant,
+        JournalEntryCreate(
+            company_id=first["id"],
+            entry_date=today,
+            currency="USD",
+            description="Draft subject for company approval",
+            post=False,
+            lines=[
+                JournalLineIn(account_code=first["ar_control"], debit=D("100")),
+                JournalLineIn(account_code=first["income"], credit=D("100")),
+            ],
+        ),
+        actor=actor,
+    )
+    approval.set_policy(
+        tenant,
+        PolicySet(
+            action_kind=ActionKind.JOURNAL_POST,
+            threshold_amount=D("1"),
+            currency="USD",
+            approver_permission="platform.approval.decide",
+            effective_from=today,
+        ),
+        actor=actor,
+    )
+    approval.set_policy(
+        tenant,
+        PolicySet(
+            company_id=first["id"],
+            action_kind=ActionKind.JOURNAL_POST,
+            threshold_amount=D("10000"),
+            currency="USD",
+            approver_permission="platform.approval.decide",
+            effective_from=today,
+        ),
+        actor=actor,
+    )
+
+    with tenant_session(tenant, actor) as session:
+        tenant_policy = approval.policy_for(
+            session,
+            tenant,
+            ActionKind.JOURNAL_POST.value,
+            "USD",
+            today,
+        )
+        company_policy = approval.policy_for(
+            session,
+            tenant,
+            ActionKind.JOURNAL_POST.value,
+            "USD",
+            today,
+            company_id=first["id"],
+        )
+        no_fallback = approval.policy_for(
+            session,
+            tenant,
+            ActionKind.JOURNAL_POST.value,
+            "USD",
+            today,
+            company_id=second["id"],
+        )
+    assert tenant_policy is not None and tenant_policy.threshold_amount == D("1")
+    assert company_policy is not None and company_policy.threshold_amount == D("10000")
+    assert no_fallback is None
+
+    with pytest.raises(AppError) as omitted_scope:
+        approval.request(
+            tenant,
+            RequestCreate(
+                action_kind=ActionKind.JOURNAL_POST,
+                subject_id=draft.id,
+                amount=D("100"),
+                currency="USD",
+            ),
+            actor=actor,
+        )
+    assert omitted_scope.value.code == ErrorCode.APPROVAL_REQUEST_INVALID
+
+    created = approval.request(
+        tenant,
+        RequestCreate(
+            action_kind=ActionKind.JOURNAL_POST,
+            company_id=first["id"],
+            subject_id=draft.id,
+            amount=D("100"),
+            currency="USD",
+        ),
+        actor=actor,
+    )
+    assert created.company_id == first["id"]

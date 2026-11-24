@@ -27,6 +27,7 @@ class ApprovalPolicy(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("platform.tenant.id"), nullable=False
     )
+    company_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     action_kind: Mapped[str] = mapped_column(String, nullable=False)
     threshold_amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), nullable=False)
     currency: Mapped[str] = mapped_column(String, nullable=False)
@@ -55,6 +56,7 @@ class ApprovalRequest(Base):
     tenant_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("platform.tenant.id"), nullable=False
     )
+    company_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     action_kind: Mapped[str] = mapped_column(String, nullable=False)
     subject_table: Mapped[str] = mapped_column(String, nullable=False)
     subject_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)

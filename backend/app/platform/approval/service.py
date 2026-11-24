@@ -87,13 +87,15 @@ def policy_candidates(
     tenant_id: uuid.UUID,
     action_kind: str,
     currency: str,
+    *,
+    company_id: uuid.UUID | None = None,
 ) -> list[ApprovalPolicy]:
-    """Every active policy for this action and currency, newest first — the date is not applied yet.
+    """Every active policy for this action, currency and exact tenant/company scope, newest first.
 
     E39: a gate must answer "is there a policy?" before it can need to know *which day it is*. Most
-    tenants have no policy for a given action and currency, so asking this question first lets the hot
-    write paths skip the tenant-calendar read entirely (ADR-0048). The effective-date filter is applied
-    in Python by `policy_on` — the rows are few and already in hand.
+    scopes have no policy for a given action and currency, so asking this question first lets the hot
+    write paths skip the tenant-calendar read entirely (ADR-0048). Company lookup never includes the
+    tenant-level rows as a fallback. The effective-date filter is applied in Python by `policy_on`.
     """
     return list(
         session.scalars(
@@ -102,6 +104,7 @@ def policy_candidates(
                 ApprovalPolicy.tenant_id == tenant_id,
                 ApprovalPolicy.action_kind == action_kind,
                 ApprovalPolicy.currency == currency,
+                ApprovalPolicy.company_id.is_not_distinct_from(company_id),
                 ApprovalPolicy.is_active.is_(True),
             )
             .order_by(ApprovalPolicy.effective_from.desc())
@@ -123,13 +126,17 @@ def policy_for(
     action_kind: str,
     currency: str,
     on_date: datetime.date,
+    *,
+    company_id: uuid.UUID | None = None,
 ) -> ApprovalPolicy | None:
     """The newest policy in force for this action and currency, or None.
 
     Effective dating means a row declared for next month does not apply today, and an old row keeps
     applying until a newer one arrives — the same rule the localisation packs use.
     """
-    return policy_on(policy_candidates(session, tenant_id, action_kind, currency), on_date)
+    return policy_on(
+        policy_candidates(session, tenant_id, action_kind, currency, company_id=company_id), on_date
+    )
 
 
 def requires_approval(
@@ -140,14 +147,17 @@ def requires_approval(
     amount: Decimal,
     currency: str,
     on_date: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> ApprovalPolicy | None:
-    """The policy that makes this action need approval, or None if it may proceed.
+    """The policy that governs this exact scope, or None if it may proceed.
 
     E39: `on_date` defaults to the tenant's business day, and that day is only resolved once a policy
-    exists to compare it against. A posting in a tenant with no policy for this action and currency —
-    the ordinary case, and the one every write path pays for — reads one table, not two (ADR-0048).
+    exists to compare it against. A scope with no policy for this action and currency reads one table,
+    not two (ADR-0048); a company never falls back to its tenant's policy.
     """
-    candidates = policy_candidates(session, tenant_id, action_kind, currency)
+    candidates = policy_candidates(
+        session, tenant_id, action_kind, currency, company_id=company_id
+    )
     if not candidates:
         return None
     policy = policy_on(candidates, on_date or tenant_business_date(session, tenant_id))
@@ -157,7 +167,12 @@ def requires_approval(
 
 
 def latest_request(
-    session: Session, tenant_id: uuid.UUID, action_kind: str, subject_id: uuid.UUID
+    session: Session,
+    tenant_id: uuid.UUID,
+    action_kind: str,
+    subject_id: uuid.UUID,
+    *,
+    company_id: uuid.UUID | None = None,
 ) -> ApprovalRequest | None:
     return session.scalars(
         select(ApprovalRequest)
@@ -165,6 +180,7 @@ def latest_request(
             ApprovalRequest.tenant_id == tenant_id,
             ApprovalRequest.action_kind == action_kind,
             ApprovalRequest.subject_id == subject_id,
+            ApprovalRequest.company_id.is_not_distinct_from(company_id),
         )
         .order_by(ApprovalRequest.requested_at.desc())
         .limit(1)
@@ -180,6 +196,7 @@ def require_approval(
     amount: Decimal,
     currency: str,
     on_date: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> ApprovalRequest | None:
     """The gate. Returns None when the action may proceed, raises otherwise.
 
@@ -193,11 +210,14 @@ def require_approval(
         amount=amount,
         currency=currency,
         on_date=on_date,
+        company_id=company_id,
     )
     if policy is None:
         return None
 
-    request = latest_request(session, tenant_id, action_kind, subject_id)
+    request = latest_request(
+        session, tenant_id, action_kind, subject_id, company_id=company_id
+    )
     if request is None:
         raise AppError(
             ErrorCode.APPROVAL_REQUIRED,
@@ -239,6 +259,7 @@ def set_policy(
                 ApprovalPolicy.tenant_id == tenant_id,
                 ApprovalPolicy.action_kind == cmd.action_kind.value,
                 ApprovalPolicy.currency == cmd.currency,
+                ApprovalPolicy.company_id.is_not_distinct_from(cmd.company_id),
                 ApprovalPolicy.effective_from == cmd.effective_from,
             )
         ).first()
@@ -246,6 +267,7 @@ def set_policy(
             row = ApprovalPolicy(
                 id=uuid7(),
                 tenant_id=tenant_id,
+                company_id=cmd.company_id,
                 action_kind=cmd.action_kind.value,
                 threshold_amount=cmd.threshold_amount,
                 currency=cmd.currency,
@@ -280,6 +302,7 @@ def set_policy(
             correlation_id=correlation_id,
             detail={
                 "action_kind": row.action_kind,
+                "company_id": str(row.company_id) if row.company_id else None,
                 "threshold_amount": str(row.threshold_amount),
                 "currency": row.currency,
                 "approver_permission": row.approver_permission,
@@ -291,9 +314,16 @@ def set_policy(
         return result
 
 
-def list_policies(tenant_id: uuid.UUID, *, active_only: bool = False) -> list[PolicyRead]:
+def list_policies(
+    tenant_id: uuid.UUID,
+    *,
+    active_only: bool = False,
+    company_id: uuid.UUID | None = None,
+) -> list[PolicyRead]:
     with tenant_session(tenant_id) as session:
         statement = select(ApprovalPolicy).where(ApprovalPolicy.tenant_id == tenant_id)
+        if company_id is not None:
+            statement = statement.where(ApprovalPolicy.company_id == company_id)
         if active_only:
             statement = statement.where(ApprovalPolicy.is_active.is_(True))
         rows = session.scalars(
@@ -348,6 +378,7 @@ def request(
                 ApprovalRequest.tenant_id == tenant_id,
                 ApprovalRequest.action_kind == cmd.action_kind.value,
                 ApprovalRequest.subject_id == cmd.subject_id,
+                ApprovalRequest.company_id.is_not_distinct_from(cmd.company_id),
                 ApprovalRequest.status == RequestStatus.REQUESTED.value,
             )
         ).first()
@@ -360,6 +391,7 @@ def request(
         row = ApprovalRequest(
             id=uuid7(),
             tenant_id=tenant_id,
+            company_id=cmd.company_id,
             action_kind=cmd.action_kind.value,
             subject_table=SUBJECT_TABLE[cmd.action_kind.value],
             subject_id=cmd.subject_id,
@@ -389,6 +421,7 @@ def request(
             detail={
                 "action_kind": row.action_kind,
                 "subject_id": str(row.subject_id),
+                "company_id": str(row.company_id) if row.company_id else None,
                 "amount": str(row.amount),
             },
         )
@@ -518,10 +551,13 @@ def list_requests(
     status: str | None = None,
     action_kind: str | None = None,
     subject_id: uuid.UUID | None = None,
+    company_id: uuid.UUID | None = None,
     limit: int = 100,
 ) -> list[RequestRead]:
     with tenant_session(tenant_id) as session:
         statement = select(ApprovalRequest).where(ApprovalRequest.tenant_id == tenant_id)
+        if company_id is not None:
+            statement = statement.where(ApprovalRequest.company_id == company_id)
         if status:
             statement = statement.where(ApprovalRequest.status == status)
         if action_kind:
@@ -560,6 +596,7 @@ def pending_for(tenant_id: uuid.UUID, actor: Principal) -> list[RequestRead]:
                 row.action_kind,
                 row.currency,
                 row.requested_at.date(),
+                company_id=row.company_id,
             )
             needed = policy.approver_permission if policy else "platform.approval.decide"
             if actor.has(needed):
@@ -578,6 +615,7 @@ def gate(
     amount: Decimal,
     currency: str,
     on_date: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> GateRead:
     """What the gate would say, without touching anything — the question a UI asks before acting."""
     with tenant_session(tenant_id) as session:
@@ -588,9 +626,13 @@ def gate(
             amount=amount,
             currency=currency,
             on_date=on_date or tenant_business_date(session, tenant_id),
+            company_id=company_id,
         )
-        row = latest_request(session, tenant_id, action_kind, subject_id)
+        row = latest_request(
+            session, tenant_id, action_kind, subject_id, company_id=company_id
+        )
         return GateRead(
+            company_id=company_id,
             action_kind=action_kind,
             subject_id=subject_id,
             amount=amount,

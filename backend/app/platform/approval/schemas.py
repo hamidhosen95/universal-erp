@@ -33,8 +33,9 @@ class RequestStatus(StrEnum):
 
 
 class PolicySet(BaseModel):
-    """Declare (or re-declare) the threshold for one action."""
+    """Declare (or re-declare) the threshold for one action and explicit business scope."""
 
+    company_id: uuid.UUID | None = None
     action_kind: ActionKind
     threshold_amount: Decimal = Field(ge=0)
     currency: str = Field(min_length=3, max_length=3)
@@ -54,6 +55,7 @@ class PolicyRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     action_kind: str
     threshold_amount: Decimal
     currency: str
@@ -65,9 +67,10 @@ class PolicyRead(BaseModel):
 
 
 class RequestCreate(BaseModel):
-    """Ask for approval. The subject and the amount are frozen at this point."""
+    """Ask for approval in the subject's explicit tenant or company scope."""
 
     action_kind: ActionKind
+    company_id: uuid.UUID | None = None
     subject_id: uuid.UUID
     amount: Decimal = Field(ge=0)
     currency: str = Field(min_length=3, max_length=3)
@@ -96,6 +99,7 @@ class RequestRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     action_kind: str
     subject_table: str
     subject_id: uuid.UUID
@@ -113,6 +117,7 @@ class RequestRead(BaseModel):
 class GateRead(BaseModel):
     """What the gate would decide, without doing anything — the question a UI asks."""
 
+    company_id: uuid.UUID | None = None
     action_kind: str
     subject_id: uuid.UUID
     amount: Decimal

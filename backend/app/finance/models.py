@@ -359,12 +359,27 @@ class CompanyArControl(Base):
 
 
 class ArAging(Base):
-    """Tenant-owned aging bucket edges, e.g. {0,31,61,91}."""
+    """Tenant-owned legacy aging bucket edges, e.g. {0,31,61,91}."""
 
     __tablename__ = "ar_aging"
     __table_args__ = {"schema": "fin"}
 
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    edges: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
+class CompanyArAging(Base):
+    """Aging bucket edges explicitly configured for one company."""
+
+    __tablename__ = "company_ar_aging"
+    __table_args__ = {"schema": "fin"}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     edges: Mapped[list[int]] = mapped_column(ARRAY(Integer))
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)

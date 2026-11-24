@@ -108,23 +108,36 @@ journal entries. AP supplier-reference uniqueness now applies separately per com
 retained for unscoped bills); duplicate searches and document lists can be filtered by company. Company-filtered AR/AP
 reconciliation and aging now compare documents and ledger entries only within
 the requested company; calls without a company retain the legacy unscoped-only view. Period-close subledger steps also
-fail on posted scoped documents with missing/mismatched controls or missing effective currency. Aging bucket edges remain
-tenant-level. The database requires posted subledger/journal company equality and checks account ownership; credit set-offs and payment
-journals cannot cross company boundaries; the manual journal gate still binds to the exact confirmed configuration and
-current account-set fingerprint. Reversals preserve their source company. Migration `0032` adds optional company
-ownership to fiscal periods, tenant/company-specific code uniqueness and overlap guards, and posting-time validation
-that a journal and its period name the same scope. Scoped postings require an exact company period; a tenant legacy
-period is not an implicit fallback. Existing periods remain tenant-owned and are not backfilled. Company-period close,
-checklist, and result-transfer paths deliberately fail closed because the close checklist, GR/IR, mappings and other
-close consumers are still tenant-scoped. Aging bucket configuration, GR/IR/procurement/approvals and non-subledger close
-consumers remain incomplete; no provisional companies or ownership backfill have been applied. CI run `45354787850`
-applied `upgrade head` through `0032` and passed PostgreSQL 16 integration. Production-equivalent preflight, ownership
-reconciliation, and company-specific concurrency/RLS proofs remain outstanding.
+fail on posted scoped documents with missing/mismatched controls or missing effective currency. Migration `0033` adds
+company-owned AR/AP aging edges behind the existing tenant RLS boundary. `/ar/buckets` and `/ap/buckets` accept an
+explicit company scope for reads and writes; scoped AR/AP aging resolves only that company's edges and refuses when
+missing rather than inheriting legacy tenant thresholds. The original tenant bucket row and unscoped API behavior remain
+unchanged; no aging ownership is inferred or backfilled. Unit proofs cover both service paths and API scope, while a
+PostgreSQL integration proof is added for distinct company/tenant bucket sets and database edge validation; PostgreSQL
+execution of that new proof is still pending. Migration `0034` scopes approval policies and requests to a company while
+retaining tenant RLS: a company action looks up only its company's policy, its request must name the same company as
+its subject, and a tenant policy is never a company fallback. Finance journal and AP bill/payment gates pass their
+company scope. Company purchase-order and period-close approval policies/requests remain explicitly blocked until those
+consumers are scoped. Unit proofs cover exact-scope lookup; PostgreSQL integration proofs for company policy lookup,
+subject matching, and migration `0034` are added but remain pending execution. The database requires posted
+subledger/journal company equality and checks account ownership; credit set-offs and payment journals cannot cross
+company boundaries; the manual journal gate still binds to the exact confirmed configuration and current account-set fingerprint. Reversals preserve their source
+company. Migration `0032` adds optional company ownership to fiscal periods, tenant/company-specific code uniqueness
+and overlap guards, and posting-time validation that a journal and its period name the same scope. Scoped postings
+require an exact company period; a tenant legacy period is not an implicit fallback. Existing periods remain tenant-owned
+and are not backfilled. Company-period close, checklist, and result-transfer paths deliberately fail closed because the
+close checklist, GR/IR, mappings and other close consumers are still tenant-scoped. GR/IR and procurement remain
+incomplete; approval company scope currently covers company-owned AP documents and journals only, while company PO and
+period-close approval paths remain blocked. No provisional companies or ownership backfill have been applied. CI run
+`45354787850` applied `upgrade head` through `0032` and passed PostgreSQL 16 integration; migrations `0033` and `0034`
+and their new PostgreSQL proofs have not yet run in CI. Production-equivalent preflight, ownership reconciliation, and
+company-specific concurrency/RLS proofs remain outstanding.
 
 1. Add company scope to the remaining finance headers and company-owned setup rows; retain database-enforced tenant and
    company consistency rather than accepting arbitrary caller values.
-2. Complete fiscal-calendar variant validation and company-scoped close steps, then scope chart/tax registrations,
-   GR/IR configuration, matching settings and approval-policy lookup while retaining tenant RLS.
+2. Complete fiscal-calendar variant validation and company-scoped close steps; scope procurement orders, GR/IR
+   declarations, matching settings and the remaining approval actions (purchase order and period close) while retaining
+   tenant RLS. Approval policy lookup for company-owned AP documents and journals is implemented in migration `0034`.
 3. Backfill existing rows only under the approved mapping; prove every migrated row has exactly one in-tenant company,
    balances and projections remain identical, and no posted history or document number changes.
 4. Keep a migration report with per-tenant counts, unresolved values and a failure mode that rolls back atomically.

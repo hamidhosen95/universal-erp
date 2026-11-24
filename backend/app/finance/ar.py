@@ -48,6 +48,7 @@ from app.finance.models import (
     ArAllocation,
     ArAging,
     ArControl,
+    CompanyArAging,
     CompanyArControl,
     ArDocument,
     ArLine,
@@ -105,6 +106,7 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("ORG-COMPANY-UNCONFIRMED", ErrorCode.ORG_COMPANY_UNCONFIRMED),
     ("ORG-COMPANY-CONFIG-INVALID", ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE),
     ("ORG-COMPANY-CONFIG-INCOMPLETE", ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE),
+    ("ORG-PARENT-INVALID", ErrorCode.ORG_PARENT_INVALID),
     ("ORG-ACCOUNT-COMPANY-CONFLICT", ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT),
 )
 
@@ -435,15 +437,30 @@ def set_aging(
     tenant_id: uuid.UUID,
     edges: Sequence[int],
     *,
+    company_id: uuid.UUID | None = None,
     actor: Principal,
     correlation_id: str | None = None,
 ) -> list[AgingBucketOut]:
-    """Store the tenant's bucket edges. They are validated here and again by the database."""
+    """Store explicitly tenant- or company-owned edges; a company never inherits tenant edges."""
     buckets = buckets_from_edges(edges)
     with tenant_session(tenant_id) as session:
-        row = session.get(ArAging, tenant_id)
+        if company_id is None:
+            row = session.get(ArAging, tenant_id)
+            model = ArAging
+            entity_type = "fin.ar_aging"
+        else:
+            row = session.get(CompanyArAging, (tenant_id, company_id))
+            model = CompanyArAging
+            entity_type = "fin.company_ar_aging"
         if row is None:
-            session.add(ArAging(tenant_id=tenant_id, edges=list(edges), created_by=actor.user_id))
+            session.add(
+                model(
+                    tenant_id=tenant_id,
+                    **({"company_id": company_id} if company_id is not None else {}),
+                    edges=list(edges),
+                    created_by=actor.user_id,
+                )
+            )
         else:
             row.edges = list(edges)
             row.updated_by = actor.user_id
@@ -456,10 +473,10 @@ def set_aging(
             tenant_id=tenant_id,
             principal=actor,
             action="finance.ar.aging.set",
-            entity_type="fin.ar_aging",
-            entity_id=tenant_id,
+            entity_type=entity_type,
+            entity_id=company_id or tenant_id,
             correlation_id=correlation_id,
-            detail={"edges": list(edges)},
+            detail={"company_id": str(company_id) if company_id else None, "edges": list(edges)},
         )
     return [
         AgingBucketOut(index=b.index, label=b.label, from_days=b.from_days, to_days=b.to_days)
@@ -467,20 +484,25 @@ def set_aging(
     ]
 
 
-def aging_edges(session: Session, tenant_id: uuid.UUID) -> list[int]:
-    row = session.get(ArAging, tenant_id)
+def aging_edges(
+    session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
+) -> list[int]:
+    if company_id is None:
+        row = session.get(ArAging, tenant_id)
+        missing = "this tenant has not defined aging buckets; the report refuses rather than choosing thresholds"
+    else:
+        row = session.get(CompanyArAging, (tenant_id, company_id))
+        missing = "this company has not defined aging buckets; tenant settings are not used as a fallback"
     if row is None:
-        raise AppError(
-            ErrorCode.FIN_AR_AGING_INVALID,
-            "this tenant has not defined aging buckets; the report refuses rather than choosing"
-            " thresholds on the tenant's behalf",
-        )
+        raise AppError(ErrorCode.FIN_AR_AGING_INVALID, missing)
     return [int(edge) for edge in row.edges]
 
 
-def get_aging(tenant_id: uuid.UUID) -> list[AgingBucketOut]:
+def get_aging(
+    tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
+) -> list[AgingBucketOut]:
     with tenant_session(tenant_id) as session:
-        edges = aging_edges(session, tenant_id)
+        edges = aging_edges(session, tenant_id, company_id=company_id)
     return [
         AgingBucketOut(index=b.index, label=b.label, from_days=b.from_days, to_days=b.to_days)
         for b in buckets_from_edges(edges)
@@ -1343,7 +1365,7 @@ def aging_report(
     )
 
     with tenant_session(tenant_id) as session:
-        edges = aging_edges(session, tenant_id)
+        edges = aging_edges(session, tenant_id, company_id=company_id)
         items = _open_items(session, tenant_id, as_of=as_of, company_id=company_id)
         rows, totals, grand = age(items, as_of, edges)
         currency = _functional_currency(session, tenant_id, company_id, as_of) or ""

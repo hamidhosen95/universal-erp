@@ -215,6 +215,7 @@ def close_period(
             subject_id=period.id,
             amount=ZERO,
             currency=_functional_currency(session, tenant_id) or "BDT",
+            company_id=period.company_id,
         )
         period.status = "CLOSED"
         period.closed_at = datetime.datetime.now(datetime.UTC)
@@ -590,7 +591,13 @@ def _assert_manual_post_clears_the_gate(
     """
     if not cmd.post or cmd.source_type != MANUAL_SOURCE:
         return
-    candidates = approval.policy_candidates(session, tenant_id, ActionKind.JOURNAL_POST.value, cmd.currency)
+    candidates = approval.policy_candidates(
+        session,
+        tenant_id,
+        ActionKind.JOURNAL_POST.value,
+        cmd.currency,
+        company_id=cmd.company_id,
+    )
     if not candidates:
         return
     amount = sum((line.debit for line in cmd.lines), Decimal("0"))
@@ -716,16 +723,23 @@ def _assert_manual_batch_clears_the_gate(
     gated = [(index, cmd) for index, cmd in vouchers if cmd.post and cmd.source_type == MANUAL_SOURCE]
     if not gated:
         return
+    scopes = {(cmd.company_id, cmd.currency) for _, cmd in gated}
     policies = {
-        currency: approval.policy_candidates(session, tenant_id, ActionKind.JOURNAL_POST.value, currency)
-        for currency in sorted({cmd.currency for _, cmd in gated})
+        (company_id, currency): approval.policy_candidates(
+            session,
+            tenant_id,
+            ActionKind.JOURNAL_POST.value,
+            currency,
+            company_id=company_id,
+        )
+        for company_id, currency in sorted(scopes, key=lambda scope: (str(scope[0] or ""), scope[1]))
     }
     if not any(policies.values()):
-        return  # the ordinary tenant: no policy in any currency in play, so no calendar read at all
+        return  # no policy in any explicit scope/currency in play, so no calendar read at all
     on_date = tenant_business_date(session, tenant_id)
     for index, cmd in gated:
         amount = sum((line.debit for line in cmd.lines), Decimal("0"))
-        policy = _over_threshold(policies[cmd.currency], on_date, amount)
+        policy = _over_threshold(policies[(cmd.company_id, cmd.currency)], on_date, amount)
         if policy is not None:
             raise _manual_post_refusal(amount, cmd.currency, policy, index=index)
 
@@ -930,6 +944,7 @@ def post_draft(
             subject_id=entry.id,
             amount=_entry_total(session, entry.id),
             currency=entry.currency,
+            company_id=entry.company_id,
         )
         _post_in_session(session, entry, actor)
         audit.record(
