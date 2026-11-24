@@ -64,6 +64,9 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("PROC-GRIR-NOT-DECLARED", ErrorCode.PROC_GRIR_NOT_DECLARED),
     ("PROC-GRIR-ACCOUNT-INVALID", ErrorCode.PROC_GRIR_ACCOUNT_INVALID),
     ("PROC-GRIR-LEG-INVALID", ErrorCode.PROC_GRIR_LEG_INVALID),
+    ("ORG-COMPANY-UNCONFIRMED", ErrorCode.ORG_COMPANY_UNCONFIRMED),
+    ("ORG-COMPANY-CONFIG-INVALID", ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE),
+    ("ORG-ACCOUNT-COMPANY-CONFLICT", ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT),
 )
 
 
@@ -619,6 +622,7 @@ def post_entry(
         entry = JournalEntry(
             id=uuid7(),
             tenant_id=tenant_id,
+            company_id=cmd.company_id,
             entry_no=_next_entry_no(session, tenant_id),
             entry_date=cmd.entry_date,
             period_id=period.id,
@@ -797,6 +801,7 @@ def post_batch(
             entry = JournalEntry(
                 id=uuid7(),
                 tenant_id=tenant_id,
+                company_id=candidate.company_id,
                 entry_no=first_no + offset,
                 entry_date=candidate.entry_date,
                 period_id=periods[candidate.entry_date].id,
@@ -947,6 +952,7 @@ def reverse_entry(
         reversal = JournalEntry(
             id=uuid7(),
             tenant_id=tenant_id,
+            company_id=original.company_id,
             entry_no=_next_entry_no(session, tenant_id),
             entry_date=date,
             period_id=period.id,

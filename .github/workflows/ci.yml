@@ -105,7 +105,40 @@ jobs:
           PY
       - name: Integration tests
         working-directory: backend
-        run: python -m pytest tests/integration -v
+        run: python -m pytest tests/integration -v --junitxml="$RUNNER_TEMP/integration-results.xml"
+      - name: Report integration failures in check annotations
+        if: failure()
+        env:
+          JUNIT_RESULTS: ${{ runner.temp }}/integration-results.xml
+        run: |
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          report = Path(os.environ["JUNIT_RESULTS"])
+          if not report.exists():
+              print("::error title=Integration test report missing::pytest did not produce a JUnit report")
+              raise SystemExit(0)
+
+          root = ET.parse(report).getroot()
+          failures = 0
+          for case in root.iter("testcase"):
+              result = case.find("failure")
+              if result is None:
+                  result = case.find("error")
+              if result is None:
+                  continue
+              failures += 1
+              detail = " ".join(
+                  f"{result.get('message', '')} {result.text or ''}".split()
+              )[:1500]
+              name = f"{case.get('classname', '')}.{case.get('name', '')}"
+              message = f"{name}: {detail}".replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+              print(f"::error title=PostgreSQL integration failure::{message}")
+          if not failures:
+              print("::error title=Integration test report unavailable::pytest failed without individual JUnit failure cases")
+          PY
 
   postgres-contract:
     name: Database-free suite against a live PostgreSQL 16 (D-121)

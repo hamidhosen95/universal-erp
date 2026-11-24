@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import uuid
+
+from tools.company_scope_preflight import TenantFacts, _row_report, build_report
+
+
+def facts(**overrides: object) -> TenantFacts:
+    values: dict[str, object] = {
+        "tenant_id": uuid.UUID(int=10),
+        "slug": "legacy-tenant",
+        "tenant_name": "Display name only",
+        "currency_setting": "BDT",
+        "fiscal_year_variant_setting": "jul-jun",
+        "existing_company_count": 0,
+        "confirmed_company_count": 0,
+        "company_configuration_row_count": 0,
+        "company_confirmation_row_count": 0,
+        "companies_not_posting_ready": 0,
+        "account_count": 12,
+        "accounts_with_ledger_history": 8,
+        "already_owned_account_count": 0,
+        "journal_entry_count": 20,
+        "posted_entry_count": 18,
+        "already_scoped_entry_count": 0,
+        "journal_line_count": 50,
+        "fiscal_period_count": 6,
+        "ar_document_count": 2,
+        "ap_document_count": 3,
+        "scoped_ar_document_count": 1,
+        "scoped_ap_document_count": 2,
+        "scoped_ar_documents_missing_company_control": 1,
+        "scoped_ap_documents_missing_company_control": 2,
+        "scoped_documents_missing_effective_currency": 1,
+        "purchase_order_count": 4,
+        "ar_control_row_count": 2,
+        "ar_control_accounts_company_owned": 1,
+        "company_control_row_count": 2,
+        "companies_missing_effective_currency": 1,
+        "companies_missing_customer_or_supplier_control": 1,
+        "aging_configuration_row_count": 1,
+        "posted_unbalanced_entry_count": 0,
+    }
+    values.update(overrides)
+    return TenantFacts(**values)  # type: ignore[arg-type]
+
+
+def test_preflight_never_infers_legal_identity_and_requires_history_backfill_path() -> None:
+    report = _row_report(facts())
+
+    assert report["tenant_display_name"] == "Display name only"
+    assert report["provisional_company_legal_identity"] is None
+    assert report["account_backfill_needs_controlled_history_path"] is True
+    assert report["safe_to_auto_confirm"] is False
+    assert report["writes_performed"] is False
+    assert report["required_company_configuration_still_missing"] == [
+        "legal_name",
+        "jurisdiction_code",
+        "tax_registration_set",
+        "sealing_dates",
+        "lock_dates",
+    ]
+
+
+def test_preflight_flags_invalid_or_absent_tenant_defaults_without_substituting_defaults() -> None:
+    report = _row_report(facts(currency_setting="bdt", fiscal_year_variant_setting=None))
+
+    assert report["source_values"]["functional_currency"]["valid_format"] is False
+    assert report["source_values"]["functional_currency"]["value"] == "bdt"
+    assert report["source_values"]["fiscal_calendar_variant"]["value"] is None
+    assert "functional_currency" in report["required_company_configuration_still_missing"]
+    assert "fiscal_calendar_variant" in report["required_company_configuration_still_missing"]
+
+
+def test_preflight_marks_partial_or_existing_ownership_for_review() -> None:
+    partial = _row_report(facts(already_owned_account_count=1))
+    existing_company = _row_report(facts(existing_company_count=1))
+
+    assert partial["first_wave_ownership_unassigned"] is False
+    assert existing_company["first_wave_ownership_unassigned"] is False
+
+
+def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
+    report = build_report([facts()])
+
+    assert report["read_only"] is True
+    assert report["tenant_count"] == 1
+    assert report["tenants"][0]["writes_performed"] is False
+    counts = report["tenants"][0]["counts"]
+    assert counts["existing_company_units"] == 0
+    assert counts["companies_marked_confirmed"] == 0
+    assert counts["companies_not_currently_posting_ready"] == 0
+    assert counts["tenant_level_ar_ap_control_rows"] == 2
+    assert counts["company_level_control_rows"] == 2
+    assert counts["companies_missing_effective_functional_currency"] == 1
+    assert counts["company_scoped_ar_documents"] == 1
+    assert counts["company_scoped_ap_documents"] == 2
+    assert counts["scoped_ar_documents_missing_company_control"] == 1
+    assert counts["scoped_ap_documents_missing_company_control"] == 2
+    assert counts["scoped_documents_missing_effective_currency"] == 1
+    assert any("do not prove balance preservation" in item for item in report["limitations"])

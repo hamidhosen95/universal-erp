@@ -16,6 +16,8 @@ class Permission(StrEnum):
     TENANT_READ = "tenancy.tenant.read"
     TENANT_MANAGE = "tenancy.tenant.manage"
     SETTINGS_WRITE = "tenancy.settings.write"
+    ORG_READ = "platform.organisation.read"
+    ORG_MANAGE = "platform.organisation.manage"
     USER_READ = "identity.user.read"
     USER_MANAGE = "identity.user.manage"
     ROLE_READ = "identity.role.read"
@@ -85,6 +87,7 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
     {
         Permission.TENANT_MANAGE,
         Permission.SETTINGS_WRITE,
+        Permission.ORG_MANAGE,
         Permission.USER_MANAGE,
         Permission.ROLE_MANAGE,
         Permission.AUDIT_EXPORT,
@@ -153,6 +156,7 @@ SYSTEM_ROLES: dict[str, tuple[str, frozenset[Permission]]] = {
         frozenset(
             {
                 Permission.TENANT_READ,
+                Permission.ORG_READ,
                 Permission.USER_READ,
                 Permission.ROLE_READ,
                 Permission.ACCOUNT_READ,

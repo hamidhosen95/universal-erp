@@ -128,6 +128,7 @@ class JournalEntryCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     entry_date: datetime.date
+    company_id: uuid.UUID | None = None
     currency: Annotated[str, Field(pattern=r"^[A-Z]{3}$", examples=["BDT"])]
     fx_rate: Annotated[Decimal, Field(gt=0, max_digits=20, decimal_places=10)] = Decimal("1")
     description: Annotated[str, Field(min_length=3, max_length=500)]
@@ -291,6 +292,7 @@ class JournalEntryRead(BaseModel):
 
     id: uuid.UUID
     entry_no: int
+    company_id: uuid.UUID | None = None
     entry_date: datetime.date
     period_id: uuid.UUID
     currency: str
@@ -839,11 +841,13 @@ class ArControlSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     party_type: PartyType = "CUSTOMER"
+    company_id: uuid.UUID | None = None
     account_code: Annotated[str, Field(pattern=r"^[0-9]{4,10}$")]
 
 
 class ArControlRead(BaseModel):
     party_type: str
+    company_id: uuid.UUID | None = None
     account_code: str
     account_name: str
     declared_at: datetime.datetime
@@ -882,6 +886,7 @@ class ArDocumentCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    company_id: uuid.UUID | None = None
     document_no: Annotated[str, Field(min_length=1, max_length=40)]
     document_type: DocumentType = "INVOICE"
     party_code: Annotated[str, Field(pattern=PARTY_CODE)]
@@ -947,6 +952,7 @@ class ArDocumentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     document_no: str
     document_type: str
     party_code: str
@@ -1005,6 +1011,7 @@ class AgingReportOut(BaseModel):
     """Receivables by party and bucket, derived from due dates, or the reason there is no report."""
 
     as_of: datetime.date
+    company_id: uuid.UUID | None = None
     currency: str
     control_account_code: str
     edges: list[int]
@@ -1017,6 +1024,7 @@ class AgingReportOut(BaseModel):
 class ArReconciliationOut(BaseModel):
     """The subledger and the ledger, computed two ways. A difference is a refusal, not a warning."""
 
+    company_id: uuid.UUID | None = None
     party_type: str
     control_account_code: str
     subledger_open: Decimal
@@ -1038,6 +1046,7 @@ class ApDocumentCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    company_id: uuid.UUID | None = None
     document_no: Annotated[str, Field(min_length=1, max_length=40)]
     document_type: ApDocumentType = "BILL"
     party_code: Annotated[str, Field(pattern=PARTY_CODE)]
@@ -1088,6 +1097,7 @@ class ApDocumentRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    company_id: uuid.UUID | None = None
     document_no: str
     document_type: str
     party_code: str
@@ -1152,6 +1162,7 @@ class ApAllocationCreate(BaseModel):
 class ApReconciliationOut(BaseModel):
     """The payable subledger and the ledger, computed two ways. A difference is not a warning."""
 
+    company_id: uuid.UUID | None = None
     party_type: str
     control_account_code: str
     subledger_open: Decimal
