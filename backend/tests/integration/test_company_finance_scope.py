@@ -1,7 +1,7 @@
-"""Company-scoped AR/AP behavior against PostgreSQL (E48 / ORG-01).
+"""Company-scoped finance behavior against PostgreSQL (E48 / ORG-01).
 
-This integration proof exercises effective company currency, declared controls, company-owned
-line accounts and generated journal scope while retaining tenant-level fiscal periods and RLS.
+This integration proof exercises effective company currency, declared controls, company-owned line
+accounts, generated journal scope, and the exact-confirmation posting gate while retaining tenant RLS.
 """
 
 from __future__ import annotations
@@ -21,6 +21,8 @@ from app.finance.schemas import (
     ApDocumentCreate,
     ArDocumentCreate,
     ArLineIn,
+    JournalEntryCreate,
+    JournalLineIn,
     PartyCreate,
     PeriodCreate,
 )
@@ -294,3 +296,53 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     assert len(journal_companies) == 2
     assert all(row.document_company == row.journal_company for row in journal_companies)
     assert {row.document_company for row in journal_companies} == {first["id"], second["id"]}
+
+
+def test_scoped_manual_journal_requires_current_company_confirmation(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    second = company_books["second"]
+    today = company_books["today"]
+
+    cross_company_command = JournalEntryCreate(
+        company_id=first["id"],
+        entry_date=today,
+        currency="USD",
+        description="Cross-company account must be refused",
+        lines=[
+            JournalLineIn(account_code=first["ar_control"], debit=D("125")),
+            JournalLineIn(account_code=second["income"], credit=D("125")),
+        ],
+    )
+    with pytest.raises(AppError) as cross_company_account:
+        fin.post_entry(tenant, cross_company_command, actor=actor)
+    assert cross_company_account.value.code == ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT
+
+    command = JournalEntryCreate(
+        company_id=first["id"],
+        entry_date=today,
+        currency="USD",
+        description="Company-specific opening movement",
+        lines=[
+            JournalLineIn(account_code=first["ar_control"], debit=D("125")),
+            JournalLineIn(account_code=first["income"], credit=D("125")),
+        ],
+    )
+    entry = fin.post_entry(tenant, command, actor=actor)
+    assert entry.status == "POSTED"
+    assert entry.company_id == first["id"]
+
+    # A changed account set invalidates the exact configuration snapshot confirmed above.
+    extra = fin.create_account(
+        tenant,
+        AccountCreate(code="81004", name="New scoped account", account_type="EXPENSE"),
+        actor=actor,
+    )
+    company_service.assign_company_accounts(tenant, first["id"], [extra.id], actor=actor)
+
+    with pytest.raises(AppError) as stale_confirmation:
+        fin.post_entry(
+            tenant, command.model_copy(update={"description": "Stale confirmation attempt"}), actor=actor
+        )
+    assert stale_confirmation.value.code == ErrorCode.ORG_COMPANY_UNCONFIRMED
