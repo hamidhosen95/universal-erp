@@ -140,7 +140,11 @@ BEGIN
           FROM platform.tenant_setting WHERE tenant_id = NEW.tenant_id AND key = 'currency';
     END IF;
     IF v_functional IS NOT NULL AND NEW.currency <> v_functional THEN
-        RAISE EXCEPTION 'FIN-CURRENCY-MISMATCH: functional currency is %, not %',
+        IF NEW.company_id IS NULL THEN
+            RAISE EXCEPTION 'FIN-CURRENCY-MISMATCH: this tenant keeps its books in %, not %',
+                v_functional, NEW.currency USING ERRCODE = 'check_violation';
+        END IF;
+        RAISE EXCEPTION 'FIN-CURRENCY-MISMATCH: company functional currency is %, not %',
             v_functional, NEW.currency USING ERRCODE = 'check_violation';
     END IF;
 

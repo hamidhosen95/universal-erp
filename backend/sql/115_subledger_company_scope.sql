@@ -52,8 +52,18 @@ BEGIN
         SELECT company_id, status INTO v_entry_company, v_entry_status
           FROM fin.journal_entry
          WHERE tenant_id = NEW.tenant_id AND id = NEW.entry_id;
-        IF NOT FOUND OR v_entry_status IS DISTINCT FROM 'POSTED'
-           OR v_entry_company IS DISTINCT FROM NEW.company_id THEN
+        IF NEW.company_id IS NOT NULL AND (
+            NOT FOUND OR v_entry_status IS DISTINCT FROM 'POSTED'
+            OR v_entry_company IS DISTINCT FROM NEW.company_id
+        ) THEN
+            RAISE EXCEPTION 'ORG-ACCOUNT-COMPANY-CONFLICT: posted subledger document and journal company scopes must match'
+                USING ERRCODE = 'check_violation';
+        END IF;
+        -- Preserve the legacy unscoped posting guard's error precedence for missing or
+        -- unposted journals. If a real posted journal is company-scoped, never attach it to
+        -- an unscoped document.
+        IF NEW.company_id IS NULL AND FOUND AND v_entry_status = 'POSTED'
+           AND v_entry_company IS NOT NULL THEN
             RAISE EXCEPTION 'ORG-ACCOUNT-COMPANY-CONFLICT: posted subledger document and journal company scopes must match'
                 USING ERRCODE = 'check_violation';
         END IF;
