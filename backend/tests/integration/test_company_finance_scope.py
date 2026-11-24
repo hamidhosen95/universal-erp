@@ -25,6 +25,7 @@ from app.finance.schemas import (
     PeriodCreate,
 )
 from app.platform.clock import tenant_business_date
+from app.platform.db.engine import admin_session
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
@@ -226,7 +227,7 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
             )
     assert "FIN-CURRENCY-MISMATCH" in str(database_currency_error.value)
 
-    with tenant_session(tenant, actor) as session:
+    with admin_session() as session:
         session.execute(
             text(
                 "UPDATE fin.ar_line SET account_id = ("
