@@ -43,9 +43,7 @@ def list_policies(
     company_id: uuid.UUID | None = None,
 ) -> list[PolicyRead]:
     assert principal.tenant_id is not None
-    return service.list_policies(
-        principal.tenant_id, active_only=active_only, company_id=company_id
-    )
+    return service.list_policies(principal.tenant_id, active_only=active_only, company_id=company_id)
 
 
 @router.put(

@@ -444,24 +444,31 @@ def set_aging(
     """Store explicitly tenant- or company-owned edges; a company never inherits tenant edges."""
     buckets = buckets_from_edges(edges)
     with tenant_session(tenant_id) as session:
+        row: ArAging | CompanyArAging | None
         if company_id is None:
             row = session.get(ArAging, tenant_id)
-            model = ArAging
             entity_type = "fin.ar_aging"
+            if row is None:
+                session.add(
+                    ArAging(
+                        tenant_id=tenant_id,
+                        edges=list(edges),
+                        created_by=actor.user_id,
+                    )
+                )
         else:
             row = session.get(CompanyArAging, (tenant_id, company_id))
-            model = CompanyArAging
             entity_type = "fin.company_ar_aging"
-        if row is None:
-            session.add(
-                model(
-                    tenant_id=tenant_id,
-                    **({"company_id": company_id} if company_id is not None else {}),
-                    edges=list(edges),
-                    created_by=actor.user_id,
+            if row is None:
+                session.add(
+                    CompanyArAging(
+                        tenant_id=tenant_id,
+                        company_id=company_id,
+                        edges=list(edges),
+                        created_by=actor.user_id,
+                    )
                 )
-            )
-        else:
+        if row is not None:
             row.edges = list(edges)
             row.updated_by = actor.user_id
         try:
@@ -484,12 +491,13 @@ def set_aging(
     ]
 
 
-def aging_edges(
-    session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
-) -> list[int]:
+def aging_edges(session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> list[int]:
+    row: ArAging | CompanyArAging | None
     if company_id is None:
         row = session.get(ArAging, tenant_id)
-        missing = "this tenant has not defined aging buckets; the report refuses rather than choosing thresholds"
+        missing = (
+            "this tenant has not defined aging buckets; the report refuses rather than choosing thresholds"
+        )
     else:
         row = session.get(CompanyArAging, (tenant_id, company_id))
         missing = "this company has not defined aging buckets; tenant settings are not used as a fallback"
@@ -498,9 +506,7 @@ def aging_edges(
     return [int(edge) for edge in row.edges]
 
 
-def get_aging(
-    tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
-) -> list[AgingBucketOut]:
+def get_aging(tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> list[AgingBucketOut]:
     with tenant_session(tenant_id) as session:
         edges = aging_edges(session, tenant_id, company_id=company_id)
     return [

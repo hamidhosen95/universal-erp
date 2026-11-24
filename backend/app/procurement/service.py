@@ -129,9 +129,7 @@ def _functional_currency(session: Session, tenant_id: uuid.UUID) -> str | None:
     return str(value).upper() if value else None
 
 
-def matching_required(
-    session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
-) -> bool:
+def matching_required(session: Session, tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> bool:
     """Resolve the exact matching scope; a company without its own declaration fails closed."""
     try:
         value = session.execute(
@@ -143,9 +141,7 @@ def matching_required(
     return bool(value)
 
 
-def _matching_setting_read(
-    session: Session, tenant_id: uuid.UUID, company_id: uuid.UUID
-) -> MatchingRead:
+def _matching_setting_read(session: Session, tenant_id: uuid.UUID, company_id: uuid.UUID) -> MatchingRead:
     row = session.get(CompanyMatching, (tenant_id, company_id))
     if row is None:
         raise AppError(
@@ -228,9 +224,7 @@ def confirm_matching_setting(
                 ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
                 "set the company matching policy before confirming it",
             )
-        already_confirmed = session.get(
-            CompanyMatchingConfirmation, (tenant_id, cmd.company_id, row.version)
-        )
+        already_confirmed = session.get(CompanyMatchingConfirmation, (tenant_id, cmd.company_id, row.version))
         if already_confirmed is not None:
             return _matching_setting_read(session, tenant_id, cmd.company_id)
         confirmation = CompanyMatchingConfirmation(
@@ -270,9 +264,7 @@ def assert_bill_postable(session: Session, tenant_id: uuid.UUID, document_id: uu
     the authority — this check is the readable half of the same rule, never a replacement for it.
     """
     company_id = session.scalar(
-        select(ApDocument.company_id).where(
-            ApDocument.tenant_id == tenant_id, ApDocument.id == document_id
-        )
+        select(ApDocument.company_id).where(ApDocument.tenant_id == tenant_id, ApDocument.id == document_id)
     )
     if not matching_required(session, tenant_id, company_id=company_id):
         return
@@ -937,9 +929,7 @@ def match_line(
         )
 
 
-def unmatched(
-    tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None
-) -> UnmatchedReport:
+def unmatched(tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> UnmatchedReport:
     """Return exact-scope AP exceptions; hide tenant-owned receipt data from company reports."""
     with tenant_session(tenant_id) as session:
         # POs and receipts are still tenant-owned. Never leak them into a company-specific
@@ -959,10 +949,9 @@ def unmatched(
                         PurchaseOrder.order_no,
                         PurchaseOrderLine.line_no,
                         PurchaseOrderLine.description,
-                        (
-                            PurchaseOrderLine.received_quantity
-                            - PurchaseOrderLine.billed_quantity
-                        ).label("outstanding"),
+                        (PurchaseOrderLine.received_quantity - PurchaseOrderLine.billed_quantity).label(
+                            "outstanding"
+                        ),
                     )
                     .join(PurchaseOrder, PurchaseOrder.id == PurchaseOrderLine.order_id)
                     .where(

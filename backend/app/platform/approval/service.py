@@ -155,9 +155,7 @@ def requires_approval(
     exists to compare it against. A scope with no policy for this action and currency reads one table,
     not two (ADR-0048); a company never falls back to its tenant's policy.
     """
-    candidates = policy_candidates(
-        session, tenant_id, action_kind, currency, company_id=company_id
-    )
+    candidates = policy_candidates(session, tenant_id, action_kind, currency, company_id=company_id)
     if not candidates:
         return None
     policy = policy_on(candidates, on_date or tenant_business_date(session, tenant_id))
@@ -215,9 +213,7 @@ def require_approval(
     if policy is None:
         return None
 
-    request = latest_request(
-        session, tenant_id, action_kind, subject_id, company_id=company_id
-    )
+    request = latest_request(session, tenant_id, action_kind, subject_id, company_id=company_id)
     if request is None:
         raise AppError(
             ErrorCode.APPROVAL_REQUIRED,
@@ -628,9 +624,7 @@ def gate(
             on_date=on_date or tenant_business_date(session, tenant_id),
             company_id=company_id,
         )
-        row = latest_request(
-            session, tenant_id, action_kind, subject_id, company_id=company_id
-        )
+        row = latest_request(session, tenant_id, action_kind, subject_id, company_id=company_id)
         return GateRead(
             company_id=company_id,
             action_kind=action_kind,

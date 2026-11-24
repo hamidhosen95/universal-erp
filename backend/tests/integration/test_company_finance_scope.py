@@ -286,6 +286,20 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     posted_invoice = ar.post_document(tenant, invoice.id, actor=actor)
     assert posted_invoice.status == "POSTED"
 
+    procurement.set_matching_setting(
+        tenant,
+        MatchingSet(company_id=second["id"], requires_matching=False),
+        actor=actor,
+    )
+    procurement.confirm_matching_setting(
+        tenant,
+        MatchingConfirm(
+            company_id=second["id"],
+            reason="Confirmed that this company does not require purchase-order matching",
+        ),
+        actor=actor,
+    )
+
     bill = ap.create_document(
         tenant,
         ApDocumentCreate(

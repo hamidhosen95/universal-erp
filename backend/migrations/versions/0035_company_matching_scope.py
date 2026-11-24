@@ -25,9 +25,7 @@ def downgrade() -> None:
             "Set ERP_ALLOW_DESTRUCTIVE_DOWNGRADE=1 and take a verified backup first."
         )
     conn = op.get_bind()
-    has_settings = conn.exec_driver_sql(
-        "SELECT EXISTS (SELECT 1 FROM prc.company_matching)"
-    ).scalar_one()
+    has_settings = conn.exec_driver_sql("SELECT EXISTS (SELECT 1 FROM prc.company_matching)").scalar_one()
     has_confirmations = conn.exec_driver_sql(
         "SELECT EXISTS (SELECT 1 FROM prc.company_matching_confirmation)"
     ).scalar_one()
@@ -37,9 +35,7 @@ def downgrade() -> None:
             "export and reconcile them first."
         )
 
-    conn.exec_driver_sql(
-        "DROP TRIGGER IF EXISTS trg_company_invoice_match_scope ON prc.invoice_match"
-    )
+    conn.exec_driver_sql("DROP TRIGGER IF EXISTS trg_company_invoice_match_scope ON prc.invoice_match")
     conn.exec_driver_sql(
         "DROP TRIGGER IF EXISTS trg_company_matching_confirmation_valid ON prc.company_matching_confirmation"
     )
@@ -52,9 +48,7 @@ def downgrade() -> None:
     conn.exec_driver_sql("DROP TABLE IF EXISTS prc.company_matching_confirmation CASCADE")
     conn.exec_driver_sql("DROP TABLE IF EXISTS prc.company_matching CASCADE")
     conn.exec_driver_sql("DROP FUNCTION IF EXISTS prc.assert_company_matching_owner() CASCADE")
-    conn.exec_driver_sql(
-        "DROP FUNCTION IF EXISTS prc.assert_company_matching_confirmation_valid() CASCADE"
-    )
+    conn.exec_driver_sql("DROP FUNCTION IF EXISTS prc.assert_company_matching_confirmation_valid() CASCADE")
     conn.exec_driver_sql(
         "DROP FUNCTION IF EXISTS prc.guard_company_matching_confirmation_immutable() CASCADE"
     )
