@@ -63,7 +63,7 @@ BEGIN
         RAISE EXCEPTION 'ORG-ACCOUNT-COMPANY-CONFLICT: control account must belong to its company'
             USING ERRCODE = 'check_violation';
     END IF;
-    IF v_account_type <> CASE NEW.party_type WHEN 'CUSTOMER' THEN 'ASSET' ELSE 'LIABILITY' END
+    IF v_account_type <> (CASE NEW.party_type WHEN 'CUSTOMER' THEN 'ASSET' ELSE 'LIABILITY' END)
        OR NOT v_postable OR NOT v_active THEN
         RAISE EXCEPTION '%: company control must be an active, postable account of the correct type', v_control_code
             USING ERRCODE = 'check_violation';
