@@ -900,6 +900,29 @@ def test_company_grir_control_is_explicit_company_owned_and_does_not_enable_rece
     assert grir.read_company_settings(tenant, second["id"]).declared is False
     assert grir.read_settings(tenant).declared is False
 
+    today = company_books["today"]
+    config, _, _, _ = company_service.get_configuration_status(tenant, first["id"], effective_on=today)
+    company_service.confirm_configuration(
+        tenant, first["id"], config.id, "Confirm the GR/IR account assignment for this test", actor=actor
+    )
+    _create_company_period(tenant, actor, first["id"], today, starts_on=today.replace(day=1))
+    with pytest.raises(AppError) as blocked_company_grir_journal:
+        fin.post_entry(
+            tenant,
+            JournalEntryCreate(
+                company_id=first["id"],
+                entry_date=today,
+                currency="USD",
+                description="Manual posting directly to company GR/IR is disabled",
+                lines=[
+                    JournalLineIn(account_code=first["expense"], debit=D("10")),
+                    JournalLineIn(account_code=account.code, credit=D("10")),
+                ],
+            ),
+            actor=actor,
+        )
+    assert blocked_company_grir_journal.value.code == ErrorCode.PROC_GRIR_ACCOUNT_INVALID
+
     with pytest.raises(AppError) as wrong_company_account:
         grir.declare_company(tenant, first["id"], account_code=str(second["ap_control"]), actor=actor)
     assert wrong_company_account.value.code == ErrorCode.FIN_ACCOUNT_UNKNOWN

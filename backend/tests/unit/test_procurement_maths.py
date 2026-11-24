@@ -301,6 +301,7 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         + _sql("104_gr_ir_write_off_restore.sql")
         + _sql("105_gr_ir_catch_up.sql")
         + _sql("122_company_grir_control.sql")
+        + _sql("124_company_grir_posting_gate.sql")
     )
     for marker, code in grir._DB_ERROR_CODES:  # noqa: SLF001
         assert marker == str(code), f"{marker} does not match its code {code}"
