@@ -1017,6 +1017,17 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
     )
     company_service.assign_company_accounts(tenant, first["id"], [company_grir_account.id], actor=actor)
     grir.declare_company(tenant, first["id"], account_code=company_grir_account.code, actor=actor)
+    # The company leg proof must not treat a legacy unscoped receipt as a source in this company's books.
+    with tenant_session(tenant, actor) as session:
+        legacy_receipt_company_value = session.execute(
+            text("SELECT prc.gr_ir_expected_company(:tenant, :company, 'PRC_RECEIPT', :receipt)"),
+            {
+                "tenant": tenant,
+                "company": first["id"],
+                "receipt": legacy_receipt.id,
+            },
+        ).scalar_one()
+    assert legacy_receipt_company_value is None
 
     tenant_lines, tenant_total = grir.open_schedule(tenant, as_of=today)
     company_lines, company_total = grir.open_schedule(tenant, as_of=today, company_id=first["id"])

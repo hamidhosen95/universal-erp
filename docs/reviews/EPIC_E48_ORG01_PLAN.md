@@ -139,9 +139,11 @@ adds explicit company scope to receipt headers and lines, checked against their 
 backfill history or lift the receipt guard. Migration `0039` blocks direct company journal postings to a declared GR/IR
 account and refuses a declaration against an account with a nonzero balance. Company-scoped open-schedule and
 reconciliation reads now use exact company filters and direct company ledger rows because the rollup is not
-company-keyed; responses state `receipts_enabled=false` and cannot yet reconcile company receipt activity. Accrual-leg
-proof and release/catch-up remain unscoped. Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI;
-`0037`–`0039` and the latest company report slice require PostgreSQL CI verification. Period-close approval and company
+company-keyed; responses state `receipts_enabled=false` and cannot yet reconcile company receipt activity. Migration
+`0040` makes the posting-time leg proof use an explicit company declaration and exact company-owned receipt/AP sources,
+while the separate receipt and company-journal gates remain closed. Release/catch-up still need company scope. Company
+matching/PO APIs and PostgreSQL proofs through `0036` passed CI; `0037`–`0040` and the latest company report slice
+require PostgreSQL CI verification. Period-close approval and company
 close paths remain blocked. No provisional companies or
 ownership backfill have been applied. Production-equivalent preflight, ownership reconciliation, and company-specific
 concurrency/RLS proofs remain outstanding.

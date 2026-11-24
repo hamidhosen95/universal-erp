@@ -202,15 +202,16 @@ legacy-unscoped behavior:
    Migration `0039` also refuses nonzero candidate balances and blocks direct company journal postings to a declared
    company GR/IR account while the supported receipt/release path is unavailable. This does not make the accounting
    consumer company-aware.
-2. Migration `0038` now carries explicit scope on receipt headers/lines and enforces equality with their PO/receipt;
-   it leaves historical rows untouched and retains the receipt block. Still carry scope onto accrual journals and
-   GR/IR release/catch-up records with scoped parent references. Validate company configuration/account confirmation
-   and the exact-company fiscal period for every generated journal. Keep tenant-only documents on the unchanged path.
-3. Company open-schedule and reconciliation read paths now filter exactly by `(tenant_id, company_id)`; ledger balance
-   reads use the selected company's journal rows because `fin.account_rollup` is not company-keyed. Both APIs report
-   `receipts_enabled=false`, and legacy reads are restricted to unscoped PO/receipt/account rows. Still retarget the
-   posting-time GR/IR leg proof, balance/repoint/removal guards, and write-off/restore/catch-up calculations to company
-   scope before any company receipt can post. Never fall back to tenant declarations or balances.
+2. Migration `0038` carries explicit scope on receipt headers/lines and enforces equality with their PO/receipt;
+   it leaves historical rows untouched and retains the receipt block. Still carry exact company identity from receipt
+   creation through accrual journals and into release/catch-up records with scoped parent references. Validate company
+   configuration/account confirmation and the exact-company fiscal period for every generated journal. Keep tenant-only
+   documents on the unchanged path.
+3. Company open-schedule and reconciliation read paths filter exactly by `(tenant_id, company_id)`; ledger balance reads
+   use the selected company's journal rows because `fin.account_rollup` is not company-keyed. Migration `0040` makes the
+   posting-time GR/IR leg proof select only the exact company declaration and company-owned receipt/AP match sources;
+   the separate posting gate remains closed. Still scope release/restore/catch-up calculations and reconcile company
+   receipt activity before any company receipt can post. Never fall back to tenant declarations or balances.
 4. Implement ADR-0058 as proposal → independent human decision → completion for every write-off, restore and catch-up.
    Snapshot all source lines, quantities, date, reason, company and derived amount; rejected/pending/stale/missing approval
    must create no release row, journal, or consumed entry number. Preserve legacy direct actions only for unscoped records
@@ -219,13 +220,13 @@ legacy-unscoped behavior:
    two-company isolation, cross-company account/receipt/release rejection, tenant RLS, exact period/configuration
    matching, ledger-to-schedule equality, and maker-checker bypass negatives on PostgreSQL 16.
 
-The declaration/settings and exact-company read/report foundations are implemented; company receipts remain blocked,
-and the posting-time accrual proof plus release/catch-up calculations remain tenant-scoped. Read-only company
-reconciliation cannot yet reconcile company receipt activity because none can post. ADR-0058 runtime lifecycle and
-company-period close remain unimplemented. Next carry company identity into accrual journals and prove the receipt leg,
-then scope release/catch-up records before considering removal of either receipt guard.
+The declaration/settings, exact-company read/report paths, and exact-scope posting-time leg proof are implemented;
+company receipts remain blocked by both service and database guards. Accrual journal construction and release/catch-up
+records still need company scope, and read-only reconciliation cannot reconcile company receipt activity because none
+can post. ADR-0058 runtime lifecycle and company-period close remain unimplemented. Next carry company identity through
+the accrual journal path, then scope release/catch-up records before considering removal of either receipt guard.
 
 ## Verification boundary
 
 This inventory was derived from repository SQL DDL, ORM mappings and service defaults. It is not evidence that a running database has
-no out-of-band changes. CI run `45385362974` applied migrations through `0036` and passed all four jobs for commit `b805618`, including PostgreSQL 16 migrations/integration tests, static/unit/API tests, the database-free PostgreSQL suite, and isolation/AI-authority tests. Earlier CI run `45354787850` applied migrations through `0032` and passed all four jobs. PostgreSQL 16 integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus company-calendar overlap and strict period matching, company-scoped manual posting, cross-company account rejection, period reassignment/close database guards, and stale account-set confirmation refusal. The canonical SQL also passes the PGlite isolation and finance negative-control suites. These checks do not validate production data, out-of-band changes, company-specific concurrency, or a production-equivalent preflight run. For the current `0039` fail-closed GR/IR slice, local Ruff, format, mypy, and full unit/API suites pass; Alembic resolves `0039` as head. PostgreSQL integration tests for company receipt scope, unchanged unscoped receipts, and blocked direct company GR/IR journal posting are present but skipped locally because no integration database is configured, so DDL and trigger behavior still require PostgreSQL CI execution.
+no out-of-band changes. CI run `45385362974` applied migrations through `0036` and passed all four jobs for commit `b805618`, including PostgreSQL 16 migrations/integration tests, static/unit/API tests, the database-free PostgreSQL suite, and isolation/AI-authority tests. Earlier CI run `45354787850` applied migrations through `0032` and passed all four jobs. PostgreSQL 16 integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus company-calendar overlap and strict period matching, company-scoped manual posting, cross-company account rejection, period reassignment/close database guards, and stale account-set confirmation refusal. The canonical SQL also passes the PGlite isolation and finance negative-control suites. These checks do not validate production data, out-of-band changes, company-specific concurrency, or a production-equivalent preflight run. For the current fail-closed GR/IR slice, local Ruff, format, mypy, and full unit/API suites pass. Migration `0040` adds a company-aware posting-time leg proof without removing the company receipt or journal posting gates. PostgreSQL integration coverage verifies an unscoped legacy receipt is not accepted as a company source; run Alembic and the full integration suite on PostgreSQL CI before treating the migration as verified.
