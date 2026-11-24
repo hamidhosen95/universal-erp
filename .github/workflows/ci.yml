@@ -130,9 +130,12 @@ jobs:
               if result is None:
                   continue
               failures += 1
+              trace_tail = " | ".join(
+                  line.strip() for line in (result.text or "").splitlines()[-8:] if line.strip()
+              )
               detail = " ".join(
-                  f"{result.get('message', '')} {result.text or ''}".split()
-              )[:1500]
+                  f"{result.get('message', '')[:300]} {trace_tail}".split()
+              )[:4000]
               name = f"{case.get('classname', '')}.{case.get('name', '')}"
               message = f"{name}: {detail}".replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
               print(f"::error title=PostgreSQL integration failure::{message}")

@@ -27,6 +27,8 @@ from app.finance.schemas import (
 from app.platform.clock import tenant_business_date
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
+from app.platform.identity.principal import Principal
+from app.platform.identity.service import bootstrap_owner
 from app.platform.organisation import company_service, service as organisation
 from app.platform.organisation.schemas import CompanyConfigurationWrite, UnitCreate
 
@@ -126,7 +128,20 @@ def _create_company(tenant, actor, *, suffix: str, currency: str, today: datetim
 
 @pytest.fixture
 def company_books(tenant, actor):  # type: ignore[no-untyped-def]
-    me = actor(tenant)
+    base_actor = actor(tenant)
+    owner, _ = bootstrap_owner(
+        tenant_id=tenant,
+        email=f"owner-{tenant.hex[:12]}@company-scope.test",
+        display_name="Company scope owner",
+    )
+    me = Principal(
+        tenant_id=tenant,
+        user_id=owner.id,
+        email=owner.email,
+        roles=base_actor.roles,
+        permissions=base_actor.permissions,
+        actor_type=base_actor.actor_type,
+    )
     with tenant_session(tenant, me) as session:
         today = tenant_business_date(session, tenant)
     starts = today.replace(day=1)
