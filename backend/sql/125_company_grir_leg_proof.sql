@@ -66,7 +66,6 @@ BEGIN
         RETURN NEW;
     END IF;
 
-    v_source := nullif(NEW.source_id, '')::uuid;
     IF NEW.company_id IS NULL THEN
         -- Preserve the historical tenant-only declaration and document semantics exactly.
         v_account := prc.gr_ir_account(NEW.tenant_id);
@@ -85,6 +84,7 @@ BEGIN
         IF v_moved = 0 THEN
             RETURN NEW;
         END IF;
+        v_source := nullif(NEW.source_id, '')::uuid;
         v_expected := prc.gr_ir_expected(NEW.tenant_id, NEW.source_type, v_source);
     ELSE
         -- An explicitly company-owned journal must never inherit the tenant declaration.
@@ -103,6 +103,11 @@ BEGIN
               FROM fin.journal_line l
              WHERE l.tenant_id = NEW.tenant_id AND l.entry_id = NEW.id AND l.account_id = v_account;
         END IF;
+        IF NEW.source_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN
+            v_source := NEW.source_id::uuid;
+        ELSE
+            v_source := NULL;
+        END IF;
         v_expected := prc.gr_ir_expected_company(
             NEW.tenant_id, NEW.company_id, NEW.source_type, v_source
         );
@@ -112,7 +117,7 @@ BEGIN
     END IF;
 
     IF abs(v_moved - coalesce(v_expected, 0)) > 0.00005 THEN
-        RAISE EXCEPTION 'PROC-GRIR-LEG-INVALID: entry % moves % through GR/IR; the exact-scope documents account for %',
+        RAISE EXCEPTION 'PROC-GRIR-LEG-INVALID: entry % moves % through GR/IR; the documents account for % in the selected scope',
             NEW.entry_no, v_moved, coalesce(v_expected, 0)
             USING ERRCODE = 'check_violation';
     END IF;
