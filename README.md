@@ -9,7 +9,13 @@ Cloud SaaS · on-premise · hybrid · Bangladesh first localisation · 187 funct
 > cannot pay for goods that were never ordered or never arrived — the GR/IR accrual that puts
 > goods received and not yet invoiced on the balance sheet, in the period they arrived, and a
 > procure-to-pay month proved end to end, from the purchase order to a closed period and a cleared
-> accrual, against figures computed by hand).**
+> accrual, against figures computed by hand) · E48 (ORG-01) in progress — the organisation model is
+> in service, and company scope has reached finance (accounts, controls, periods, AR/AP, journals)
+> and procurement (explicit company matching settings confirmed by a human against the exact policy
+> version, company-owned purchase orders whose line accounts must belong to the same company,
+> exact-company PO approval policies and requests, and company-owned GR/IR declarations — while a
+> company still cannot receive goods: company receipts are refused in both service and database
+> until the accrual, release and reconciliation paths are company-scoped and verified).**
 > **No ERP business function exists yet and no module is production-ready** (0 of 187). The
 > repository holds the complete Phase 0 design package, the machine-readable module catalogue
 > with its validator, the source specification, and working platform software that provisions
@@ -47,7 +53,7 @@ Source specification (read-only baseline)
 
 Phase 0 design
   PROJECT_MEMORY.md                current truth: phase, decisions, findings, next task
-  docs/adr/                        16 Architecture Decision Records (binding)
+  docs/adr/                        59 Architecture Decision Records (binding)
   docs/product/                    PRD · FRS · SRS
   docs/architecture/               system · database · security & threat model · deployment · catalogue validation
   docs/finance/                    accounting engine & posting rules · dimensions & R&D
@@ -55,18 +61,24 @@ Phase 0 design
   docs/plan/                       backlog · roadmap · budget · team & AI-agent workflow · risk register
   docs/qa/                         test strategy, 20 invariants, 14-step acceptance journey, evidence protocol
   docs/legal/                      verified licence inventory · IP risk register
-  docs/reviews/                    specification review · Phase 0 gate · epic E01/E02/E04/E04b/E04c/E04d/E05/E06/E07/E08/E09/E10 records · the next epic's scope gate
+  docs/reviews/                    specification review · Phase 0 gate · epic records E01–E48 · the next epic's scope gate
   docs/governance/                 module status rules
 
-Phase 1 platform (E01 + E02 + E07), the accounting core (E04 + E04b + E04c + E04d + E05 + E06)
-and procurement slice 1 (E08), the GR/IR accrual (E09) and the end-to-end flow (E10)
+Phase 1 platform (E01 + E02 + E07), the accounting core (E04–E06), procurement slice 1 (E08),
+the GR/IR accrual (E09), the end-to-end flows (E10, E14), platform services (E11–E13, E15),
+provenance (E15), a year of closes (E16–E18), the client package (E18), concurrency (E19),
+localization of the business day (E20–E23), the GR/IR write-off and restore (E24–E26),
+the mailbox (E27), performance (E28–E32, E35, E39–E42, E43), authority (E34, E44),
+the measured balance sheet (E45), the unified suite (E46), capacity evidence (E47),
+and company scope (E48 — organisation model, finance scope, and company-scoped
+procurement foundations; company receipts remain blocked)
   backend/README.md                how to run it, how authorisation works, what is proven
-  backend/app/platform/            config · ids · errors · db · tenancy · identity · audit · approval
+  backend/app/platform/            config · ids · errors · db · tenancy · identity · audit · approval · organisation
   backend/app/finance/             chart of accounts · posting engine · statements · equity/cash flow · notes · close · imports · parties, receivables & payables
-  backend/app/procurement/         purchase orders · goods receipts · the exact three-way match · the GR/IR accrual
+  backend/app/procurement/         purchase orders · goods receipts · the exact three-way match · the GR/IR accrual · company matching settings · company GR/IR declarations
   backend/sql/                     canonical schema (platform + fin + prc), roles, RLS policies, triggers, seeds
-  backend/migrations/              Alembic revisions applying that SQL
-  backend/tests/                   743 tests: unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes/receivables/payables/approval/procurement/GR-IR/parity harnesses
+  backend/migrations/              Alembic revisions applying that SQL (now through 0040)
+  backend/tests/                   unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes/receivables/payables/approval/procurement/GR-IR/company-scope harnesses
   evidence/platform/               actual Phase 1 test output
   evidence/finance/                actual accounting test output and negative controls
   evidence/procurement/            actual procurement test output: the month end to end, order/receipt/match/GR-IR invariants and their controls
@@ -101,13 +113,14 @@ python3 -m venv .venv
 ./tools/run_platform_checks.sh     # ruff · mypy --strict · pytest · isolation evidence · live HTTP smoke test
 ```
 
-Expected: **RESULT: PASS** — 359 database-free tests (142 skipped), 45 tenant-isolation assertions, 43 ledger,
+Expected: **RESULT: PASS** — the database-free suite (unit + API), 45 tenant-isolation assertions, 43 ledger,
 38 reporting, 18 analytics, 23 notes, 41 receivables, 35 payables and 21 subledger-parity assertions
 against a real PostgreSQL engine, plus 94 negative controls proving each harness can detect a leak
 or an accidental fix. Output is
-committed in [`evidence/platform/`](evidence/platform/) and [`evidence/finance/`](evidence/finance/).
+committed in [`evidence/platform/`](evidence/platform/) and [`evidence/finance/`](evidence/finance/). See
+[`PROJECT_MEMORY.md`](PROJECT_MEMORY.md) §8 for the current measured test counts.
 
-The 144 integration tests need a live PostgreSQL. Without Docker, the repository ships one:
+The integration suite needs a live PostgreSQL. Without Docker, the repository ships one:
 
 ```bash
 .venv/bin/pip install -r backend/requirements-local-pg.txt
