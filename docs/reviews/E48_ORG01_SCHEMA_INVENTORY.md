@@ -163,6 +163,8 @@ history (the regular API intentionally refuses assigning those accounts).
 ## Verification boundary
 
 This inventory was derived from repository SQL DDL, ORM mappings and service defaults. It is not evidence that a running database has
-no out-of-band changes. CI has applied the migrations through `0031` and passed the PostgreSQL 16 integration suite,
-including the company-scoped AR/AP proof; the canonical SQL also passes the PGlite isolation suite. These checks do not
-validate production data, out-of-band changes, company-specific concurrency, or a production-equivalent preflight run.
+no out-of-band changes. CI run `45349149063` applied migrations through `0031` and passed all four jobs. PostgreSQL 16
+integration coverage includes two-company AR/AP currency, controls, account guards and generated journal scope, plus direct
+company-scoped manual posting, rejection of a cross-company account, and refusal after the confirmed account-set snapshot
+becomes stale. The canonical SQL also passes the PGlite isolation suite. These checks do not validate production data,
+out-of-band changes, company-specific concurrency, or a production-equivalent preflight run.

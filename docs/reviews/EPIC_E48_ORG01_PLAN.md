@@ -81,11 +81,13 @@ postings unless the effective configuration and current account-set snapshot hav
 uses an account owned by that company.
 
 The canonical SQL passes parsing and the Alembic history check. CI has applied Alembic through `0031` on PostgreSQL 16;
-static analysis, Python unit/API tests, and the PGlite isolation/negative-control suites pass. A PostgreSQL 16 integration
-proof now creates two confirmed companies with distinct currencies, declares company AR/AP controls, verifies scoped AR
-and AP postings carry company scope onto their generated journals, and exercises database-level currency/account
-ownership guards. This is CI evidence only: production-equivalent preflight, company-specific concurrency probes, and
-production RLS/data validation have not run. Existing account ownership is not backfilled, other subledger entries are
+static analysis, Python unit/API tests, and the PGlite isolation/negative-control suites pass. PostgreSQL 16 integration
+coverage creates two confirmed companies with distinct currencies, declares company AR/AP controls, verifies scoped AR
+and AP postings carry company scope onto their generated journals, and exercises currency/account ownership guards.
+CI run `45349149063` additionally proves a scoped manual journal posts with confirmed company accounts, rejects an
+account owned by the other company, and refuses posting after the confirmed account-set snapshot becomes stale. This is
+CI evidence only: production-equivalent preflight, company-specific concurrency probes, and production RLS/data validation
+have not run. Existing account ownership is not backfilled, other subledger entries are
 not yet assigned company scope, and nullable `company_id` means the legacy/non-company transition remains open.
 Account-set changes intentionally stale the old confirmation fingerprint, but the set is not itself bitemporal.
 Retirement operations and owner-supplied company bootstrap/configuration also remain open. Do not
