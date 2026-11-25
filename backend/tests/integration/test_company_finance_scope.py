@@ -200,6 +200,29 @@ def company_books(tenant, actor):  # type: ignore[no-untyped-def]
     return {"tenant": tenant, "actor": me, "today": today, "first": first, "second": second}
 
 
+def _company_scope_write_snapshot(tenant: uuid.UUID) -> tuple[int, str | None, int, int, int]:
+    """Capture durable effects that fail-closed company operations must never leave behind."""
+    with admin_session() as session:
+        row = session.execute(
+            text(
+                "SELECT "
+                "(SELECT count(*) FROM fin.journal_entry WHERE tenant_id = :tenant) AS journal_count, "
+                "(SELECT max(entry_no)::text FROM fin.journal_entry WHERE tenant_id = :tenant) AS latest_entry_no, "
+                "(SELECT count(*) FROM prc.gr_ir_write_off WHERE tenant_id = :tenant) AS release_count, "
+                "(SELECT count(*) FROM prc.gr_ir_catch_up WHERE tenant_id = :tenant) AS catch_up_count, "
+                "(SELECT count(*) FROM prc.goods_receipt WHERE tenant_id = :tenant) AS receipt_count"
+            ),
+            {"tenant": tenant},
+        ).one()
+    return (
+        int(row.journal_count),
+        row.latest_entry_no,
+        int(row.release_count),
+        int(row.catch_up_count),
+        int(row.receipt_count),
+    )
+
+
 def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(company_books) -> None:  # type: ignore[no-untyped-def]
     tenant = company_books["tenant"]
     actor = company_books["actor"]
@@ -1000,6 +1023,7 @@ def test_company_purchase_order_approval_and_receipt_remain_blocked_until_consum
             )
     assert "company-scoped purchase-order approval is blocked" in str(direct_company_approval.value)
 
+    before_company_release_refusals = _company_scope_write_snapshot(tenant)
     with pytest.raises(AppError) as blocked_company_write_off:
         grir.write_off(
             tenant,
@@ -1054,6 +1078,28 @@ def test_company_purchase_order_approval_and_receipt_remain_blocked_until_consum
             )
     assert "PROC-GRIR-WRITE-OFF-INVALID" in str(blocked_direct_company_write_off.value)
 
+    with pytest.raises(DBAPIError) as blocked_direct_company_restore:
+        with tenant_session(tenant, actor) as session:
+            session.execute(
+                text(
+                    "INSERT INTO prc.gr_ir_write_off "
+                    "(id, tenant_id, order_line_id, kind, restores_id, quantity, unit_price, amount, "
+                    "written_off_on, reason, entry_id, created_by) "
+                    "VALUES (:id, :tenant, :line, 'RESTORE', :restore, 1, 12.5, 12.5, :today, "
+                    "'direct company restore test', :entry, :actor)"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "tenant": tenant,
+                    "line": line_id,
+                    "restore": uuid.uuid4(),
+                    "today": today,
+                    "entry": uuid.uuid4(),
+                    "actor": actor.user_id,
+                },
+            )
+    assert "PROC-GRIR-WRITE-OFF-INVALID" in str(blocked_direct_company_restore.value)
+
     with pytest.raises(DBAPIError) as blocked_direct_company_catch_up:
         with tenant_session(tenant, actor) as session:
             session.execute(
@@ -1103,6 +1149,7 @@ def test_company_purchase_order_approval_and_receipt_remain_blocked_until_consum
                 },
             )
     assert "PROC-RECEIPT-INVALID" in str(blocked_database_receipt.value)
+    assert _company_scope_write_snapshot(tenant) == before_company_release_refusals
 
 
 def test_company_grir_control_is_explicit_company_owned_and_does_not_enable_receipts(
