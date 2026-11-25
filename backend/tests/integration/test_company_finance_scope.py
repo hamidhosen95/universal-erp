@@ -1634,6 +1634,9 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
     )
     company_service.assign_company_accounts(tenant, first["id"], [company_grir_account.id], actor=actor)
     grir.declare_company(tenant, first["id"], account_code=company_grir_account.code, actor=actor)
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.company_gr_ir_control_count == 1
     # The company leg proof must not treat a legacy unscoped receipt as a source in this company's books.
     with tenant_session(tenant, actor) as session:
         legacy_receipt_company_value = session.execute(
