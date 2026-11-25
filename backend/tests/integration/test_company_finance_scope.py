@@ -884,6 +884,18 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
         ),
         actor=actor,
     )
+    approval.set_policy(
+        tenant,
+        PolicySet(
+            company_id=second["id"],
+            action_kind=ActionKind.JOURNAL_POST,
+            threshold_amount=D("50"),
+            currency="BDT",
+            approver_permission="platform.approval.decide",
+            effective_from=today,
+        ),
+        actor=actor,
+    )
 
     with tenant_session(tenant, actor) as session:
         tenant_policy = approval.policy_for(
@@ -909,9 +921,18 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
             today,
             company_id=second["id"],
         )
+        second_company_policy = approval.policy_for(
+            session,
+            tenant,
+            ActionKind.JOURNAL_POST.value,
+            "BDT",
+            today,
+            company_id=second["id"],
+        )
     assert tenant_policy is not None and tenant_policy.threshold_amount == D("1")
     assert company_policy is not None and company_policy.threshold_amount == D("10000")
     assert no_fallback is None
+    assert second_company_policy is not None and second_company_policy.threshold_amount == D("50")
 
     with pytest.raises(AppError) as omitted_scope:
         approval.request(
@@ -925,6 +946,20 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
             actor=actor,
         )
     assert omitted_scope.value.code == ErrorCode.APPROVAL_REQUEST_INVALID
+
+    with pytest.raises(AppError) as cross_company_subject:
+        approval.request(
+            tenant,
+            RequestCreate(
+                action_kind=ActionKind.JOURNAL_POST,
+                company_id=second["id"],
+                subject_id=draft.id,
+                amount=D("100"),
+                currency="BDT",
+            ),
+            actor=actor,
+        )
+    assert cross_company_subject.value.code == ErrorCode.APPROVAL_REQUEST_INVALID
 
     created = approval.request(
         tenant,
