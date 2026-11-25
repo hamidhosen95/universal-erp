@@ -373,6 +373,10 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     assert len(journal_companies) == 2
     assert all(row.document_company == row.journal_company == row.period_company for row in journal_companies)
     assert {row.document_company for row in journal_companies} == {first["id"], second["id"]}
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.scoped_ar_line_account_scope_mismatch_count == 0
+    assert tenant_facts.scoped_ap_line_account_scope_mismatch_count == 0
 
 
 def test_company_account_assignment_racing_confirmation_fails_closed(company_books) -> None:  # type: ignore[no-untyped-def]

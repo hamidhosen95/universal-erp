@@ -223,8 +223,7 @@ confirmation records bind to one exact configuration version and the account-set
 They still require PostgreSQL execution and concurrency/RLS verification. Configuration writes, account assignment,
 confirmation and posting share a tenant/company advisory lock, but its behavior is only parser- and contract-tested. The
 read-only operator instrument (`backend/tools/company_scope_preflight.py`) requires numeric Alembic revision `0044` or
-later and opens a PostgreSQL `READ ONLY` transaction. It reports source values, ownership and history counts, company-
-versus-legacy fiscal periods, posted-entry balance exceptions, explicit/legacy PO, receipt/receipt-line and GR/IR
+later and opens a PostgreSQL `READ ONLY` transaction. It reports source values, ownership and history counts, scoped AR/AP line-account mismatches, company-versus-legacy fiscal periods, posted-entry balance exceptions, explicit/legacy PO, receipt/receipt-line and GR/IR
 company/legacy invoice-match counts and parent-scope mismatches, separate write-off and restore counts (plus their combined total), catch-up counts, PO-line account-scope mismatches, release-to-order scope mismatches, restore-to-write-off parent mismatches, and company GR/IR declarations with account-ownership mismatches or a non-company target unit. These inventory counts do not infer ownership or
 authorize writes/backfills. Its disposable PostgreSQL mechanics are covered in CI run `45578812457`, but it has not
 been run against a production-equivalent database: `ERP_DATABASE_ADMIN_URL` is not configured in this workspace. Once

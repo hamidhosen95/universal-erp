@@ -42,6 +42,8 @@ def facts(**overrides: object) -> TenantFacts:
         "scoped_ap_document_count": 2,
         "scoped_ar_documents_missing_company_control": 1,
         "scoped_ap_documents_missing_company_control": 2,
+        "scoped_ar_line_account_scope_mismatch_count": 1,
+        "scoped_ap_line_account_scope_mismatch_count": 2,
         "scoped_documents_missing_effective_currency": 1,
         "purchase_order_count": 4,
         "company_purchase_order_count": 1,
@@ -156,6 +158,8 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["company_scoped_ap_documents"] == 2
     assert counts["scoped_ar_documents_missing_company_control"] == 1
     assert counts["scoped_ap_documents_missing_company_control"] == 2
+    assert counts["scoped_ar_lines_with_account_scope_mismatch"] == 1
+    assert counts["scoped_ap_lines_with_account_scope_mismatch"] == 2
     assert counts["scoped_documents_missing_effective_currency"] == 1
     assert counts["company_owned_purchase_orders"] == 1
     assert counts["legacy_tenant_purchase_orders"] == 3

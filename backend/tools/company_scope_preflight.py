@@ -89,6 +89,8 @@ class TenantFacts:
     scoped_ap_document_count: int
     scoped_ar_documents_missing_company_control: int
     scoped_ap_documents_missing_company_control: int
+    scoped_ar_line_account_scope_mismatch_count: int
+    scoped_ap_line_account_scope_mismatch_count: int
     scoped_documents_missing_effective_currency: int
     purchase_order_count: int
     company_purchase_order_count: int
@@ -192,6 +194,8 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "company_scoped_ap_documents": facts.scoped_ap_document_count,
             "scoped_ar_documents_missing_company_control": facts.scoped_ar_documents_missing_company_control,
             "scoped_ap_documents_missing_company_control": facts.scoped_ap_documents_missing_company_control,
+            "scoped_ar_lines_with_account_scope_mismatch": facts.scoped_ar_line_account_scope_mismatch_count,
+            "scoped_ap_lines_with_account_scope_mismatch": facts.scoped_ap_line_account_scope_mismatch_count,
             "scoped_documents_missing_effective_currency": facts.scoped_documents_missing_effective_currency,
             "purchase_orders": facts.purchase_order_count,
             "company_owned_purchase_orders": facts.company_purchase_order_count,
@@ -324,6 +328,18 @@ def _facts(conn: Any) -> list[TenantFacts]:
                                           AND c.party_type = 'SUPPLIER'
                                           AND c.account_id = d.control_account_id))
                        AS scoped_ap_documents_missing_company_control,
+                   (SELECT count(*) FROM fin.ar_line l
+                      JOIN fin.ar_document d ON d.tenant_id = l.tenant_id AND d.id = l.document_id
+                      LEFT JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                     WHERE l.tenant_id = t.id AND d.company_id IS NOT NULL
+                       AND (a.id IS NULL OR a.company_id IS DISTINCT FROM d.company_id))
+                       AS scoped_ar_line_account_scope_mismatch_count,
+                   (SELECT count(*) FROM fin.ap_line l
+                      JOIN fin.ap_document d ON d.tenant_id = l.tenant_id AND d.id = l.document_id
+                      LEFT JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                     WHERE l.tenant_id = t.id AND d.company_id IS NOT NULL
+                       AND (a.id IS NULL OR a.company_id IS DISTINCT FROM d.company_id))
+                       AS scoped_ap_line_account_scope_mismatch_count,
                    (SELECT count(*) FROM (
                        SELECT d.id FROM fin.ar_document d
                         WHERE d.tenant_id = t.id AND d.company_id IS NOT NULL
