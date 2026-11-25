@@ -39,5 +39,5 @@ def downgrade() -> None:
     conn.exec_driver_sql("DROP FUNCTION IF EXISTS fin.assert_company_period_close_proof()")
     apply_sql_files(
         op.get_bind(),
-        [SQL_DIR / "117_company_fiscal_periods.sql", SQL_DIR / "119_company_approval_scope.sql"],
+        [SQL_DIR / "117_company_fiscal_periods.sql", SQL_DIR / "121_company_procurement_orders.sql"],
     )

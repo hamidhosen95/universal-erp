@@ -120,10 +120,6 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
     IF NEW.company_id IS NOT NULL THEN
-        IF NEW.action_kind = 'PURCHASE_ORDER' THEN
-            RAISE EXCEPTION 'APPROVAL-POLICY-INVALID: company-scoped purchase-order approval remains blocked until its consumers are scoped'
-                USING ERRCODE = 'check_violation';
-        END IF;
         SELECT unit_type INTO v_unit_type
           FROM platform.organisation_unit
          WHERE tenant_id = NEW.tenant_id AND id = NEW.company_id;
@@ -132,15 +128,15 @@ BEGIN
                 USING ERRCODE = 'check_violation';
         END IF;
     END IF;
-    SELECT human_only INTO v_human_only FROM platform.permission WHERE code = NEW.approver_permission;
+    SELECT human_only INTO v_human_only
+      FROM platform.permission WHERE code = NEW.approver_permission;
     IF v_human_only IS NULL THEN
         RAISE EXCEPTION 'APPROVAL-POLICY-INVALID: permission % does not exist', NEW.approver_permission
             USING ERRCODE = 'check_violation';
     END IF;
     IF NOT v_human_only THEN
         RAISE EXCEPTION 'APPROVAL-POLICY-INVALID: % is not a human-only permission, so a machine could give the approval',
-            NEW.approver_permission
-            USING ERRCODE = 'check_violation';
+            NEW.approver_permission USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
 END;
@@ -186,25 +182,6 @@ BEGIN
                 USING ERRCODE = 'check_violation';
         END IF;
     END IF;
-
-    -- Purchase orders have not yet gained company ownership. Keep their request path explicitly
-    -- unscoped until procurement and its approval consumer move together.
-    IF NEW.subject_table = 'prc.purchase_order' THEN
-        EXECUTE format('SELECT count(*) FROM %s WHERE tenant_id = $1 AND id = $2', NEW.subject_table)
-            INTO v_subject USING NEW.tenant_id, NEW.subject_id;
-        IF v_subject = 0 THEN
-            RAISE EXCEPTION 'APPROVAL-SUBJECT-UNKNOWN: % % does not exist in this tenant',
-                NEW.subject_table, NEW.subject_id USING ERRCODE = 'check_violation';
-        END IF;
-        IF NEW.company_id IS NOT NULL THEN
-            RAISE EXCEPTION 'APPROVAL-REQUEST-INVALID: company-scoped purchase-order approval is blocked until procurement scope is implemented'
-                USING ERRCODE = 'check_violation';
-        END IF;
-        RETURN NEW;
-    END IF;
-
-    -- The other supported subjects already carry company_id. Require exact equality in both
-    -- directions so a tenant policy/request cannot govern a company-owned document by omission.
     EXECUTE format('SELECT count(*) FROM %s WHERE tenant_id = $1 AND id = $2', NEW.subject_table)
         INTO v_subject USING NEW.tenant_id, NEW.subject_id;
     IF v_subject = 0 THEN
