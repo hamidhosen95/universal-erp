@@ -551,7 +551,14 @@ def test_scoped_manual_journal_requires_current_company_confirmation(company_boo
         AccountCreate(code="81004", name="New scoped account", account_type="EXPENSE"),
         actor=actor,
     )
-    company_service.assign_company_accounts(tenant, first["id"], [extra.id], actor=actor)
+    # Exercise the database ownership guard directly: the current account-set fingerprint must still fail closed.
+    with tenant_session(tenant, actor) as session:
+        session.execute(
+            text(
+                "UPDATE fin.account SET company_id = :company " "WHERE tenant_id = :tenant AND id = :account"
+            ),
+            {"company": first["id"], "tenant": tenant, "account": extra.id},
+        )
 
     with pytest.raises(AppError) as stale_confirmation:
         fin.post_entry(
