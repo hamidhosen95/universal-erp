@@ -46,6 +46,7 @@ def facts(**overrides: object) -> TenantFacts:
         "purchase_order_count": 4,
         "company_purchase_order_count": 1,
         "legacy_purchase_order_count": 3,
+        "purchase_order_line_account_scope_mismatch_count": 1,
         "goods_receipt_count": 5,
         "company_goods_receipt_count": 1,
         "legacy_goods_receipt_count": 4,
@@ -153,6 +154,7 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["scoped_documents_missing_effective_currency"] == 1
     assert counts["company_owned_purchase_orders"] == 1
     assert counts["legacy_tenant_purchase_orders"] == 3
+    assert counts["purchase_order_lines_with_account_scope_mismatch"] == 1
     assert counts["company_owned_goods_receipts"] == 1
     assert counts["goods_receipts_with_parent_scope_mismatch"] == 0
     assert counts["gr_ir_write_off_and_restore_rows"] == 4

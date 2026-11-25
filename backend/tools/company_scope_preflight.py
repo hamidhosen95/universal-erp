@@ -93,6 +93,7 @@ class TenantFacts:
     purchase_order_count: int
     company_purchase_order_count: int
     legacy_purchase_order_count: int
+    purchase_order_line_account_scope_mismatch_count: int
     goods_receipt_count: int
     company_goods_receipt_count: int
     legacy_goods_receipt_count: int
@@ -190,6 +191,7 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "purchase_orders": facts.purchase_order_count,
             "company_owned_purchase_orders": facts.company_purchase_order_count,
             "legacy_tenant_purchase_orders": facts.legacy_purchase_order_count,
+            "purchase_order_lines_with_account_scope_mismatch": facts.purchase_order_line_account_scope_mismatch_count,
             "goods_receipts": facts.goods_receipt_count,
             "company_owned_goods_receipts": facts.company_goods_receipt_count,
             "legacy_tenant_goods_receipts": facts.legacy_goods_receipt_count,
@@ -334,6 +336,11 @@ def _facts(conn: Any) -> list[TenantFacts]:
                      WHERE po.tenant_id = t.id AND po.company_id IS NOT NULL) AS company_purchase_order_count,
                    (SELECT count(*) FROM prc.purchase_order po
                      WHERE po.tenant_id = t.id AND po.company_id IS NULL) AS legacy_purchase_order_count,
+                   (SELECT count(*) FROM prc.purchase_order_line pol
+                      JOIN prc.purchase_order po ON po.tenant_id = pol.tenant_id AND po.id = pol.order_id
+                      LEFT JOIN fin.account a ON a.tenant_id = pol.tenant_id AND a.id = pol.account_id
+                     WHERE pol.tenant_id = t.id AND (a.id IS NULL OR a.company_id IS DISTINCT FROM po.company_id))
+                       AS purchase_order_line_account_scope_mismatch_count,
                    (SELECT count(*) FROM prc.goods_receipt r WHERE r.tenant_id = t.id) AS goods_receipt_count,
                    (SELECT count(*) FROM prc.goods_receipt r
                       WHERE r.tenant_id = t.id AND r.company_id IS NOT NULL) AS company_goods_receipt_count,

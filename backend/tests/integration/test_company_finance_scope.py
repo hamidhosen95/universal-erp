@@ -1280,6 +1280,7 @@ def test_company_purchase_order_approval_and_receipt_remain_blocked_until_consum
     assert tenant_facts.purchase_order_count == 2
     assert tenant_facts.company_purchase_order_count == 1
     assert tenant_facts.legacy_purchase_order_count == 1
+    assert tenant_facts.purchase_order_line_account_scope_mismatch_count == 0
 
     with pytest.raises(DBAPIError) as database_account_scope:
         with admin_session() as session:
