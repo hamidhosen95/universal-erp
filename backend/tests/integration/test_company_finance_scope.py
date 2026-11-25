@@ -44,6 +44,7 @@ from app.platform.clock import tenant_business_date
 from app.platform.db.engine import admin_session
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
+from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
 from app.platform.identity.service import bootstrap_owner
 from app.platform.organisation import company_service, service as organisation
@@ -461,37 +462,39 @@ def test_scoped_posting_does_not_fall_back_to_legacy_tenant_period(company_books
     assert missing_company_period.value.code == ErrorCode.FIN_PERIOD_NOT_FOUND
 
 
-def test_company_period_close_fails_closed_until_close_consumers_are_scoped(company_books) -> None:  # type: ignore[no-untyped-def]
+def test_company_period_close_uses_exact_scope_and_company_approval(company_books) -> None:  # type: ignore[no-untyped-def]
     tenant = company_books["tenant"]
     actor = company_books["actor"]
-    first = company_books["first"]
     today = company_books["today"]
+    first = company_books["first"]
+    second = company_books["second"]
     period_id = _create_company_period(tenant, actor, first["id"], today, starts_on=today.replace(day=1))
-    with pytest.raises(AppError) as same_company_overlap:
-        fin.create_period(
-            tenant,
-            PeriodCreate(
-                code=f"{today.year:04d}-{today.month:02d}",
-                company_id=first["id"],
-                starts_on=today,
-                ends_on=today.replace(day=calendar.monthrange(today.year, today.month)[1]),
-            ),
-            actor=actor,
-        )
-    assert same_company_overlap.value.code == ErrorCode.FIN_PERIOD_OVERLAP
+    second_period_id = _create_company_period(
+        tenant, actor, second["id"], today, starts_on=today.replace(day=1)
+    )
+
+    # A draft owned by another company must not block this company's close.
+    fin.post_entry(
+        tenant,
+        JournalEntryCreate(
+            company_id=second["id"],
+            entry_date=today,
+            currency="BDT",
+            description="Other-company draft does not block this close",
+            post=False,
+            lines=[
+                JournalLineIn(account_code=second["expense"], debit=D("5")),
+                JournalLineIn(account_code=second["income"], credit=D("5")),
+            ],
+        ),
+        actor=actor,
+    )
 
     with pytest.raises(AppError) as direct_close:
         fin.close_period(tenant, period_id, actor=actor)
     assert direct_close.value.code == ErrorCode.FIN_CLOSE_BLOCKED
 
-    with pytest.raises(AppError) as checklist_close:
-        reporting.run_close(tenant, period_id, actor=actor)
-    assert checklist_close.value.code == ErrorCode.FIN_CLOSE_BLOCKED
-
-    with pytest.raises(AppError) as result_transfer:
-        reporting.post_closing_entries(tenant, period_id=period_id, actor=actor)
-    assert result_transfer.value.code == ErrorCode.FIN_CLOSE_BLOCKED
-
+    # Direct SQL cannot bypass the recorded checklist proof.
     with pytest.raises(DBAPIError) as direct_database_close:
         with admin_session() as session:
             session.execute(
@@ -501,7 +504,153 @@ def test_company_period_close_fails_closed_until_close_consumers_are_scoped(comp
                 ),
                 {"actor": actor.user_id, "tenant": tenant, "period": period_id},
             )
-    assert "FIN-CLOSE-COMPANY-SCOPE" in str(direct_database_close.value)
+    assert "FIN-CLOSE-COMPANY-PROOF" in str(direct_database_close.value)
+
+    approval.set_policy(
+        tenant,
+        PolicySet(
+            action_kind=ActionKind.PERIOD_CLOSE,
+            company_id=first["id"],
+            threshold_amount=D("0"),
+            currency="USD",
+            approver_permission=Permission.PERIOD_CLOSE.value,
+            requires_second_human=True,
+            effective_from=today,
+        ),
+        actor=actor,
+    )
+    with pytest.raises(AppError) as no_approval:
+        reporting.run_close(tenant, period_id, actor=actor)
+    assert no_approval.value.code == ErrorCode.APPROVAL_REQUIRED
+
+    request = approval.request(
+        tenant,
+        RequestCreate(
+            action_kind=ActionKind.PERIOD_CLOSE,
+            company_id=first["id"],
+            subject_id=period_id,
+            amount=D("0"),
+            currency="USD",
+        ),
+        actor=actor,
+    )
+    checker_row, _ = bootstrap_owner(
+        tenant_id=tenant,
+        email=f"checker-{tenant.hex[:12]}@company-close.test",
+        display_name="Company close checker",
+    )
+    checker = Principal(
+        tenant_id=tenant,
+        user_id=checker_row.id,
+        email=checker_row.email,
+        roles=actor.roles,
+        permissions=actor.permissions,
+        actor_type=actor.actor_type,
+    )
+    approval.approve(tenant, request.id, actor=checker)
+
+    run = reporting.run_close(tenant, period_id, actor=actor)
+    assert run.status == "CLOSED"
+    assert next(step for step in run.steps if step.code == "NO_DRAFT_ENTRIES").status == "PASSED"
+    with tenant_session(tenant, actor) as session:
+        statuses = session.execute(
+            text(
+                "SELECT company_id, status FROM fin.fiscal_period WHERE tenant_id = :tenant AND id = ANY(:ids)"
+            ),
+            {"tenant": tenant, "ids": [period_id, second_period_id]},
+        ).all()
+    assert {row.company_id: row.status for row in statuses} == {
+        first["id"]: "CLOSED",
+        second["id"]: "OPEN",
+    }
+
+
+def test_company_result_transfer_posts_to_company_retained_earnings(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    today = company_books["today"]
+    company = company_books["first"]
+    period_id = _create_company_period(tenant, actor, company["id"], today, starts_on=today.replace(day=1))
+    retained = fin.create_account(
+        tenant,
+        AccountCreate(code="81004", name="Company retained earnings", account_type="EQUITY"),
+        actor=actor,
+    )
+    cash = fin.create_account(
+        tenant,
+        AccountCreate(code="81005", name="Company cash", account_type="ASSET"),
+        actor=actor,
+    )
+    with tenant_session(tenant, actor) as session:
+        additional_ids = list(
+            session.scalars(
+                text("SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = ANY(:codes)"),
+                {"tenant": tenant, "codes": [retained.code, cash.code]},
+            )
+        )
+    company_service.assign_company_accounts(tenant, company["id"], additional_ids, actor=actor)
+    config, _, _, _ = company_service.get_configuration_status(tenant, company["id"], effective_on=today)
+    company_service.confirm_configuration(
+        tenant, company["id"], config.id, "Confirm close accounts", actor=actor
+    )
+
+    for section in (
+        SectionCreate(statement="PL", code="PL-CLOSE-INC", name="Income", side="CREDIT", sort_order=10),
+        SectionCreate(statement="PL", code="PL-CLOSE-EXP", name="Expenses", side="DEBIT", sort_order=20),
+        SectionCreate(
+            statement="BS",
+            code="BS-CLOSE-RETAIN",
+            name="Retained earnings",
+            side="CREDIT",
+            sort_order=30,
+            is_retained_earnings=True,
+        ),
+        SectionCreate(statement="BS", code="BS-CLOSE-CASH", name="Cash", side="DEBIT", sort_order=40),
+    ):
+        reporting.create_section(tenant, section, actor=actor)
+    for account_code, section_code in (
+        (company["income"], "PL-CLOSE-INC"),
+        (company["expense"], "PL-CLOSE-EXP"),
+        (retained.code, "BS-CLOSE-RETAIN"),
+        (cash.code, "BS-CLOSE-CASH"),
+    ):
+        reporting.set_mapping(
+            tenant, MappingSet(account_code=account_code, section_code=section_code), actor=actor
+        )
+
+    fin.post_entry(
+        tenant,
+        JournalEntryCreate(
+            company_id=company["id"],
+            entry_date=today,
+            currency="USD",
+            description="Company close result fixture",
+            lines=[
+                JournalLineIn(account_code=company["expense"], debit=D("60")),
+                JournalLineIn(account_code=cash.code, debit=D("40")),
+                JournalLineIn(account_code=company["income"], credit=D("100")),
+            ],
+        ),
+        actor=actor,
+    )
+    closing = reporting.post_closing_entries(tenant, period_id=period_id, actor=actor)
+    assert closing.company_id == company["id"]
+    assert closing.currency == "USD"
+    with tenant_session(tenant, actor) as session:
+        lines = session.execute(
+            text(
+                "SELECT a.code, l.debit, l.credit FROM fin.journal_line l "
+                "JOIN fin.account a ON a.id = l.account_id AND a.tenant_id = l.tenant_id "
+                "WHERE l.tenant_id = :tenant AND l.entry_id = :entry ORDER BY a.code"
+            ),
+            {"tenant": tenant, "entry": closing.id},
+        ).all()
+    retained_line = next(line for line in lines if line.code == retained.code)
+    assert (retained_line.debit, retained_line.credit) == (D("0.0000"), D("40.0000"))
+
+    run = reporting.run_close(tenant, period_id, actor=actor)
+    assert run.status == "CLOSED"
+    assert fin.trial_balance(tenant, today, company_id=company["id"]).balanced
 
 
 def test_company_aging_is_explicit_and_never_inherits_tenant_buckets(company_books) -> None:  # type: ignore[no-untyped-def]

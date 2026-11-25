@@ -199,13 +199,13 @@ def close_period(
         period = session.get(FiscalPeriod, period_id, with_for_update=True)
         if period is None:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
+        if period.status == "CLOSED":
+            raise AppError(ErrorCode.CONFLICT, "period is already closed")
         if period.company_id is not None:
             raise AppError(
                 ErrorCode.FIN_CLOSE_BLOCKED,
-                "company-period close controls are not yet company-scoped; this period remains open",
+                "company periods must be closed through the scoped close checklist",
             )
-        if period.status == "CLOSED":
-            raise AppError(ErrorCode.CONFLICT, "period is already closed")
         # E07: closing a period is not a money movement, so the amount is zero — a policy with a
         # threshold of zero is how a tenant says "every close needs a second pair of eyes".
         approval.require_approval(
