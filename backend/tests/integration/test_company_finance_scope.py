@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import calendar
 import datetime
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 
 import pytest
@@ -371,6 +373,75 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     assert len(journal_companies) == 2
     assert all(row.document_company == row.journal_company == row.period_company for row in journal_companies)
     assert {row.document_company for row in journal_companies} == {first["id"], second["id"]}
+
+
+def test_company_account_assignment_racing_confirmation_fails_closed(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    first = company_books["first"]
+    today = company_books["today"]
+
+    new_configuration = company_service.write_configuration(
+        tenant,
+        first["id"],
+        CompanyConfigurationWrite(
+            effective_from=today,
+            legal_name="Company 10 Ltd",
+            jurisdiction_code="BD",
+            functional_currency="USD",
+            fiscal_calendar_variant="BD_STANDARD",
+            tax_registration_set=[],
+            sealing_dates=[],
+            lock_dates=[],
+        ),
+        actor=actor,
+    )[0]
+    account = fin.create_account(
+        tenant,
+        AccountCreate(code="89991", name="Concurrent membership account", account_type="EXPENSE"),
+        actor=actor,
+    )
+    barrier = threading.Barrier(2)
+
+    def assign_account() -> None:
+        barrier.wait(timeout=10)
+        company_service.assign_company_accounts(tenant, first["id"], [account.id], actor=actor)
+
+    def confirm_configuration() -> None:
+        barrier.wait(timeout=10)
+        company_service.confirm_configuration(
+            tenant,
+            first["id"],
+            new_configuration.id,
+            "Concurrent account assignment proof",
+            actor=actor,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assignment = pool.submit(assign_account)
+        confirmation = pool.submit(confirm_configuration)
+        assignment.result(timeout=30)
+        confirmation.result(timeout=30)
+
+    config, account_count, missing, valid_confirmation = company_service.get_configuration_status(
+        tenant, first["id"], effective_on=today
+    )
+    assert config.id == new_configuration.id
+    assert account_count == 5
+    assert missing == ()
+    with tenant_session(tenant, actor) as session:
+        confirmation_state = session.execute(
+            text(
+                "SELECT company_confirmation FROM platform.organisation_unit "
+                "WHERE tenant_id = :tenant AND id = :company"
+            ),
+            {"tenant": tenant, "company": first["id"]},
+        ).scalar_one()
+    if confirmation_state == "CONFIRMED":
+        assert valid_confirmation is not None
+    else:
+        assert confirmation_state == "UNCONFIRMED"
+        assert valid_confirmation is None
 
 
 def test_scoped_manual_journal_requires_current_company_confirmation(company_books) -> None:  # type: ignore[no-untyped-def]
