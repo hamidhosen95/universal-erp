@@ -6,7 +6,7 @@ present, and whether the proposed first-wave account/journal ownership is still 
 It deliberately does not turn tenant name, slug, or region into legal identity, and does not
 claim the result proves live migration safety; the output is an input to the reviewed migration.
 
-Usage (from ``backend/`` after migration 0032):
+Usage (from ``backend/`` after migration 0044 or a later numeric revision):
 
     python tools/company_scope_preflight.py
     python tools/company_scope_preflight.py --out /secure/path/company-scope-preflight.json
@@ -20,12 +20,14 @@ import json
 import re
 import sys
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.pool import NullPool
 
 _BACKEND = Path(__file__).resolve().parent.parent
@@ -33,6 +35,29 @@ if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
+_MINIMUM_SCHEMA_REVISION = 44
+
+
+def _validate_schema_revisions(revisions: Sequence[str]) -> None:
+    """Refuse incomplete/stale schema snapshots instead of emitting a partial ownership report."""
+    if not revisions:
+        raise RuntimeError("Cannot run company-scope preflight: alembic_version contains no active revision.")
+    try:
+        numeric_revisions = [int(revision) for revision in revisions]
+    except ValueError as exc:
+        raise RuntimeError(
+            "Cannot verify schema age: Alembic revision IDs are not numeric; review this tool before proceeding."
+        ) from exc
+    stale = [
+        revision
+        for revision, numeric in zip(revisions, numeric_revisions, strict=True)
+        if numeric < _MINIMUM_SCHEMA_REVISION
+    ]
+    if stale:
+        raise RuntimeError(
+            "Company-scope preflight requires numeric revision 0044 or later; "
+            f"active revision(s) are {', '.join(stale)}."
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +173,16 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
         "safe_to_auto_confirm": False,
         "writes_performed": False,
     }
+
+
+def _assert_schema_revision(conn: Any) -> None:
+    try:
+        revisions = conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
+    except SQLAlchemyError as exc:
+        raise RuntimeError(
+            "Cannot verify Alembic schema revision; apply migration 0044 before running company-scope preflight."
+        ) from exc
+    _validate_schema_revisions(revisions)
 
 
 def _facts(conn: Any) -> list[TenantFacts]:
@@ -296,7 +331,7 @@ def build_report(rows: list[TenantFacts]) -> dict[str, Any]:
     return {
         "report": "E48 legacy company ownership preflight",
         "generated_at": datetime.datetime.now(datetime.UTC).isoformat(),
-        "schema_requirement": "0032 company_fiscal_periods",
+        "schema_requirement": "numeric Alembic revision 0044 or later (company_period_close)",
         "read_only": True,
         "tenant_count": len(rows),
         "tenants": [_row_report(row) for row in rows],
@@ -325,7 +360,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     engine = _engine()
     try:
-        with engine.connect() as conn:
+        with engine.connect() as conn, conn.begin():
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+            _assert_schema_revision(conn)
             rows = _facts(conn)
     finally:
         engine.dispose()

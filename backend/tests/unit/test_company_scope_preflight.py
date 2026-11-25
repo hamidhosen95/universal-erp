@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import uuid
 
-from tools.company_scope_preflight import TenantFacts, _row_report, build_report
+import pytest
+
+from tools.company_scope_preflight import (
+    TenantFacts,
+    _row_report,
+    _validate_schema_revisions,
+    build_report,
+)
 
 
 def facts(**overrides: object) -> TenantFacts:
@@ -82,11 +89,23 @@ def test_preflight_marks_partial_or_existing_ownership_for_review() -> None:
     assert existing_company["first_wave_ownership_unassigned"] is False
 
 
+def test_preflight_requires_current_scope_migrations() -> None:
+    with pytest.raises(RuntimeError, match="contains no active revision"):
+        _validate_schema_revisions([])
+    with pytest.raises(RuntimeError, match="requires numeric revision 0044"):
+        _validate_schema_revisions(["0043"])
+    with pytest.raises(RuntimeError, match="revision IDs are not numeric"):
+        _validate_schema_revisions(["unknown-head"])
+
+    _validate_schema_revisions(["0044"])
+    _validate_schema_revisions(["0045"])
+
+
 def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     report = build_report([facts()])
 
     assert report["read_only"] is True
-    assert report["schema_requirement"] == "0032 company_fiscal_periods"
+    assert report["schema_requirement"] == "numeric Alembic revision 0044 or later (company_period_close)"
     assert report["tenant_count"] == 1
     assert report["tenants"][0]["writes_performed"] is False
     counts = report["tenants"][0]["counts"]
