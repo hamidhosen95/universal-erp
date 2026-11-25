@@ -375,7 +375,8 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     assert {row.document_company for row in journal_companies} == {first["id"], second["id"]}
     with admin_session() as session:
         tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
-    assert tenant_facts.scoped_ar_line_account_scope_mismatch_count == 0
+    # The earlier deliberately corrupted draft remains in the book and should be visible to preflight.
+    assert tenant_facts.scoped_ar_line_account_scope_mismatch_count == 1
     assert tenant_facts.scoped_ap_line_account_scope_mismatch_count == 0
 
 
