@@ -117,6 +117,7 @@ class TenantFacts:
     legacy_gr_ir_catch_up_count: int
     gr_ir_catch_up_scope_mismatch_count: int
     company_gr_ir_control_count: int
+    company_gr_ir_control_scope_mismatch_count: int
     ar_control_row_count: int
     ar_control_accounts_company_owned: int
     company_control_row_count: int
@@ -213,6 +214,7 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "legacy_tenant_gr_ir_catch_up_rows": facts.legacy_gr_ir_catch_up_count,
             "gr_ir_catch_up_rows_with_parent_scope_mismatch": facts.gr_ir_catch_up_scope_mismatch_count,
             "company_gr_ir_control_declarations": facts.company_gr_ir_control_count,
+            "company_gr_ir_controls_with_account_scope_mismatch": facts.company_gr_ir_control_scope_mismatch_count,
             "tenant_level_ar_ap_control_rows": facts.ar_control_row_count,
             "tenant_level_controls_currently_on_company_owned_accounts": facts.ar_control_accounts_company_owned,
             "company_level_control_rows": facts.company_control_row_count,
@@ -403,6 +405,10 @@ def _facts(conn: Any) -> list[TenantFacts]:
                        AS gr_ir_catch_up_scope_mismatch_count,
                    (SELECT count(*) FROM prc.company_control_account c WHERE c.tenant_id = t.id)
                        AS company_gr_ir_control_count,
+                   (SELECT count(*) FROM prc.company_control_account c
+                      JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
+                      WHERE c.tenant_id = t.id AND a.company_id IS DISTINCT FROM c.company_id)
+                       AS company_gr_ir_control_scope_mismatch_count,
                    (SELECT count(*) FROM fin.ar_control c WHERE c.tenant_id = t.id) AS ar_control_row_count,
                    (SELECT count(*) FROM fin.ar_control c
                       JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
