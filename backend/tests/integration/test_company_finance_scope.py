@@ -508,6 +508,86 @@ def test_period_list_defaults_to_legacy_and_company_filter_is_exact(company_book
     assert fin.list_periods(tenant, company_id=uuid.uuid4()) == []
 
 
+def test_foreign_tenant_company_id_cannot_be_read_or_assigned(company_books, tenant, actor) -> None:  # type: ignore[no-untyped-def]
+    current_tenant = company_books["tenant"]
+    current_actor = company_books["actor"]
+    today = company_books["today"]
+
+    from app.platform.tenancy.schemas import TenantCreate
+    from app.platform.tenancy.service import provision_tenant
+
+    foreign_tenant = provision_tenant(
+        TenantCreate(
+            slug=f"foreign-{uuid.uuid4().hex[:10]}",
+            name="Foreign tenant",
+            region="bd-dhaka-1",
+            created_by=uuid.uuid4(),
+        )
+    ).id
+    foreign_base_actor = actor(foreign_tenant)
+    foreign_owner, _ = bootstrap_owner(
+        tenant_id=foreign_tenant,
+        email=f"owner-{foreign_tenant.hex[:12]}@company-scope.test",
+        display_name="Foreign tenant owner",
+    )
+    foreign_actor = Principal(
+        tenant_id=foreign_tenant,
+        user_id=foreign_owner.id,
+        email=foreign_owner.email,
+        roles=foreign_base_actor.roles,
+        permissions=foreign_base_actor.permissions,
+        actor_type=foreign_base_actor.actor_type,
+    )
+    group, _ = organisation.create_unit(
+        foreign_tenant,
+        UnitCreate(unit_type="GROUP", code="FOREIGN-G", name="Foreign group", effective_from=today),
+        actor=foreign_actor,
+    )
+    legal_entity, _ = organisation.create_unit(
+        foreign_tenant,
+        UnitCreate(
+            unit_type="LEGAL_ENTITY",
+            code="FOREIGN-LE",
+            name="Foreign legal entity",
+            parent_unit_id=group.id,
+            effective_from=today,
+        ),
+        actor=foreign_actor,
+    )
+    foreign_company, _ = organisation.create_unit(
+        foreign_tenant,
+        UnitCreate(
+            unit_type="COMPANY",
+            code="FOREIGN-CO",
+            name="Foreign company",
+            parent_unit_id=legal_entity.id,
+            effective_from=today,
+        ),
+        actor=foreign_actor,
+    )
+
+    with tenant_session(current_tenant, current_actor) as session:
+        invisible = session.execute(
+            text("SELECT id FROM platform.organisation_unit WHERE id = :company"),
+            {"company": foreign_company.id},
+        ).scalar_one_or_none()
+    assert invisible is None
+    assert fin.list_periods(current_tenant, company_id=foreign_company.id) == []
+
+    with pytest.raises(AppError) as foreign_period_owner:
+        fin.create_period(
+            current_tenant,
+            PeriodCreate(
+                code=f"{today.year:04d}-{today.month:02d}",
+                company_id=foreign_company.id,
+                starts_on=today,
+                ends_on=today,
+            ),
+            actor=current_actor,
+        )
+    assert foreign_period_owner.value.code == ErrorCode.ORG_PARENT_INVALID
+
+
 def test_company_period_close_uses_exact_scope_and_company_approval(company_books) -> None:  # type: ignore[no-untyped-def]
     tenant = company_books["tenant"]
     actor = company_books["actor"]
