@@ -394,3 +394,55 @@ def test_an_unmapped_balance_is_reported_as_a_refusal(
 
 def test_the_statements_require_authentication(client: TestClient) -> None:
     assert client.get("/api/v1/finance/statements/balance-sheet").status_code == 401
+
+
+def test_statement_routes_forward_exact_company_scope(
+    client: TestClient, as_principal: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    as_principal(principal(permissions={Permission.ENTRY_READ}))
+    company_id = uuid.uuid4()
+    received: dict[str, uuid.UUID | None] = {}
+
+    def profit_and_loss_reader(tenant_id: uuid.UUID, **kwargs: Any) -> StatementOut:
+        received["profit_and_loss"] = kwargs.get("company_id")
+        return _statement().model_copy(update={"company_id": company_id})
+
+    def balance_sheet_reader(tenant_id: uuid.UUID, **kwargs: Any) -> StatementOut:
+        received["balance_sheet"] = kwargs.get("company_id")
+        return _statement().model_copy(update={"company_id": company_id})
+
+    monkeypatch.setattr(finance_api.reporting, "profit_and_loss", profit_and_loss_reader)
+    monkeypatch.setattr(finance_api.reporting, "balance_sheet", balance_sheet_reader)
+
+    # The equity and cash-flow route stubs are already installed by the autouse fixture; replace them
+    # with capture wrappers while preserving their valid response shapes.
+    original_equity = finance_api.reporting.equity_statement
+    original_cash_flow = finance_api.reporting.cash_flow_statement
+
+    def equity_reader(tenant_id: uuid.UUID, **kwargs: Any) -> EquityStatementOut:
+        received["equity_statement"] = kwargs.get("company_id")
+        return original_equity(tenant_id, **kwargs)
+
+    def cash_flow_reader(tenant_id: uuid.UUID, **kwargs: Any) -> CashFlowOut:
+        received["cash_flow_statement"] = kwargs.get("company_id")
+        return original_cash_flow(tenant_id, **kwargs)
+
+    monkeypatch.setattr(finance_api.reporting, "equity_statement", equity_reader)
+    monkeypatch.setattr(finance_api.reporting, "cash_flow_statement", cash_flow_reader)
+
+    date_range = {"start": "2026-11-01", "end": "2026-11-30", "company_id": str(company_id)}
+    assert client.get("/api/v1/finance/statements/profit-and-loss", params=date_range).status_code == 200
+    assert (
+        client.get(
+            "/api/v1/finance/statements/balance-sheet", params={"company_id": str(company_id)}
+        ).status_code
+        == 200
+    )
+    assert client.get("/api/v1/finance/statements/equity", params=date_range).status_code == 200
+    assert client.get("/api/v1/finance/statements/cash-flow", params=date_range).status_code == 200
+    assert received == {
+        "profit_and_loss": company_id,
+        "balance_sheet": company_id,
+        "equity_statement": company_id,
+        "cash_flow_statement": company_id,
+    }

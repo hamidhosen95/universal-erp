@@ -37,6 +37,8 @@ from app.finance.schemas import (
     JournalLineIn,
     PartyCreate,
     PeriodCreate,
+    MappingSet,
+    SectionCreate,
 )
 from app.platform.clock import tenant_business_date
 from app.platform.db.engine import admin_session
@@ -1269,3 +1271,131 @@ def test_company_grir_accrual_draft_uses_exact_account_currency_and_period(compa
             (company["expense"], D("12.5000"), D("0.0000")),
             (company_grir.code, D("0.0000"), D("12.5000")),
         ]
+
+
+def test_company_statements_use_exact_company_projection_and_legacy_reports_exclude_it(
+    company_books,
+) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    today = company_books["today"]
+    first = company_books["first"]
+    second = company_books["second"]
+
+    reporting.create_section(
+        tenant,
+        SectionCreate(statement="PL", code="PL-ORG-INC", name="Revenue", side="CREDIT", sort_order=10),
+        actor=actor,
+    )
+    reporting.create_section(
+        tenant,
+        SectionCreate(statement="PL", code="PL-ORG-EXP", name="Expenses", side="DEBIT", sort_order=20),
+        actor=actor,
+    )
+    reporting.create_section(
+        tenant,
+        SectionCreate(
+            statement="BS",
+            code="BS-ORG-CASH",
+            name="Cash",
+            side="DEBIT",
+            sort_order=10,
+            cashflow_category="OPERATING",
+        ),
+        actor=actor,
+    )
+    cash_accounts = {}
+    for company, suffix in ((first, "10"), (second, "20")):
+        cash = fin.create_account(
+            tenant,
+            AccountCreate(code=f"81{suffix}04", name=f"Cash {suffix}", account_type="ASSET"),
+            actor=actor,
+        )
+        company_service.assign_company_accounts(tenant, company["id"], [cash.id], actor=actor)
+        config, _, _, _ = company_service.get_configuration_status(tenant, company["id"], effective_on=today)
+        company_service.confirm_configuration(
+            tenant, company["id"], config.id, "Confirm added cash account for report test", actor=actor
+        )
+        cash_accounts[str(company["id"])] = cash
+        reporting.set_mapping(
+            tenant,
+            MappingSet(account_code=company["income"], section_code="PL-ORG-INC"),
+            actor=actor,
+        )
+        reporting.set_mapping(
+            tenant,
+            MappingSet(account_code=company["expense"], section_code="PL-ORG-EXP"),
+            actor=actor,
+        )
+        reporting.set_mapping(
+            tenant,
+            MappingSet(account_code=cash.code, section_code="BS-ORG-CASH"),
+            actor=actor,
+        )
+        _create_company_period(tenant, actor, company["id"], today, starts_on=today.replace(day=1))
+
+    for company, currency, expense, cash in (
+        (first, "USD", "10", "5"),
+        (second, "BDT", "20", "10"),
+    ):
+        fin.post_entry(
+            tenant,
+            JournalEntryCreate(
+                company_id=company["id"],
+                entry_date=today,
+                currency=currency,
+                description=f"Scoped company {company['id']} report fixture",
+                lines=[
+                    JournalLineIn(account_code=company["expense"], debit=D(expense)),
+                    JournalLineIn(account_code=cash_accounts[str(company["id"])].code, debit=D(cash)),
+                    JournalLineIn(account_code=company["income"], credit=D(str(int(expense) + int(cash)))),
+                ],
+            ),
+            actor=actor,
+        )
+
+    first_report = reporting.profit_and_loss(tenant, start=today, end=today, company_id=first["id"])
+    second_report = reporting.profit_and_loss(tenant, start=today, end=today, company_id=second["id"])
+    legacy_report = reporting.profit_and_loss(tenant, start=today, end=today)
+    first_trial_balance = fin.trial_balance(tenant, today, company_id=first["id"])
+    second_trial_balance = fin.trial_balance(tenant, today, company_id=second["id"])
+    legacy_trial_balance = fin.trial_balance(tenant, today)
+    assert first_trial_balance.company_id == first["id"]
+    assert first_trial_balance.currency == "USD"
+    assert (first_trial_balance.total_debit, first_trial_balance.total_credit) == (D("15.0000"), D("15.0000"))
+    assert second_trial_balance.company_id == second["id"]
+    assert (second_trial_balance.total_debit, second_trial_balance.total_credit) == (
+        D("30.0000"),
+        D("30.0000"),
+    )
+    assert legacy_trial_balance.company_id is None
+    assert legacy_trial_balance.total_debit == legacy_trial_balance.total_credit == D("0")
+    assert first_report.company_id == first["id"]
+    assert first_report.currency == "USD"
+    assert first_report.net_result == D("5.0000")
+    assert second_report.company_id == second["id"]
+    assert second_report.currency == "BDT"
+    assert second_report.net_result == D("10.0000")
+    assert legacy_report.company_id is None
+    assert legacy_report.net_result == D("0")
+
+    projection_check = reporting.verify_projection(tenant, as_of=today)
+    assert projection_check.consistent is True
+    assert projection_check.company_projections_checked == 2
+    assert projection_check.company_projection_rows > 0
+
+    with tenant_session(tenant, actor) as session:
+        assert (
+            session.execute(
+                text("SELECT count(*) FROM fin.verify_account_company_rollup(:tenant, :company, :as_of)"),
+                {"tenant": tenant, "company": first["id"], "as_of": today},
+            ).scalar_one()
+            == 0
+        )
+        assert (
+            session.execute(
+                text("SELECT count(*) FROM fin.verify_account_rollup(:tenant, :as_of)"),
+                {"tenant": tenant, "as_of": today},
+            ).scalar_one()
+            == 0
+        )

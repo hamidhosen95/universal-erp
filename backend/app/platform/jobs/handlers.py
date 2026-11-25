@@ -154,6 +154,8 @@ def ledger_projection_check(tenant_id: uuid.UUID) -> dict[str, Any]:
         "consistent": check.consistent,
         "accounts_with_drift": check.accounts_with_drift,
         "projection_rows": check.projection_rows,
+        "company_projections_checked": check.company_projections_checked,
+        "company_projection_rows": check.company_projection_rows,
     }
     if check.consistent:
         return result
@@ -173,6 +175,7 @@ def ledger_projection_check(tenant_id: uuid.UUID) -> dict[str, Any]:
     # Both figures on the alarm, because "an account drifted" sends somebody to a database, and "1010: projected
     # debit 0, ledger debit 800" sends them to the morning's restore — the only two causes there are.
     named = "; ".join(
+        f"{f'company {row.company_id}' if row.company_id is not None else 'legacy'} "
         f"{row.account_code or '?'}: projected debit {row.projected_debit} credit {row.projected_credit} "
         f"({row.projected_lines} lines), ledger debit {row.ledger_debit} credit {row.ledger_credit} "
         f"({row.ledger_lines} lines)"

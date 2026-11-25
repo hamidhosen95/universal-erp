@@ -44,7 +44,12 @@ pytestmark = pytest.mark.integration
 TODAY = datetime.date(2026, 11, 15)
 MONTH_START = datetime.date(2026, 11, 1)
 CODE = "nightly.stats"
-BOOK_TABLES = ("fin.journal_entry", "fin.journal_line", "fin.account_rollup")
+BOOK_TABLES = (
+    "fin.journal_entry",
+    "fin.journal_line",
+    "fin.account_rollup",
+    "fin.account_company_rollup",
+)
 BOOK_TABLE = "fin.journal_entry"
 
 
