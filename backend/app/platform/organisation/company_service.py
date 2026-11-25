@@ -468,6 +468,7 @@ def assign_company_accounts(
                         f"account {account.code} belongs to another company",
                     )
             pending = {account.id: account for account in accounts if account.company_id is None}
+            membership_changed = bool(pending)
             assigned = [account for account in accounts if account.company_id == company_id]
             while pending:
                 progressed = False
@@ -493,6 +494,9 @@ def assign_company_accounts(
                     progressed = True
                 if not progressed:
                     raise AppError(ErrorCode.ORG_PARENT_INVALID, "account hierarchy contains a cycle")
+            if membership_changed and company.company_confirmation == "CONFIRMED":
+                # Keep the summary flag aligned with the now-stale confirmation fingerprint.
+                company.company_confirmation = "UNCONFIRMED"
             audit.record(
                 session,
                 tenant_id=tenant_id,

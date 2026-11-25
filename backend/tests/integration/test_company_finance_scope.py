@@ -381,6 +381,33 @@ def test_company_account_assignment_racing_confirmation_fails_closed(company_boo
     first = company_books["first"]
     today = company_books["today"]
 
+    _, initial_count, _, initial_confirmation = company_service.get_configuration_status(
+        tenant, first["id"], effective_on=today
+    )
+    assert initial_count == 4
+    assert initial_confirmation is not None
+    invalidating_account = fin.create_account(
+        tenant,
+        AccountCreate(code="89990", name="Confirmation invalidation account", account_type="EXPENSE"),
+        actor=actor,
+    )
+    company_service.assign_company_accounts(tenant, first["id"], [invalidating_account.id], actor=actor)
+    _, account_count_after_change, missing_after_change, stale_confirmation = (
+        company_service.get_configuration_status(tenant, first["id"], effective_on=today)
+    )
+    assert account_count_after_change == 5
+    assert missing_after_change == ()
+    assert stale_confirmation is None
+    with tenant_session(tenant, actor) as session:
+        invalidated_state = session.execute(
+            text(
+                "SELECT company_confirmation FROM platform.organisation_unit "
+                "WHERE tenant_id = :tenant AND id = :company"
+            ),
+            {"tenant": tenant, "company": first["id"]},
+        ).scalar_one()
+    assert invalidated_state == "UNCONFIRMED"
+
     new_configuration = company_service.write_configuration(
         tenant,
         first["id"],
@@ -427,7 +454,7 @@ def test_company_account_assignment_racing_confirmation_fails_closed(company_boo
         tenant, first["id"], effective_on=today
     )
     assert config.id == new_configuration.id
-    assert account_count == 5
+    assert account_count == 6
     assert missing == ()
     with tenant_session(tenant, actor) as session:
         confirmation_state = session.execute(
