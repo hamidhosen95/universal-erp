@@ -128,6 +128,10 @@ def test_a_write_off_reverses_the_accrual_on_the_same_accounts(delivered) -> Non
     assert tenant_facts.gr_ir_write_off_restore_count == 1
     assert tenant_facts.legacy_gr_ir_write_off_restore_count == 1
     assert tenant_facts.company_gr_ir_write_off_restore_count == 0
+    assert tenant_facts.gr_ir_write_off_count == 1
+    assert tenant_facts.legacy_gr_ir_write_off_count == 1
+    assert tenant_facts.company_gr_ir_write_off_count == 0
+    assert tenant_facts.gr_ir_restore_count == 0
     assert tenant_facts.gr_ir_release_scope_mismatch_count == 0
     assert _ledger(books, "2100") == D("0")  # the liability is gone
     assert _ledger(books, "5000") == D("0")  # and the expense it created with it
@@ -535,6 +539,12 @@ def test_a_restore_puts_the_accrual_back(delivered) -> None:
     assert tenant_facts.gr_ir_write_off_restore_count == 2
     assert tenant_facts.legacy_gr_ir_write_off_restore_count == 2
     assert tenant_facts.company_gr_ir_write_off_restore_count == 0
+    assert tenant_facts.gr_ir_write_off_count == 1
+    assert tenant_facts.legacy_gr_ir_write_off_count == 1
+    assert tenant_facts.company_gr_ir_write_off_count == 0
+    assert tenant_facts.gr_ir_restore_count == 1
+    assert tenant_facts.legacy_gr_ir_restore_count == 1
+    assert tenant_facts.company_gr_ir_restore_count == 0
     assert tenant_facts.gr_ir_release_scope_mismatch_count == 0
     assert _ledger(books, "2100") == D("-7200")  # the 60 units are accrued again
     assert _ledger(books, "5000") == D("7200")  # and expensed again, where the accrual put them

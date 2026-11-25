@@ -134,7 +134,7 @@ branch data.
 
 `backend/tools/company_scope_preflight.py` inventories counts without changing data. It refuses numeric Alembic revisions
 below `0044` and sets the PostgreSQL transaction read-only. The report includes explicit-versus-legacy counts for POs,
-receipts and lines, GR/IR write-off/restore and catch-up rows, company GR/IR declarations, and parent-scope mismatches.
+receipts and lines, GR/IR write-off and restore rows separately (plus their combined total), catch-up rows, company GR/IR declarations, and parent-scope mismatches.
 These inventory values do not infer ownership or authorize writes/backfills. The optional `--out` path creates a new
 0600 file exclusively and refuses to overwrite prior evidence. CI run `45592490301` passed PostgreSQL 16 integration
 assertions against real legacy procurement and GR/IR fixtures, company GR/IR declaration inventory, a company

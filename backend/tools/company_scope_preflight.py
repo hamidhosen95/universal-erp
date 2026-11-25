@@ -104,6 +104,12 @@ class TenantFacts:
     gr_ir_write_off_restore_count: int
     company_gr_ir_write_off_restore_count: int
     legacy_gr_ir_write_off_restore_count: int
+    gr_ir_write_off_count: int
+    company_gr_ir_write_off_count: int
+    legacy_gr_ir_write_off_count: int
+    gr_ir_restore_count: int
+    company_gr_ir_restore_count: int
+    legacy_gr_ir_restore_count: int
     gr_ir_release_scope_mismatch_count: int
     gr_ir_catch_up_count: int
     company_gr_ir_catch_up_count: int
@@ -193,6 +199,12 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "gr_ir_write_off_and_restore_rows": facts.gr_ir_write_off_restore_count,
             "company_owned_gr_ir_write_off_and_restore_rows": facts.company_gr_ir_write_off_restore_count,
             "legacy_tenant_gr_ir_write_off_and_restore_rows": facts.legacy_gr_ir_write_off_restore_count,
+            "gr_ir_write_off_rows": facts.gr_ir_write_off_count,
+            "company_owned_gr_ir_write_off_rows": facts.company_gr_ir_write_off_count,
+            "legacy_tenant_gr_ir_write_off_rows": facts.legacy_gr_ir_write_off_count,
+            "gr_ir_restore_rows": facts.gr_ir_restore_count,
+            "company_owned_gr_ir_restore_rows": facts.company_gr_ir_restore_count,
+            "legacy_tenant_gr_ir_restore_rows": facts.legacy_gr_ir_restore_count,
             "gr_ir_release_rows_with_parent_scope_mismatch": facts.gr_ir_release_scope_mismatch_count,
             "gr_ir_catch_up_rows": facts.gr_ir_catch_up_count,
             "company_owned_gr_ir_catch_up_rows": facts.company_gr_ir_catch_up_count,
@@ -348,6 +360,22 @@ def _facts(conn: Any) -> list[TenantFacts]:
                    (SELECT count(*) FROM prc.gr_ir_write_off w
                       WHERE w.tenant_id = t.id AND w.company_id IS NULL)
                        AS legacy_gr_ir_write_off_restore_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      WHERE w.tenant_id = t.id AND w.kind = 'WRITE_OFF') AS gr_ir_write_off_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      WHERE w.tenant_id = t.id AND w.kind = 'WRITE_OFF' AND w.company_id IS NOT NULL)
+                       AS company_gr_ir_write_off_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      WHERE w.tenant_id = t.id AND w.kind = 'WRITE_OFF' AND w.company_id IS NULL)
+                       AS legacy_gr_ir_write_off_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      WHERE w.tenant_id = t.id AND w.kind = 'RESTORE') AS gr_ir_restore_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      WHERE w.tenant_id = t.id AND w.kind = 'RESTORE' AND w.company_id IS NOT NULL)
+                       AS company_gr_ir_restore_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      WHERE w.tenant_id = t.id AND w.kind = 'RESTORE' AND w.company_id IS NULL)
+                       AS legacy_gr_ir_restore_count,
                    (SELECT count(*) FROM prc.gr_ir_write_off w
                       JOIN prc.purchase_order_line ol ON ol.tenant_id = w.tenant_id AND ol.id = w.order_line_id
                       JOIN prc.purchase_order po ON po.tenant_id = ol.tenant_id AND po.id = ol.order_id
