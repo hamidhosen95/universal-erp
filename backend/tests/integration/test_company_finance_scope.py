@@ -50,6 +50,7 @@ from app.platform.identity.service import bootstrap_owner
 from app.platform.organisation import company_service, service as organisation
 from app.platform.organisation.schemas import CompanyConfigurationWrite, UnitCreate
 from app.procurement import grir
+from tools.company_scope_preflight import _facts
 
 pytestmark = pytest.mark.integration
 
@@ -1146,6 +1147,35 @@ def test_company_purchase_order_approval_and_receipt_remain_blocked_until_consum
     assert [row.id for row in procurement.list_orders(tenant, company_id=first["id"])] == [order.id]
     assert procurement.list_orders(tenant) == []
 
+    legacy_expense = fin.create_account(
+        tenant,
+        AccountCreate(code="99920", name="Legacy PO expense", account_type="EXPENSE"),
+        actor=actor,
+    )
+    legacy_order = procurement.create_order(
+        tenant,
+        OrderCreate(
+            order_no="LEGACY-PO-PREFLIGHT",
+            party_code="SUPP-ORG",
+            order_date=today,
+            lines=[
+                OrderLineIn(
+                    description="Legacy unscoped order",
+                    account_code=legacy_expense.code,
+                    quantity=D("1"),
+                    unit_price=D("7.00"),
+                )
+            ],
+        ),
+        actor=actor,
+    )
+    assert legacy_order.company_id is None
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.purchase_order_count == 2
+    assert tenant_facts.company_purchase_order_count == 1
+    assert tenant_facts.legacy_purchase_order_count == 1
+
     with pytest.raises(DBAPIError) as database_account_scope:
         with admin_session() as session:
             session.execute(
@@ -1467,6 +1497,16 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
         actor=actor,
     )
     assert legacy_receipt.company_id is None
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.goods_receipt_count == 1
+    assert tenant_facts.company_goods_receipt_count == 0
+    assert tenant_facts.legacy_goods_receipt_count == 1
+    assert tenant_facts.receipt_scope_mismatch_count == 0
+    assert tenant_facts.goods_receipt_line_count == 1
+    assert tenant_facts.company_receipt_line_count == 0
+    assert tenant_facts.legacy_receipt_line_count == 1
+    assert tenant_facts.receipt_line_scope_mismatch_count == 0
 
     with pytest.raises(DBAPIError) as mismatched_receipt_scope:
         with tenant_session(tenant, actor) as session:
