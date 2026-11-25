@@ -472,7 +472,7 @@ def test_period_list_defaults_to_legacy_and_company_filter_is_exact(company_book
     legacy = fin.create_period(
         tenant,
         PeriodCreate(
-            code=f"LEGACY-{today.year}-{today.month:02d}",
+            code=f"{today.year:04d}-{today.month:02d}",
             starts_on=today.replace(day=1),
             ends_on=today.replace(day=calendar.monthrange(today.year, today.month)[1]),
         ),
