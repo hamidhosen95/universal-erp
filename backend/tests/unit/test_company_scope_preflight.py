@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import stat
 import uuid
 
 import pytest
@@ -8,6 +9,7 @@ from tools.company_scope_preflight import (
     TenantFacts,
     _row_report,
     _validate_schema_revisions,
+    _write_report_file,
     build_report,
 )
 
@@ -150,3 +152,15 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["company_gr_ir_control_declarations"] == 1
     assert any("do not prove balance preservation" in item for item in report["limitations"])
     assert any("do not authorize writes or backfills" in item for item in report["limitations"])
+
+
+def test_preflight_evidence_output_is_private_and_never_overwrites(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    destination = tmp_path / "preflight.json"
+    original = '{"evidence": "original"}\n'
+    _write_report_file(destination, original)
+
+    assert destination.read_text(encoding="utf-8") == original
+    assert stat.S_IMODE(destination.stat().st_mode) & 0o077 == 0
+    with pytest.raises(FileExistsError):
+        _write_report_file(destination, '{"evidence": "replacement"}\n')
+    assert destination.read_text(encoding="utf-8") == original

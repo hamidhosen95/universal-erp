@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import os
 import re
 import sys
 import uuid
@@ -437,6 +438,17 @@ def build_report(rows: list[TenantFacts]) -> dict[str, Any]:
     }
 
 
+def _write_report_file(path: Path, payload: str) -> None:
+    """Create protected evidence without clobbering a prior preflight report."""
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            output.write(payload)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def _engine() -> Engine:
     from app.platform.config import get_settings
 
@@ -458,7 +470,10 @@ def main(argv: list[str] | None = None) -> int:
         engine.dispose()
     payload = json.dumps(build_report(rows), indent=2, sort_keys=True) + "\n"
     if args.out:
-        args.out.write_text(payload, encoding="utf-8")
+        try:
+            _write_report_file(args.out, payload)
+        except FileExistsError:
+            parser.error(f"refusing to overwrite existing evidence file: {args.out}")
         print(f"Wrote read-only E48 preflight for {len(rows)} tenants to {args.out}")  # noqa: T201
     else:
         sys.stdout.write(payload)
