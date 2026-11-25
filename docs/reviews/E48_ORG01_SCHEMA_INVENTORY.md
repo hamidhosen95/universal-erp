@@ -99,7 +99,7 @@ remaining E48 work; an implemented field or guard does not mean the table's full
 | `prc.goods_receipt_line` / `prc.invoice_match` | `(receipt_id, order_line_id)` / `(document_line_id)` | receipt/order line/document line/order line by bare UUID | Inherit company through parents; matching must prove company equality. |
 | `prc.control_account` | `(tenant_id, kind)` | account by bare UUID | Company-keyed GR/IR configuration, with current ledger proof retained. |
 | GR/IR write-off / catch-up | unique journal entry; catch-up `(batch_id, order_line_id)` | order line and journal entry by bare UUID | Company inherited from source order and posting; retain immutable history and maker-checker work. |
-| `fin.account_rollup` / `fin.account_company_rollup` | `(tenant_id, account_id, entry_date, closing)` / `(tenant_id, company_id, account_id, entry_date, closing)` | tenant/account; tenant/company/account composite references | Migration `0043` adds the company projection, trigger maintenance, backfill, verifier and operator-only rebuild. Legacy readers subtract company totals from the existing aggregate. PostgreSQL verification remains pending. |
+| `fin.account_rollup` / `fin.account_company_rollup` | `(tenant_id, account_id, entry_date, closing)` / `(tenant_id, company_id, account_id, entry_date, closing)` | tenant/account; tenant/company/account composite references | Migration `0043` adds the company projection, trigger maintenance, backfill, verifier and operator-only rebuild. Legacy readers subtract company totals from the existing aggregate. PostgreSQL CI run `45546499276` applied migrations through `0043` and passed all four jobs, including integration tests. |
 
 The present FK list and uniqueness above were checked directly against the SQL `CREATE TABLE` blocks. Many tables also have
 non-constraint indexes and trigger-maintained invariants; migration implementation must preserve them in canonical SQL and
@@ -244,7 +244,4 @@ parent-linked release ownership/read helpers without removing receipt or journal
 company receipt/source and release refusals plus forged-scope rejection. This verifies the current guards and scope columns; it does not verify production data, production-equivalent preflight,
 company-specific concurrency, or enabled company receipt accounting/reconciliation. The statement/trial-balance scope slice is now implemented in the working branch as migration `0043` plus exact-company
 report selectors: company readers use `fin.account_company_rollup`, while legacy readers subtract company activity from
-the original aggregate. Its PostgreSQL migration, trigger, backfill, verification and rebuild behavior are pending CI
-for this head; do not treat it as verified before those checks pass. This projection does not reconcile company receipt
-activity and does not enable company receipts, release/catch-up writes, direct company GR/IR journals or company-period
-close.
+the original aggregate. PostgreSQL CI run `45546499276` applied migration `0043` and passed all four jobs, including integration tests exercising company reporting and projection parity. This verifies the tested migration and trigger behavior, not production data, production-equivalent preflight, company-specific concurrency, or company receipt reconciliation. The projection does not enable company receipts, release/catch-up writes, direct company GR/IR journals or company-period close.

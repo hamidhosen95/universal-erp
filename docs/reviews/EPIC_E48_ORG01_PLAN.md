@@ -172,8 +172,10 @@ concurrency/RLS proofs remain outstanding.
 - Migration `0043` adds `fin.account_company_rollup`, maintained by database triggers with a backfill, verifier and
   operator-only rebuild; company-selectable trial balance and statements read that exact projection. Legacy report
   readers subtract the company projection from the existing tenant aggregate, preserving the unscoped ledger view.
-  PostgreSQL CI must verify rebuild parity and trigger behavior before this slice is treated as delivered. A GR/IR-specific
-  direct ledger scan is not a substitute for reporting across finance consumers.
+  PostgreSQL CI run `45546499276` applied migration `0043` and passed all four jobs, including integration tests for
+  projection parity and company/legacy report separation. This verifies the tested implementation, not production data,
+  production-equivalent preflight or company-specific concurrency. A GR/IR-specific direct ledger scan is not a substitute
+  for reporting across finance consumers.
 - Prove a tenant with two companies can use distinct chart/calendar/currency/GR/IR/matching/approval settings and
   cannot read or mutate the other company's records through a scoped API.
 - Close D-51, D-59 and D-62 individually only after their respective consumers, historical data and evidence are
