@@ -469,15 +469,9 @@ def test_period_list_defaults_to_legacy_and_company_filter_is_exact(company_book
     first = company_books["first"]
     second = company_books["second"]
 
-    legacy = fin.create_period(
-        tenant,
-        PeriodCreate(
-            code=f"{today.year:04d}-{today.month:02d}",
-            starts_on=today.replace(day=1),
-            ends_on=today.replace(day=calendar.monthrange(today.year, today.month)[1]),
-        ),
-        actor=actor,
-    )
+    legacy_ids = [row.id for row in fin.list_periods(tenant)]
+    assert legacy_ids and all(row.company_id is None for row in fin.list_periods(tenant))
+
     first_period_id = _create_company_period(
         tenant, actor, first["id"], today, starts_on=today.replace(day=1)
     )
@@ -485,7 +479,7 @@ def test_period_list_defaults_to_legacy_and_company_filter_is_exact(company_book
         tenant, actor, second["id"], today, starts_on=today.replace(day=1)
     )
 
-    assert [row.id for row in fin.list_periods(tenant)] == [legacy.id]
+    assert [row.id for row in fin.list_periods(tenant)] == legacy_ids
     assert [row.id for row in fin.list_periods(tenant, company_id=first["id"])] == [first_period_id]
     assert [row.id for row in fin.list_periods(tenant, company_id=second["id"])] == [second_period_id]
     assert fin.list_periods(tenant, company_id=uuid.uuid4()) == []
