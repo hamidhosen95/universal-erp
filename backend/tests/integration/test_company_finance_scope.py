@@ -974,6 +974,43 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
     )
     assert created.company_id == first["id"]
 
+    with pytest.raises(AppError) as self_approval:
+        approval.approve(tenant, created.id, actor=actor)
+    assert self_approval.value.code == ErrorCode.APPROVAL_SELF_DENIED
+
+    from app.platform.identity.permissions import HUMAN_ONLY
+    from app.platform.identity.principal import AI
+
+    ai_checker = Principal(
+        tenant_id=tenant,
+        user_id=uuid.uuid4(),
+        email="ai-checker@company-scope.test",
+        roles=("AI_AGENT",),
+        permissions=actor.permissions - HUMAN_ONLY,
+        actor_type=AI,
+    )
+    with pytest.raises(AppError) as blocked_ai_approval:
+        approval.approve(tenant, created.id, actor=ai_checker)
+    assert blocked_ai_approval.value.code == ErrorCode.APPROVAL_AI_DENIED
+
+    checker_user, _ = bootstrap_owner(
+        tenant_id=tenant,
+        email=f"checker-{tenant.hex[:12]}@company-scope.test",
+        display_name="Independent company approval checker",
+    )
+    checker = Principal(
+        tenant_id=tenant,
+        user_id=checker_user.id,
+        email=checker_user.email,
+        roles=actor.roles,
+        permissions=actor.permissions,
+        actor_type=actor.actor_type,
+    )
+    approved = approval.approve(tenant, created.id, reason="Independent human review", actor=checker)
+    assert approved.status == "APPROVED"
+    assert approved.decided_by == checker_user.id
+    assert approved.company_id == first["id"]
+
     with pytest.raises(AppError) as blocked_po_policy:
         approval.set_policy(
             tenant,
