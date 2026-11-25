@@ -548,3 +548,37 @@ class ArAllocation(Base):
     )
     created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+
+
+class NumberingSequence(Base):
+    """A declared business-document number series (epic E49.1, ADR-0059 / ADR-0009).
+
+    One row per company + document type (+ optional fiscal year and branch): the shape of a
+    document number as data — prefix, padding, reset rule, gap policy — with the counter that
+    `fin.allocate_document_number` moves under row lock inside the caller's posting transaction.
+    The ledger's `entry_no` (`EntrySequence`) is untouched: it stays internal posting order and
+    is never a customer-facing identity (ADR-0059 §3).
+
+    The product ships zero rows: how a company numbers its documents is the tenant's decision
+    (ADR-0013), and with no row every document path behaves exactly as before this epic.
+    """
+
+    __tablename__ = "numbering_sequence"
+    __table_args__ = {"schema": "fin"}
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    document_type: Mapped[str] = mapped_column(String, primary_key=True)
+    fiscal_year_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    prefix: Mapped[str | None] = mapped_column(String, nullable=True)
+    padding: Mapped[int] = mapped_column(Integer, default=6)
+    reset_rule: Mapped[str] = mapped_column(String, default="NEVER")
+    gap_policy: Mapped[str] = mapped_column(String, default="CONTROLLED")
+    next_value: Mapped[int] = mapped_column(BigInteger, default=1)
+    last_issued_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    updated_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
