@@ -52,7 +52,7 @@ DECLARE
 BEGIN
     IF platform.current_actor() IS NULL OR platform.current_actor_type() <> 'HUMAN' THEN
         RAISE EXCEPTION 'FIN-NUMBERING-INVALID: declaring a number sequence requires an acting human'
-            USING ERRCODE = 'insufficient_privilege';
+            USING ERRCODE = 'check_privilege';
     END IF;
     IF TG_OP = 'UPDATE' AND (
         NEW.tenant_id IS DISTINCT FROM OLD.tenant_id
@@ -95,6 +95,8 @@ CREATE TRIGGER trg_numbering_sequence_valid
 -- caller's transaction. A concurrent allocator waits on the row; the numbers interleave without
 -- gaps or duplicates because only the holder of the lock moves next_value. Idempotency is the
 -- caller's responsibility, enforced at the door that numbers a document (E49.2), never here.
+-- SECURITY DEFINER would not help: the caller holds the row under the caller's own RLS context,
+-- so the allocation stays inside the tenant's own transaction and its own permissions.
 CREATE OR REPLACE FUNCTION fin.allocate_document_number(
     p_tenant uuid, p_company uuid, p_document_type text, p_fiscal_year uuid DEFAULT NULL
 ) RETURNS text AS $$
@@ -116,5 +118,19 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN v_document_no;
-    END;
+END;
 $$ LANGUAGE plpgsql;
+
+-- Tenant isolation: the sequence table is tenant data like every other row here, and the drift
+-- test requires ENABLE + FORCE + a policy on every table it finds.
+ALTER TABLE fin.numbering_sequence ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fin.numbering_sequence FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS numbering_sequence_scope ON fin.numbering_sequence;
+CREATE POLICY numbering_sequence_scope ON fin.numbering_sequence
+    USING (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+
+-- Grants: declaration and correction are configuration (SELECT + INSERT + UPDATE); the runtime
+-- role holds no DELETE because a sequence with issued numbers is history, and revoking one a
+-- company no longer uses is a person's decision made through the audited service (E49.2+).
+GRANT SELECT, INSERT, UPDATE ON fin.numbering_sequence TO app_rw;
