@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 from sqlalchemy import create_engine
+from sqlalchemy.exc import DBAPIError
 
 from tools.company_scope_preflight import _assert_schema_revision, _facts, build_report
 
@@ -30,6 +31,9 @@ def test_preflight_reads_current_schema_in_a_database_enforced_read_only_transac
                 _assert_schema_revision(conn)
                 assert conn.exec_driver_sql("SHOW transaction_read_only").scalar_one() == "on"
                 report = build_report(_facts(conn))
+                with pytest.raises(DBAPIError, match="read-only transaction"):
+                    with conn.begin_nested():
+                        conn.exec_driver_sql("UPDATE platform.tenant SET name = name WHERE false")
 
             assert report["read_only"] is True
             assert report["schema_requirement"].startswith("numeric Alembic revision 0044")
