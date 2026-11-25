@@ -1,8 +1,8 @@
 # E48 — Organisation scope first (ORG-01)
 
-**Status: approved direction; implementation plan for review.** Owner decision: build the multi-company organisation
-model before adding more business data (ADR-0057). This is not a delivered epic, and D-51, D-59 and D-62 remain open
-until company scope reaches their consuming records.
+**Status: in progress; owner review and production evidence remain required.** Owner decision: build the
+multi-company organisation model before adding more business data (ADR-0057). This is not a delivered epic, and
+D-51, D-59 and D-62 remain open until company scope reaches their consuming records.
 
 ## 1. Decisions recorded
 
@@ -147,17 +147,18 @@ only the exact company declaration, checks company-owned line accounts, and uses
 period and effective functional currency; this does not enable receipt posting. Migration `0041` also blocks company
 write-off, restore, and catch-up writes in service and SQL. Migration `0042` adds parent-checked company ownership
 and company-aware read helpers to release/catch-up records without backfilling old rows; approval-backed company writes
-remain disabled under ADR-0058. Company matching/PO APIs and PostgreSQL proofs through `0036` passed earlier CI. CI run `45430284232` applied migrations
-through `0042` and passed all jobs, including company GR/IR scope, accrual and release-gate probes. The current PR adds
-migrations `0043` and `0044`: `0043` provides company-keyed reporting; `0044` scopes close checklist inputs,
-reconciliation/balance checks, result transfer and approval proof to the exact company. `reporting.run_close` is the
+remain disabled under ADR-0058. Migrations `0043` and `0044` provide company-keyed reporting and exact-company
+close checklist inputs, reconciliation/balance checks, result transfer and approval proof. `reporting.run_close` is the
 company close path; direct `service.close_period` remains fail-closed for company periods. Company PO approval remains
-explicitly blocked: migration `0044` blocks company policy/request creation, and migration `0045` blocks service and direct
-SQL approval transitions. CI run `45551211442` applied migrations through `0044` on PostgreSQL 16 and passed all four
-jobs, including full integration tests, static/unit/API tests, the live-PostgreSQL database-free suite and
-isolation/authority checks. This validates tested code, not production data, production-equivalent
-preflight, or company-specific production concurrency/RLS. Company receipt, release/catch-up and direct GR/IR posting writes
-remain blocked; no provisional companies or ownership backfill have been applied.
+explicitly blocked: migration `0044` blocks company policy/request creation, and migration `0045` blocks service and
+direct SQL approval transitions. The current branch also proves exact period API selector forwarding and expands
+`backend/tools/company_scope_preflight.py` to count explicit/legacy procurement and GR/IR ownership plus receipt, line,
+release and catch-up parent-scope mismatches. The preflight is revision-gated at `0044+`, transaction-read-only and
+observational only; it does not authorize writes or backfills. CI run `45578812457` passed all four jobs on PostgreSQL 16,
+including integration, database-backed unit/API, static analysis and isolation/authority checks. This validates tested
+code, not production data, the production-equivalent preflight, or company-specific production concurrency/RLS.
+Company receipt, release/catch-up and direct GR/IR posting writes remain blocked; no provisional companies or ownership
+backfill have been applied.
 
 1. Add company scope to the remaining finance headers and company-owned setup rows; retain database-enforced tenant and
    company consistency rather than accepting arbitrary caller values.
@@ -177,9 +178,12 @@ remain blocked; no provisional companies or ownership backfill have been applied
 - Draft the implementation-derived downstream contract in `docs/architecture/ORG-01_API_CONTRACT.md`. It is not frozen
   until owner review, production-equivalent preflight and the outstanding RLS/concurrency evidence are complete.
 - Re-run finance contracts, RLS and negative controls on PostgreSQL; add cross-company and cross-tenant probes. The
-  ownership preflight now refuses Alembic revisions below `0044` and starts a PostgreSQL `READ ONLY` transaction. Its
-  production-equivalent run and retained JSON evidence are still outstanding; do not infer ownership or backfill before
-  review of that output.
+  read-only ownership preflight refuses Alembic revisions below `0044` and starts a PostgreSQL `READ ONLY` transaction.
+  It reports explicit/legacy company ownership for procurement and GR/IR rows and parent-scope mismatches, without
+  inferring ownership or authorizing writes/backfills. PostgreSQL CI run `45578812457` passed all four jobs, including
+  the disposable-database integration contract. A production-equivalent run and retained JSON evidence remain
+  outstanding because `ERP_DATABASE_ADMIN_URL` is not configured in this workspace; do not infer ownership or backfill
+  before an owner reviews the production-equivalent report.
 - Migration `0043` adds `fin.account_company_rollup`, maintained by database triggers with a backfill, verifier and
   operator-only rebuild; company-selectable trial balance and statements read that exact projection. Legacy report
   readers subtract the company projection from the existing tenant aggregate, preserving the unscoped ledger view.
@@ -217,10 +221,15 @@ with the same explicit company-setup flow rather than inheriting a hidden legal 
 The completeness predicate and human-only confirmation/audit path are implemented in the Python service and SQL draft;
 confirmation records bind to one exact configuration version and the account-set fingerprint at attestation time.
 They still require PostgreSQL execution and concurrency/RLS verification. Configuration writes, account assignment,
-confirmation and posting share a tenant/company advisory lock, but its behavior is only parser- and contract-tested. A
-read-only operator instrument (`backend/tools/company_scope_preflight.py`) now reports tenant source values, ownership and
-history counts, current company-vs-legacy fiscal-period counts, and posted-entry balance exceptions; it has not been run
-against a live database. Run it after migration `0032` so the report sees the new period scope. If an existing tenant
-lacks a required source value, that field remains unconfigured and the provisional status cannot be cleared. The
-provisional-company creation, source-value copy, ownership backfill, rollback/count evidence and before/after
-reconciliation are not implemented yet.
+confirmation and posting share a tenant/company advisory lock, but its behavior is only parser- and contract-tested. The
+read-only operator instrument (`backend/tools/company_scope_preflight.py`) requires numeric Alembic revision `0044` or
+later and opens a PostgreSQL `READ ONLY` transaction. It reports source values, ownership and history counts, company-
+versus-legacy fiscal periods, posted-entry balance exceptions, explicit/legacy PO, receipt/receipt-line and GR/IR
+write-off/restore/catch-up counts, and parent-scope mismatches. These inventory counts do not infer ownership or
+authorize writes/backfills. Its disposable PostgreSQL mechanics are covered in CI run `45578812457`, but it has not
+been run against a production-equivalent database: `ERP_DATABASE_ADMIN_URL` is not configured in this workspace. Once
+an approved runtime is available, run the tool from `backend/` with `--out` directed to a protected evidence path,
+and retain the JSON output for owner review before any migration decision. If an existing tenant lacks a required
+source value, that field remains unconfigured and the provisional status cannot be cleared. Provisional-company
+creation, source-value copy, ownership backfill, rollback/count evidence and before/after reconciliation are not
+implemented yet.
