@@ -178,9 +178,15 @@ def create_period(
         return period
 
 
-def list_periods(tenant_id: uuid.UUID) -> list[FiscalPeriod]:
+def list_periods(tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> list[FiscalPeriod]:
+    """List exactly one scope; an omitted company selector means legacy tenant-owned periods."""
+    statement = select(FiscalPeriod).where(FiscalPeriod.tenant_id == tenant_id)
+    if company_id is None:
+        statement = statement.where(FiscalPeriod.company_id.is_(None))
+    else:
+        statement = statement.where(FiscalPeriod.company_id == company_id)
     with tenant_session(tenant_id) as session:
-        rows = session.scalars(select(FiscalPeriod).order_by(FiscalPeriod.starts_on)).all()
+        rows = session.scalars(statement.order_by(FiscalPeriod.starts_on)).all()
         for row in rows:
             session.expunge(row)
         return list(rows)

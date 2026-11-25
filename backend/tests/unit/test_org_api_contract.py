@@ -15,6 +15,7 @@ def test_org_contract_documents_implemented_routes() -> None:
         "/api/v1/organisation/companies/{company_id}/configuration",
         "/api/v1/organisation/companies/{company_id}/configuration/confirm",
         "/api/v1/organisation/companies/{company_id}/accounts",
+        "/api/v1/finance/periods",
         "/api/v1/finance/trial-balance",
         "/api/v1/finance/statements/profit-and-loss",
         "/api/v1/finance/periods/{period_id}/close-run",

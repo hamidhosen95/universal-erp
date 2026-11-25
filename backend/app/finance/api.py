@@ -118,9 +118,12 @@ def create_account(
 @router.get("/periods", response_model=list[PeriodRead], summary="Fiscal periods")
 def list_periods(
     principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> list[PeriodRead]:
     assert principal.tenant_id is not None
-    return [PeriodRead.model_validate(p) for p in service.list_periods(principal.tenant_id)]
+    return [
+        PeriodRead.model_validate(p) for p in service.list_periods(principal.tenant_id, company_id=company_id)
+    ]
 
 
 @router.post(

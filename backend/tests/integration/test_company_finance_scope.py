@@ -462,6 +462,35 @@ def test_scoped_posting_does_not_fall_back_to_legacy_tenant_period(company_books
     assert missing_company_period.value.code == ErrorCode.FIN_PERIOD_NOT_FOUND
 
 
+def test_period_list_defaults_to_legacy_and_company_filter_is_exact(company_books) -> None:  # type: ignore[no-untyped-def]
+    tenant = company_books["tenant"]
+    actor = company_books["actor"]
+    today = company_books["today"]
+    first = company_books["first"]
+    second = company_books["second"]
+
+    legacy = fin.create_period(
+        tenant,
+        PeriodCreate(
+            code=f"LEGACY-{today.year}-{today.month:02d}",
+            starts_on=today.replace(day=1),
+            ends_on=today.replace(day=calendar.monthrange(today.year, today.month)[1]),
+        ),
+        actor=actor,
+    )
+    first_period_id = _create_company_period(
+        tenant, actor, first["id"], today, starts_on=today.replace(day=1)
+    )
+    second_period_id = _create_company_period(
+        tenant, actor, second["id"], today, starts_on=today.replace(day=1)
+    )
+
+    assert [row.id for row in fin.list_periods(tenant)] == [legacy.id]
+    assert [row.id for row in fin.list_periods(tenant, company_id=first["id"])] == [first_period_id]
+    assert [row.id for row in fin.list_periods(tenant, company_id=second["id"])] == [second_period_id]
+    assert fin.list_periods(tenant, company_id=uuid.uuid4()) == []
+
+
 def test_company_period_close_uses_exact_scope_and_company_approval(company_books) -> None:  # type: ignore[no-untyped-def]
     tenant = company_books["tenant"]
     actor = company_books["actor"]

@@ -70,6 +70,7 @@ unscoped report paths exclude company-owned activity rather than silently combin
 
 The current OpenAPI exposes company selectors for:
 
+- `GET /api/v1/finance/periods?company_id=...` (omitted selector returns legacy tenant-owned periods only)
 - `GET /api/v1/finance/trial-balance`
 - `GET /api/v1/finance/statements/profit-and-loss`
 - `GET /api/v1/finance/statements/balance-sheet`
