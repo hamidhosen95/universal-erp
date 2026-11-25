@@ -173,6 +173,8 @@ remain blocked; no provisional companies or ownership backfill have been applied
 
 ### E48.4 — Consumer proofs and defect closure
 
+- Draft the implementation-derived downstream contract in `docs/architecture/ORG-01_API_CONTRACT.md`. It is not frozen
+  until owner review, production-equivalent preflight and the outstanding RLS/concurrency evidence are complete.
 - Re-run finance contracts, RLS and negative controls on PostgreSQL; add cross-company and cross-tenant probes. The
   ownership preflight now refuses Alembic revisions below `0044` and starts a PostgreSQL `READ ONLY` transaction. Its
   production-equivalent run and retained JSON evidence are still outstanding; do not infer ownership or backfill before
