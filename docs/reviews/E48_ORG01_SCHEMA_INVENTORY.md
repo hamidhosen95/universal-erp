@@ -229,10 +229,11 @@ The declaration/settings, exact-company read/report paths, exact-scope posting-t
 accrual draft construction are implemented. Company receipts remain blocked by service and database guards; no
 company receipt accrual can yet post. Company release and catch-up writes are explicitly blocked in service and SQL.
 Migration `0042` carries optional company ownership on new release/catch-up rows, enforces exact parent equality, and
-provides company-aware read helpers without assigning ownership to historical rows. The ADR-0058 runtime lifecycle
-and company-period close remain unimplemented; read-only reconciliation cannot yet reconcile company receipt activity.
-Next implement approval-backed company release operations and verify company activity reconciliation before considering
-removal of either receipt guard.
+provides company-aware read helpers without assigning ownership to historical rows. The ADR-0058 runtime lifecycle remains unimplemented; read-only reconciliation cannot yet reconcile company receipt activity.
+Migration `0044` now implements company-period close checklist, scoped result transfer and approval proof, with a PostgreSQL
+integration/concurrency proof. Direct `service.close_period` remains fail-closed for company periods. This close work does not
+remove either receipt guard. Next implement approval-backed company release operations and verify company activity
+reconciliation before considering removal of either receipt guard.
 
 ## Verification boundary
 
@@ -242,6 +243,4 @@ migrations through `0042` on PostgreSQL 16 and passed all four jobs, including t
 application. Migrations `0040`–`0042` add exact-company posting-leg proof, fail-closed release/catch-up guards, and explicit
 parent-linked release ownership/read helpers without removing receipt or journal posting gates. PostgreSQL coverage verifies
 company receipt/source and release refusals plus forged-scope rejection. This verifies the current guards and scope columns; it does not verify production data, production-equivalent preflight,
-company-specific concurrency, or enabled company receipt accounting/reconciliation. The statement/trial-balance scope slice is now implemented in the working branch as migration `0043` plus exact-company
-report selectors: company readers use `fin.account_company_rollup`, while legacy readers subtract company activity from
-the original aggregate. PostgreSQL CI run `45546499276` applied migration `0043` and passed all four jobs, including integration tests exercising company reporting and projection parity. This verifies the tested migration and trigger behavior, not production data, production-equivalent preflight, company-specific concurrency, or company receipt reconciliation. The projection does not enable company receipts, release/catch-up writes, direct company GR/IR journals or company-period close.
+company-specific concurrency, or enabled company receipt accounting/reconciliation. The statement/trial-balance scope slice is implemented in migration `0043` plus exact-company report selectors: company readers use `fin.account_company_rollup`, while legacy readers subtract company activity from the original aggregate. PostgreSQL CI run `45546499276` applied migration `0043` and passed all four jobs, including integration tests exercising company reporting and projection parity. Migration `0044` then added exact-company close checklist/transfer/approval consumers while keeping the direct service close fail-closed. PostgreSQL CI run `45551211442` applied through `0044` and passed all four jobs, including full PostgreSQL integration tests and the company-close concurrency regression. This verifies tested migration/code behavior, not production data, production-equivalent preflight, company-specific production concurrency, or company receipt reconciliation. Neither the projection nor company-period close enables company receipts, release/catch-up writes or direct company GR/IR journals.
