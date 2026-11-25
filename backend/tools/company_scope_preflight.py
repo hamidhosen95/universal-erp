@@ -129,6 +129,7 @@ class TenantFacts:
     ar_control_row_count: int
     ar_control_accounts_company_owned: int
     company_control_row_count: int
+    company_ar_ap_control_scope_mismatch_count: int
     companies_missing_effective_currency: int
     companies_missing_customer_or_supplier_control: int
     aging_configuration_row_count: int
@@ -234,6 +235,7 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "tenant_level_ar_ap_control_rows": facts.ar_control_row_count,
             "tenant_level_controls_currently_on_company_owned_accounts": facts.ar_control_accounts_company_owned,
             "company_level_control_rows": facts.company_control_row_count,
+            "company_ar_ap_controls_with_scope_mismatch": facts.company_ar_ap_control_scope_mismatch_count,
             "companies_missing_effective_functional_currency": facts.companies_missing_effective_currency,
             "companies_missing_customer_or_supplier_control": facts.companies_missing_customer_or_supplier_control,
             "tenant_level_aging_configuration_rows": facts.aging_configuration_row_count,
@@ -472,6 +474,13 @@ def _facts(conn: Any) -> list[TenantFacts]:
                      WHERE c.tenant_id = t.id AND a.company_id IS NOT NULL) AS ar_control_accounts_company_owned,
                    (SELECT count(*) FROM fin.company_ar_control c WHERE c.tenant_id = t.id)
                        AS company_control_row_count,
+                   (SELECT count(*) FROM fin.company_ar_control c
+                      LEFT JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
+                      LEFT JOIN platform.organisation_unit u ON u.tenant_id = c.tenant_id AND u.id = c.company_id
+                     WHERE c.tenant_id = t.id
+                       AND (a.id IS NULL OR a.company_id IS DISTINCT FROM c.company_id
+                            OR u.unit_type IS DISTINCT FROM 'COMPANY'))
+                       AS company_ar_ap_control_scope_mismatch_count,
                    (SELECT count(*) FROM platform.organisation_unit u
                      WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY'
                        AND NOT EXISTS (

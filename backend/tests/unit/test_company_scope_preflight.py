@@ -82,6 +82,7 @@ def facts(**overrides: object) -> TenantFacts:
         "ar_control_row_count": 2,
         "ar_control_accounts_company_owned": 1,
         "company_control_row_count": 2,
+        "company_ar_ap_control_scope_mismatch_count": 1,
         "companies_missing_effective_currency": 1,
         "companies_missing_customer_or_supplier_control": 1,
         "aging_configuration_row_count": 1,
@@ -153,6 +154,7 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["legacy_tenant_fiscal_periods"] == 6
     assert counts["tenant_level_ar_ap_control_rows"] == 2
     assert counts["company_level_control_rows"] == 2
+    assert counts["company_ar_ap_controls_with_scope_mismatch"] == 1
     assert counts["companies_missing_effective_functional_currency"] == 1
     assert counts["company_scoped_ar_documents"] == 1
     assert counts["company_scoped_ap_documents"] == 2

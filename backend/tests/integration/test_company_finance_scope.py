@@ -378,6 +378,7 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     # The earlier deliberately corrupted draft remains in the book and should be visible to preflight.
     assert tenant_facts.scoped_ar_line_account_scope_mismatch_count == 1
     assert tenant_facts.scoped_ap_line_account_scope_mismatch_count == 0
+    assert tenant_facts.company_ar_ap_control_scope_mismatch_count == 0
 
 
 def test_company_account_assignment_racing_confirmation_fails_closed(company_books) -> None:  # type: ignore[no-untyped-def]
