@@ -90,6 +90,25 @@ class TenantFacts:
     scoped_ap_documents_missing_company_control: int
     scoped_documents_missing_effective_currency: int
     purchase_order_count: int
+    company_purchase_order_count: int
+    legacy_purchase_order_count: int
+    goods_receipt_count: int
+    company_goods_receipt_count: int
+    legacy_goods_receipt_count: int
+    receipt_scope_mismatch_count: int
+    goods_receipt_line_count: int
+    company_receipt_line_count: int
+    legacy_receipt_line_count: int
+    receipt_line_scope_mismatch_count: int
+    gr_ir_write_off_restore_count: int
+    company_gr_ir_write_off_restore_count: int
+    legacy_gr_ir_write_off_restore_count: int
+    gr_ir_release_scope_mismatch_count: int
+    gr_ir_catch_up_count: int
+    company_gr_ir_catch_up_count: int
+    legacy_gr_ir_catch_up_count: int
+    gr_ir_catch_up_scope_mismatch_count: int
+    company_gr_ir_control_count: int
     ar_control_row_count: int
     ar_control_accounts_company_owned: int
     company_control_row_count: int
@@ -160,6 +179,25 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "scoped_ap_documents_missing_company_control": facts.scoped_ap_documents_missing_company_control,
             "scoped_documents_missing_effective_currency": facts.scoped_documents_missing_effective_currency,
             "purchase_orders": facts.purchase_order_count,
+            "company_owned_purchase_orders": facts.company_purchase_order_count,
+            "legacy_tenant_purchase_orders": facts.legacy_purchase_order_count,
+            "goods_receipts": facts.goods_receipt_count,
+            "company_owned_goods_receipts": facts.company_goods_receipt_count,
+            "legacy_tenant_goods_receipts": facts.legacy_goods_receipt_count,
+            "goods_receipts_with_parent_scope_mismatch": facts.receipt_scope_mismatch_count,
+            "goods_receipt_lines": facts.goods_receipt_line_count,
+            "company_owned_goods_receipt_lines": facts.company_receipt_line_count,
+            "legacy_tenant_goods_receipt_lines": facts.legacy_receipt_line_count,
+            "goods_receipt_lines_with_parent_scope_mismatch": facts.receipt_line_scope_mismatch_count,
+            "gr_ir_write_off_and_restore_rows": facts.gr_ir_write_off_restore_count,
+            "company_owned_gr_ir_write_off_and_restore_rows": facts.company_gr_ir_write_off_restore_count,
+            "legacy_tenant_gr_ir_write_off_and_restore_rows": facts.legacy_gr_ir_write_off_restore_count,
+            "gr_ir_release_rows_with_parent_scope_mismatch": facts.gr_ir_release_scope_mismatch_count,
+            "gr_ir_catch_up_rows": facts.gr_ir_catch_up_count,
+            "company_owned_gr_ir_catch_up_rows": facts.company_gr_ir_catch_up_count,
+            "legacy_tenant_gr_ir_catch_up_rows": facts.legacy_gr_ir_catch_up_count,
+            "gr_ir_catch_up_rows_with_parent_scope_mismatch": facts.gr_ir_catch_up_scope_mismatch_count,
+            "company_gr_ir_control_declarations": facts.company_gr_ir_control_count,
             "tenant_level_ar_ap_control_rows": facts.ar_control_row_count,
             "tenant_level_controls_currently_on_company_owned_accounts": facts.ar_control_accounts_company_owned,
             "company_level_control_rows": facts.company_control_row_count,
@@ -275,6 +313,57 @@ def _facts(conn: Any) -> list[TenantFacts]:
                                              AND (c.effective_to IS NULL OR d.document_date < c.effective_to))
                    ) scoped_without_currency) AS scoped_documents_missing_effective_currency,
                    (SELECT count(*) FROM prc.purchase_order po WHERE po.tenant_id = t.id) AS purchase_order_count,
+                   (SELECT count(*) FROM prc.purchase_order po
+                     WHERE po.tenant_id = t.id AND po.company_id IS NOT NULL) AS company_purchase_order_count,
+                   (SELECT count(*) FROM prc.purchase_order po
+                     WHERE po.tenant_id = t.id AND po.company_id IS NULL) AS legacy_purchase_order_count,
+                   (SELECT count(*) FROM prc.goods_receipt r WHERE r.tenant_id = t.id) AS goods_receipt_count,
+                   (SELECT count(*) FROM prc.goods_receipt r
+                      WHERE r.tenant_id = t.id AND r.company_id IS NOT NULL) AS company_goods_receipt_count,
+                   (SELECT count(*) FROM prc.goods_receipt r
+                      WHERE r.tenant_id = t.id AND r.company_id IS NULL) AS legacy_goods_receipt_count,
+                   (SELECT count(*) FROM prc.goods_receipt r
+                      JOIN prc.purchase_order po ON po.tenant_id = r.tenant_id AND po.id = r.order_id
+                     WHERE r.tenant_id = t.id AND r.company_id IS DISTINCT FROM po.company_id)
+                       AS receipt_scope_mismatch_count,
+                   (SELECT count(*) FROM prc.goods_receipt_line rl WHERE rl.tenant_id = t.id)
+                       AS goods_receipt_line_count,
+                   (SELECT count(*) FROM prc.goods_receipt_line rl
+                      WHERE rl.tenant_id = t.id AND rl.company_id IS NOT NULL) AS company_receipt_line_count,
+                   (SELECT count(*) FROM prc.goods_receipt_line rl
+                      WHERE rl.tenant_id = t.id AND rl.company_id IS NULL) AS legacy_receipt_line_count,
+                   (SELECT count(*) FROM prc.goods_receipt_line rl
+                      JOIN prc.goods_receipt r ON r.tenant_id = rl.tenant_id AND r.id = rl.receipt_id
+                      JOIN prc.purchase_order po ON po.tenant_id = r.tenant_id AND po.id = r.order_id
+                     WHERE rl.tenant_id = t.id
+                       AND (rl.company_id IS DISTINCT FROM r.company_id
+                            OR r.company_id IS DISTINCT FROM po.company_id))
+                       AS receipt_line_scope_mismatch_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w WHERE w.tenant_id = t.id)
+                       AS gr_ir_write_off_restore_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      WHERE w.tenant_id = t.id AND w.company_id IS NOT NULL)
+                       AS company_gr_ir_write_off_restore_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      WHERE w.tenant_id = t.id AND w.company_id IS NULL)
+                       AS legacy_gr_ir_write_off_restore_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      JOIN prc.purchase_order_line ol ON ol.tenant_id = w.tenant_id AND ol.id = w.order_line_id
+                      JOIN prc.purchase_order po ON po.tenant_id = ol.tenant_id AND po.id = ol.order_id
+                     WHERE w.tenant_id = t.id AND w.company_id IS DISTINCT FROM po.company_id)
+                       AS gr_ir_release_scope_mismatch_count,
+                   (SELECT count(*) FROM prc.gr_ir_catch_up c WHERE c.tenant_id = t.id) AS gr_ir_catch_up_count,
+                   (SELECT count(*) FROM prc.gr_ir_catch_up c
+                      WHERE c.tenant_id = t.id AND c.company_id IS NOT NULL) AS company_gr_ir_catch_up_count,
+                   (SELECT count(*) FROM prc.gr_ir_catch_up c
+                      WHERE c.tenant_id = t.id AND c.company_id IS NULL) AS legacy_gr_ir_catch_up_count,
+                   (SELECT count(*) FROM prc.gr_ir_catch_up c
+                      JOIN prc.purchase_order_line ol ON ol.tenant_id = c.tenant_id AND ol.id = c.order_line_id
+                      JOIN prc.purchase_order po ON po.tenant_id = ol.tenant_id AND po.id = ol.order_id
+                     WHERE c.tenant_id = t.id AND c.company_id IS DISTINCT FROM po.company_id)
+                       AS gr_ir_catch_up_scope_mismatch_count,
+                   (SELECT count(*) FROM prc.company_control_account c WHERE c.tenant_id = t.id)
+                       AS company_gr_ir_control_count,
                    (SELECT count(*) FROM fin.ar_control c WHERE c.tenant_id = t.id) AS ar_control_row_count,
                    (SELECT count(*) FROM fin.ar_control c
                       JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
@@ -339,6 +428,7 @@ def build_report(rows: list[TenantFacts]) -> dict[str, Any]:
             "Tenant name, slug, and region are not legal identity and are not copied into company legal fields.",
             "Counts do not prove balance preservation; the reviewed migration must compare before/after ledger answers.",
             "This report does not backfill AP/AR, procurement, fiscal periods, approvals, or GR/IR ownership.",
+            "Procurement and GR/IR counts describe stored ownership and parent-scope consistency only; they do not authorize writes or backfills.",
             "Company-vs-legacy fiscal-period counts describe current metadata only; they do not authorize period reassignment.",
             "Company control and currency counts are configuration-readiness indicators, not proof of posting or balance preservation.",
             "Aging bucket edges remain tenant-level; control accounts and functional currency now support company scope.",

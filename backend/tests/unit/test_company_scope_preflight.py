@@ -42,6 +42,25 @@ def facts(**overrides: object) -> TenantFacts:
         "scoped_ap_documents_missing_company_control": 2,
         "scoped_documents_missing_effective_currency": 1,
         "purchase_order_count": 4,
+        "company_purchase_order_count": 1,
+        "legacy_purchase_order_count": 3,
+        "goods_receipt_count": 5,
+        "company_goods_receipt_count": 1,
+        "legacy_goods_receipt_count": 4,
+        "receipt_scope_mismatch_count": 0,
+        "goods_receipt_line_count": 6,
+        "company_receipt_line_count": 1,
+        "legacy_receipt_line_count": 5,
+        "receipt_line_scope_mismatch_count": 0,
+        "gr_ir_write_off_restore_count": 2,
+        "company_gr_ir_write_off_restore_count": 0,
+        "legacy_gr_ir_write_off_restore_count": 2,
+        "gr_ir_release_scope_mismatch_count": 0,
+        "gr_ir_catch_up_count": 3,
+        "company_gr_ir_catch_up_count": 0,
+        "legacy_gr_ir_catch_up_count": 3,
+        "gr_ir_catch_up_scope_mismatch_count": 0,
+        "company_gr_ir_control_count": 1,
         "ar_control_row_count": 2,
         "ar_control_accounts_company_owned": 1,
         "company_control_row_count": 2,
@@ -122,4 +141,12 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["scoped_ar_documents_missing_company_control"] == 1
     assert counts["scoped_ap_documents_missing_company_control"] == 2
     assert counts["scoped_documents_missing_effective_currency"] == 1
+    assert counts["company_owned_purchase_orders"] == 1
+    assert counts["legacy_tenant_purchase_orders"] == 3
+    assert counts["company_owned_goods_receipts"] == 1
+    assert counts["goods_receipts_with_parent_scope_mismatch"] == 0
+    assert counts["gr_ir_write_off_and_restore_rows"] == 2
+    assert counts["gr_ir_catch_up_rows"] == 3
+    assert counts["company_gr_ir_control_declarations"] == 1
     assert any("do not prove balance preservation" in item for item in report["limitations"])
+    assert any("do not authorize writes or backfills" in item for item in report["limitations"])
