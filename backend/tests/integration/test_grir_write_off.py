@@ -40,10 +40,12 @@ from sqlalchemy.exc import DBAPIError
 from app.finance import reporting
 from app.finance import service as fin
 from app.finance.schemas import MappingSet
+from app.platform.db.engine import admin_session
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.procurement import grir
 from app.procurement import service as proc
+from tools.company_scope_preflight import _facts
 
 from tests.integration.procurement_helpers import (
     bill,
@@ -119,6 +121,14 @@ def test_a_write_off_reverses_the_accrual_on_the_same_accounts(delivered) -> Non
     assert released.amount == D("12000")
     assert released.quantity == D("100")
     assert released.unit_price == D("120")
+    with admin_session() as session:
+        tenant_facts = next(
+            fact for fact in _facts(session.connection()) if fact.tenant_id == books["tenant"]
+        )
+    assert tenant_facts.gr_ir_write_off_restore_count == 1
+    assert tenant_facts.legacy_gr_ir_write_off_restore_count == 1
+    assert tenant_facts.company_gr_ir_write_off_restore_count == 0
+    assert tenant_facts.gr_ir_release_scope_mismatch_count == 0
     assert _ledger(books, "2100") == D("0")  # the liability is gone
     assert _ledger(books, "5000") == D("0")  # and the expense it created with it
     assert _ledger(books, "1010") == D("0")  # no money moved: nothing was paid
@@ -518,6 +528,14 @@ def test_a_restore_puts_the_accrual_back(delivered) -> None:
     assert restored.kind == "RESTORE"
     assert restored.restores_id == released.id
     assert restored.amount == D("7200")
+    with admin_session() as session:
+        tenant_facts = next(
+            fact for fact in _facts(session.connection()) if fact.tenant_id == books["tenant"]
+        )
+    assert tenant_facts.gr_ir_write_off_restore_count == 2
+    assert tenant_facts.legacy_gr_ir_write_off_restore_count == 2
+    assert tenant_facts.company_gr_ir_write_off_restore_count == 0
+    assert tenant_facts.gr_ir_release_scope_mismatch_count == 0
     assert _ledger(books, "2100") == D("-7200")  # the 60 units are accrued again
     assert _ledger(books, "5000") == D("7200")  # and expensed again, where the accrual put them
 
