@@ -111,6 +111,7 @@ class TenantFacts:
     company_gr_ir_restore_count: int
     legacy_gr_ir_restore_count: int
     gr_ir_release_scope_mismatch_count: int
+    gr_ir_restore_parent_mismatch_count: int
     gr_ir_catch_up_count: int
     company_gr_ir_catch_up_count: int
     legacy_gr_ir_catch_up_count: int
@@ -206,6 +207,7 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "company_owned_gr_ir_restore_rows": facts.company_gr_ir_restore_count,
             "legacy_tenant_gr_ir_restore_rows": facts.legacy_gr_ir_restore_count,
             "gr_ir_release_rows_with_parent_scope_mismatch": facts.gr_ir_release_scope_mismatch_count,
+            "gr_ir_restores_with_parent_mismatch": facts.gr_ir_restore_parent_mismatch_count,
             "gr_ir_catch_up_rows": facts.gr_ir_catch_up_count,
             "company_owned_gr_ir_catch_up_rows": facts.company_gr_ir_catch_up_count,
             "legacy_tenant_gr_ir_catch_up_rows": facts.legacy_gr_ir_catch_up_count,
@@ -381,6 +383,14 @@ def _facts(conn: Any) -> list[TenantFacts]:
                       JOIN prc.purchase_order po ON po.tenant_id = ol.tenant_id AND po.id = ol.order_id
                      WHERE w.tenant_id = t.id AND w.company_id IS DISTINCT FROM po.company_id)
                        AS gr_ir_release_scope_mismatch_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off r
+                      LEFT JOIN prc.gr_ir_write_off target ON target.id = r.restores_id
+                     WHERE r.tenant_id = t.id AND r.kind = 'RESTORE'
+                       AND (target.id IS NULL OR target.tenant_id IS DISTINCT FROM r.tenant_id
+                            OR target.kind IS DISTINCT FROM 'WRITE_OFF'
+                            OR target.order_line_id IS DISTINCT FROM r.order_line_id
+                            OR target.company_id IS DISTINCT FROM r.company_id))
+                       AS gr_ir_restore_parent_mismatch_count,
                    (SELECT count(*) FROM prc.gr_ir_catch_up c WHERE c.tenant_id = t.id) AS gr_ir_catch_up_count,
                    (SELECT count(*) FROM prc.gr_ir_catch_up c
                       WHERE c.tenant_id = t.id AND c.company_id IS NOT NULL) AS company_gr_ir_catch_up_count,

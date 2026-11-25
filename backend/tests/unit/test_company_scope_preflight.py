@@ -64,6 +64,7 @@ def facts(**overrides: object) -> TenantFacts:
         "company_gr_ir_restore_count": 1,
         "legacy_gr_ir_restore_count": 1,
         "gr_ir_release_scope_mismatch_count": 0,
+        "gr_ir_restore_parent_mismatch_count": 1,
         "gr_ir_catch_up_count": 3,
         "company_gr_ir_catch_up_count": 0,
         "legacy_gr_ir_catch_up_count": 3,
@@ -162,6 +163,7 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["gr_ir_restore_rows"] == 2
     assert counts["company_owned_gr_ir_restore_rows"] == 1
     assert counts["legacy_tenant_gr_ir_restore_rows"] == 1
+    assert counts["gr_ir_restores_with_parent_mismatch"] == 1
     assert counts["gr_ir_catch_up_rows"] == 3
     assert counts["company_gr_ir_control_declarations"] == 1
     assert any("do not prove balance preservation" in item for item in report["limitations"])
