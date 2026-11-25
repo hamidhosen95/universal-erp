@@ -92,8 +92,10 @@ leak into the unscoped result. The projection has verifier/rebuild functions; it
 
 Company purchase-order ownership and company matching settings are explicit. Company matching has no tenant fallback
 and requires human confirmation of the exact matching-policy version. Company PO line accounts must belong to the
-same company. **Company-scoped PO approval policy/request creation is currently blocked in SQL** (migration `0044`),
-until its remaining approval consumers are scoped; this is not an approval workflow consumers should work around.
+same company. **Company-scoped PO approval remains explicitly blocked**: migration `0044` blocks company PO policy/request
+creation, while migration `0045` blocks the approval service and direct database transitions from `DRAFT` to `APPROVED`.
+This remains blocked until all procurement approval consumers are scoped; it is not an approval workflow consumers should
+work around.
 
 Company GR/IR configuration is company-specific and does not inherit the tenant declaration. The company setup/open /
 reconciliation routes are:
@@ -121,8 +123,9 @@ approval remains blocked as described above.
 
 ## 7. Migration and rollout boundary
 
-The current schema chain is `0028`–`0044`, including company configuration and finance ownership, controls, periods,
-matching/PO ownership, company GR/IR declarations and read paths, company-keyed reporting, and company period close.
+The current schema chain is `0028`–`0045`, including company configuration and finance ownership, controls, periods,
+matching/PO ownership, company GR/IR declarations and read paths, company-keyed reporting, company period close, and
+the explicit company PO-approval block.
 No provisional-company creation, historical ownership assignment, or finance backfill has been run on the production
 branch data.
 

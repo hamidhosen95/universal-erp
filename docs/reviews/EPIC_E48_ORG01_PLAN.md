@@ -152,9 +152,10 @@ through `0042` and passed all jobs, including company GR/IR scope, accrual and r
 migrations `0043` and `0044`: `0043` provides company-keyed reporting; `0044` scopes close checklist inputs,
 reconciliation/balance checks, result transfer and approval proof to the exact company. `reporting.run_close` is the
 company close path; direct `service.close_period` remains fail-closed for company periods. Company PO approval remains
-explicitly blocked in SQL until its remaining consumers are scoped. CI run `45551211442` applied migrations through
-`0044` on PostgreSQL 16 and passed all four jobs, including full integration tests, static/unit/API tests, the live-PostgreSQL
-database-free suite and isolation/authority checks. This validates tested code, not production data, production-equivalent
+explicitly blocked: migration `0044` blocks company policy/request creation, and migration `0045` blocks service and direct
+SQL approval transitions. CI run `45551211442` applied migrations through `0044` on PostgreSQL 16 and passed all four
+jobs, including full integration tests, static/unit/API tests, the live-PostgreSQL database-free suite and
+isolation/authority checks. This validates tested code, not production data, production-equivalent
 preflight, or company-specific production concurrency/RLS. Company receipt, release/catch-up and direct GR/IR posting writes
 remain blocked; no provisional companies or ownership backfill have been applied.
 
@@ -163,8 +164,8 @@ remain blocked; no provisional companies or ownership backfill have been applied
 2. Complete fiscal-calendar variant validation and company-scoped close steps; finish company receipt/accrual,
    order-to-bill matching and GR/IR accounting/reconciliation scope while retaining tenant RLS. `0037` establishes
    company GR/IR declaration configuration only; receipt, release and reconciliation consumers are still outstanding.
-   Company PO ownership is implemented in `0036`, but company PO approval remains blocked by `0044` pending its remaining
-   consumers; AP-document matching policy and AP/journal approval scope are in `0035` and `0034`.
+   Company PO ownership is implemented in `0036`, but company PO approval remains blocked by `0044`/`0045` pending its
+   remaining consumers; AP-document matching policy and AP/journal approval scope are in `0035` and `0034`.
    Migration `0044` now supports company period-close approvals after exact-scope consumer proof; direct service close
    remains blocked. Company PO approvals remain blocked pending their remaining consumers.
 3. Backfill existing rows only under the approved mapping; prove every migrated row has exactly one in-tenant company,

@@ -941,7 +941,9 @@ def test_company_matching_database_rejects_non_company_scope(company_books) -> N
     assert invalid_owner.value.code == ErrorCode.ORG_PARENT_INVALID
 
 
-def test_company_purchase_order_scope_approves_but_receipt_stays_blocked_until_grir(company_books) -> None:  # type: ignore[no-untyped-def]
+def test_company_purchase_order_approval_and_receipt_remain_blocked_until_consumers_are_scoped(
+    company_books,
+) -> None:  # type: ignore[no-untyped-def]
     tenant = company_books["tenant"]
     actor = company_books["actor"]
     first = company_books["first"]
@@ -981,8 +983,22 @@ def test_company_purchase_order_scope_approves_but_receipt_stays_blocked_until_g
             )
     assert "ORG-ACCOUNT-COMPANY-CONFLICT" in str(database_account_scope.value)
 
-    approved = procurement.approve_order(tenant, order.order_no, company_id=first["id"], actor=actor)
-    assert approved.status == "APPROVED"
+    with pytest.raises(AppError) as blocked_company_approval:
+        procurement.approve_order(tenant, order.order_no, company_id=first["id"], actor=actor)
+    assert blocked_company_approval.value.code == ErrorCode.PROC_ORDER_INVALID
+    assert "company-scoped purchase-order approval is blocked" in blocked_company_approval.value.detail
+
+    # The database trigger blocks a direct status update too; application validation is not the boundary.
+    with pytest.raises(DBAPIError) as direct_company_approval:
+        with admin_session() as session:
+            session.execute(
+                text(
+                    "UPDATE prc.purchase_order SET status = 'APPROVED', approved_at = now(), "
+                    "approved_by = :actor WHERE tenant_id = :tenant AND id = :order"
+                ),
+                {"actor": actor.user_id, "tenant": tenant, "order": order.id},
+            )
+    assert "company-scoped purchase-order approval is blocked" in str(direct_company_approval.value)
 
     with pytest.raises(AppError) as blocked_company_write_off:
         grir.write_off(

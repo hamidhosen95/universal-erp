@@ -561,6 +561,11 @@ def approve_order(
                 ErrorCode.PROC_ORDER_INVALID,
                 f"order {order.order_no} is already {order.status.lower()}",
             )
+        if order.company_id is not None:
+            raise AppError(
+                ErrorCode.PROC_ORDER_INVALID,
+                "company-scoped purchase-order approval is blocked until all approval consumers are scoped",
+            )
         total = _order_total(session, order.id)
         approval.require_approval(
             session,
