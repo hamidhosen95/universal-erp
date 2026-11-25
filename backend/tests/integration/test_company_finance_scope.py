@@ -813,60 +813,20 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
     )
     assert created.company_id == first["id"]
 
-    purchase_order = procurement.create_order(
-        tenant,
-        OrderCreate(
-            company_id=first["id"],
-            order_no="PO-APPROVAL-SCOPE",
-            party_code="SUPP-ORG",
-            order_date=today,
-            lines=[
-                OrderLineIn(
-                    description="PO approval subject",
-                    account_code=first["expense"],
-                    quantity=D("1"),
-                    unit_price=D("50"),
-                )
-            ],
-        ),
-        actor=actor,
-    )
-    approval.set_policy(
-        tenant,
-        PolicySet(
-            company_id=first["id"],
-            action_kind=ActionKind.PURCHASE_ORDER,
-            threshold_amount=D("1"),
-            currency="USD",
-            approver_permission="platform.approval.decide",
-            effective_from=today,
-        ),
-        actor=actor,
-    )
-    with pytest.raises(AppError) as omitted_po_scope:
-        approval.request(
+    with pytest.raises(AppError) as blocked_po_policy:
+        approval.set_policy(
             tenant,
-            RequestCreate(
+            PolicySet(
+                company_id=first["id"],
                 action_kind=ActionKind.PURCHASE_ORDER,
-                subject_id=purchase_order.id,
-                amount=D("50"),
+                threshold_amount=D("1"),
                 currency="USD",
+                approver_permission="platform.approval.decide",
+                effective_from=today,
             ),
             actor=actor,
         )
-    assert omitted_po_scope.value.code == ErrorCode.APPROVAL_REQUEST_INVALID
-    company_po_request = approval.request(
-        tenant,
-        RequestCreate(
-            action_kind=ActionKind.PURCHASE_ORDER,
-            company_id=first["id"],
-            subject_id=purchase_order.id,
-            amount=D("50"),
-            currency="USD",
-        ),
-        actor=actor,
-    )
-    assert company_po_request.company_id == first["id"]
+    assert blocked_po_policy.value.code is ErrorCode.APPROVAL_POLICY_INVALID
 
 
 def test_company_matching_setting_never_falls_back_to_tenant_policy(company_books) -> None:  # type: ignore[no-untyped-def]

@@ -120,6 +120,10 @@ BEGIN
             USING ERRCODE = 'check_violation';
     END IF;
     IF NEW.company_id IS NOT NULL THEN
+        IF NEW.action_kind = 'PURCHASE_ORDER' THEN
+            RAISE EXCEPTION 'APPROVAL-POLICY-INVALID: company-scoped purchase-order approval remains blocked until its consumers are scoped'
+                USING ERRCODE = 'check_violation';
+        END IF;
         SELECT unit_type INTO v_unit_type
           FROM platform.organisation_unit
          WHERE tenant_id = NEW.tenant_id AND id = NEW.company_id;
@@ -171,6 +175,10 @@ BEGIN
     END IF;
     IF NEW.subject_table NOT IN ('fin.ap_document', 'fin.journal_entry', 'fin.fiscal_period', 'prc.purchase_order') THEN
         RAISE EXCEPTION 'APPROVAL-REQUEST-INVALID: subject table is not supported'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.subject_table = 'prc.purchase_order' AND NEW.company_id IS NOT NULL THEN
+        RAISE EXCEPTION 'APPROVAL-REQUEST-INVALID: company-scoped purchase-order approval is blocked until procurement scope is implemented'
             USING ERRCODE = 'check_violation';
     END IF;
     IF NEW.company_id IS NOT NULL THEN

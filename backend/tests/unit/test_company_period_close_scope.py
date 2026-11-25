@@ -22,4 +22,5 @@ def test_company_closing_entries_must_match_the_period_scope_and_end_date() -> N
     assert "NEW.closes_period_id = NEW.period_id" in SQL
     assert "NEW.entry_date = v_end" in SQL
     assert "company-period close approvals are blocked" not in SQL
-    assert "company-scoped purchase-order approval" not in SQL
+    assert "company-scoped purchase-order approval remains blocked" in SQL
+    assert "company-scoped purchase-order approval is blocked" in SQL
