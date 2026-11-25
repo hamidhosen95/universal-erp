@@ -135,10 +135,12 @@ branch data.
 `backend/tools/company_scope_preflight.py` inventories counts without changing data. It refuses numeric Alembic revisions
 below `0044` and sets the PostgreSQL transaction read-only. The report includes explicit-versus-legacy counts for POs,
 receipts and lines, GR/IR write-off/restore and catch-up rows, company GR/IR declarations, and parent-scope mismatches.
-These inventory values do not infer ownership or authorize writes/backfills. CI run `45587403003` passed PostgreSQL 16
-integration assertions against real legacy procurement and GR/IR fixtures, company GR/IR declaration inventory, a
-company account-assignment versus confirmation race test, and a negative write attempt inside the preflight's
-read-only transaction; this is test evidence, not production data or production-equivalent ownership evidence. `ERP_DATABASE_ADMIN_URL` is not configured in the workspace, so the
+These inventory values do not infer ownership or authorize writes/backfills. The optional `--out` path creates a new
+0600 file exclusively and refuses to overwrite prior evidence. CI run `45592490301` passed PostgreSQL 16 integration
+assertions against real legacy procurement and GR/IR fixtures, company GR/IR declaration inventory, a company
+account-assignment versus confirmation race test, and a negative write attempt inside the preflight's read-only
+transaction; unit tests also verify protected, non-overwriting report output. This is test evidence, not production data
+or production-equivalent ownership evidence. `ERP_DATABASE_ADMIN_URL` is not configured in the workspace, so the
 production-equivalent preflight and retained JSON output remain outstanding. Do not backfill or treat any company as
 legally confirmed until that output is reviewed and the owner-supplied identity/configuration is confirmed.
 
