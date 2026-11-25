@@ -47,6 +47,10 @@ def facts(**overrides: object) -> TenantFacts:
         "company_purchase_order_count": 1,
         "legacy_purchase_order_count": 3,
         "purchase_order_line_account_scope_mismatch_count": 1,
+        "invoice_match_count": 2,
+        "company_invoice_match_count": 1,
+        "legacy_invoice_match_count": 1,
+        "invoice_match_scope_mismatch_count": 1,
         "goods_receipt_count": 5,
         "company_goods_receipt_count": 1,
         "legacy_goods_receipt_count": 4,
@@ -155,6 +159,10 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["company_owned_purchase_orders"] == 1
     assert counts["legacy_tenant_purchase_orders"] == 3
     assert counts["purchase_order_lines_with_account_scope_mismatch"] == 1
+    assert counts["invoice_matches"] == 2
+    assert counts["company_scoped_invoice_matches"] == 1
+    assert counts["legacy_tenant_invoice_matches"] == 1
+    assert counts["invoice_matches_with_parent_scope_mismatch"] == 1
     assert counts["company_owned_goods_receipts"] == 1
     assert counts["goods_receipts_with_parent_scope_mismatch"] == 0
     assert counts["gr_ir_write_off_and_restore_rows"] == 4

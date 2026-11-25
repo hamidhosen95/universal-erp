@@ -94,6 +94,10 @@ class TenantFacts:
     company_purchase_order_count: int
     legacy_purchase_order_count: int
     purchase_order_line_account_scope_mismatch_count: int
+    invoice_match_count: int
+    company_invoice_match_count: int
+    legacy_invoice_match_count: int
+    invoice_match_scope_mismatch_count: int
     goods_receipt_count: int
     company_goods_receipt_count: int
     legacy_goods_receipt_count: int
@@ -192,6 +196,10 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "company_owned_purchase_orders": facts.company_purchase_order_count,
             "legacy_tenant_purchase_orders": facts.legacy_purchase_order_count,
             "purchase_order_lines_with_account_scope_mismatch": facts.purchase_order_line_account_scope_mismatch_count,
+            "invoice_matches": facts.invoice_match_count,
+            "company_scoped_invoice_matches": facts.company_invoice_match_count,
+            "legacy_tenant_invoice_matches": facts.legacy_invoice_match_count,
+            "invoice_matches_with_parent_scope_mismatch": facts.invoice_match_scope_mismatch_count,
             "goods_receipts": facts.goods_receipt_count,
             "company_owned_goods_receipts": facts.company_goods_receipt_count,
             "legacy_tenant_goods_receipts": facts.legacy_goods_receipt_count,
@@ -341,6 +349,26 @@ def _facts(conn: Any) -> list[TenantFacts]:
                       LEFT JOIN fin.account a ON a.tenant_id = pol.tenant_id AND a.id = pol.account_id
                      WHERE pol.tenant_id = t.id AND (a.id IS NULL OR a.company_id IS DISTINCT FROM po.company_id))
                        AS purchase_order_line_account_scope_mismatch_count,
+                   (SELECT count(*) FROM prc.invoice_match m WHERE m.tenant_id = t.id) AS invoice_match_count,
+                   (SELECT count(*) FROM prc.invoice_match m
+                      JOIN prc.purchase_order_line pol ON pol.tenant_id = m.tenant_id AND pol.id = m.order_line_id
+                      JOIN prc.purchase_order po ON po.tenant_id = pol.tenant_id AND po.id = pol.order_id
+                      JOIN fin.ap_document d ON d.tenant_id = m.tenant_id AND d.id = m.document_id
+                     WHERE m.tenant_id = t.id AND po.company_id IS NOT NULL
+                       AND po.company_id = d.company_id) AS company_invoice_match_count,
+                   (SELECT count(*) FROM prc.invoice_match m
+                      JOIN prc.purchase_order_line pol ON pol.tenant_id = m.tenant_id AND pol.id = m.order_line_id
+                      JOIN prc.purchase_order po ON po.tenant_id = pol.tenant_id AND po.id = pol.order_id
+                      JOIN fin.ap_document d ON d.tenant_id = m.tenant_id AND d.id = m.document_id
+                     WHERE m.tenant_id = t.id AND po.company_id IS NULL AND d.company_id IS NULL)
+                       AS legacy_invoice_match_count,
+                   (SELECT count(*) FROM prc.invoice_match m
+                      LEFT JOIN prc.purchase_order_line pol ON pol.tenant_id = m.tenant_id AND pol.id = m.order_line_id
+                      LEFT JOIN prc.purchase_order po ON po.tenant_id = pol.tenant_id AND po.id = pol.order_id
+                      LEFT JOIN fin.ap_document d ON d.tenant_id = m.tenant_id AND d.id = m.document_id
+                     WHERE m.tenant_id = t.id
+                       AND (po.id IS NULL OR d.id IS NULL OR po.company_id IS DISTINCT FROM d.company_id))
+                       AS invoice_match_scope_mismatch_count,
                    (SELECT count(*) FROM prc.goods_receipt r WHERE r.tenant_id = t.id) AS goods_receipt_count,
                    (SELECT count(*) FROM prc.goods_receipt r
                       WHERE r.tenant_id = t.id AND r.company_id IS NOT NULL) AS company_goods_receipt_count,
