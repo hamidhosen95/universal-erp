@@ -48,8 +48,11 @@ set or guessed default. `GET /organisation/companies/{company_id}/configuration`
 
 `POST /organisation/companies/{company_id}/configuration` writes a new version or a reasoned correction. A change to
 required settings makes an old confirmation insufficient for later scoped postings. The confirmation endpoint binds a
-human decision to the exact configuration version and current company account-set fingerprint. Accounts are owned
-directly by the company; the set of company-owned accounts is its chart of accounts.
+human decision to the exact configuration version and current company account-set fingerprint. Adding company accounts
+invalidates the summary confirmation state and requires reconfirmation; even if a historical confirmation row remains,
+it is not valid for a changed account fingerprint. PostgreSQL integration coverage races account assignment against
+confirmation and asserts the resulting state never reports a stale confirmation as valid. Accounts are owned directly
+by the company; the set of company-owned accounts is its chart of accounts.
 
 Implemented configuration routes:
 
@@ -132,9 +135,9 @@ branch data.
 `backend/tools/company_scope_preflight.py` inventories counts without changing data. It refuses numeric Alembic revisions
 below `0044` and sets the PostgreSQL transaction read-only. The report includes explicit-versus-legacy counts for POs,
 receipts and lines, GR/IR write-off/restore and catch-up rows, company GR/IR declarations, and parent-scope mismatches.
-These inventory values do not infer ownership or authorize writes/backfills. CI run `45581311539` passed PostgreSQL 16
-integration assertions against real legacy procurement and GR/IR fixtures; this is test evidence, not production data
-or production-equivalent ownership evidence. `ERP_DATABASE_ADMIN_URL` is not configured in the workspace, so the
+These inventory values do not infer ownership or authorize writes/backfills. CI run `45584558425` passed PostgreSQL 16
+integration assertions against real legacy procurement and GR/IR fixtures, and a company account-assignment versus
+confirmation race test; this is test evidence, not production data or production-equivalent ownership evidence. `ERP_DATABASE_ADMIN_URL` is not configured in the workspace, so the
 production-equivalent preflight and retained JSON output remain outstanding. Do not backfill or treat any company as
 legally confirmed until that output is reviewed and the owner-supplied identity/configuration is confirmed.
 
