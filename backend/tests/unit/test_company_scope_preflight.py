@@ -76,6 +76,7 @@ def facts(**overrides: object) -> TenantFacts:
         "gr_ir_catch_up_scope_mismatch_count": 0,
         "company_gr_ir_control_count": 1,
         "company_gr_ir_control_scope_mismatch_count": 1,
+        "company_gr_ir_control_company_type_mismatch_count": 1,
         "ar_control_row_count": 2,
         "ar_control_accounts_company_owned": 1,
         "company_control_row_count": 2,
@@ -178,6 +179,7 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["gr_ir_catch_up_rows"] == 3
     assert counts["company_gr_ir_control_declarations"] == 1
     assert counts["company_gr_ir_controls_with_account_scope_mismatch"] == 1
+    assert counts["company_gr_ir_controls_with_non_company_target"] == 1
     assert any("do not prove balance preservation" in item for item in report["limitations"])
     assert any("do not authorize writes or backfills" in item for item in report["limitations"])
 

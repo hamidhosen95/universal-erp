@@ -225,7 +225,7 @@ confirmation and posting share a tenant/company advisory lock, but its behavior 
 read-only operator instrument (`backend/tools/company_scope_preflight.py`) requires numeric Alembic revision `0044` or
 later and opens a PostgreSQL `READ ONLY` transaction. It reports source values, ownership and history counts, company-
 versus-legacy fiscal periods, posted-entry balance exceptions, explicit/legacy PO, receipt/receipt-line and GR/IR
-company/legacy invoice-match counts and parent-scope mismatches, separate write-off and restore counts (plus their combined total), catch-up counts, PO-line account-scope mismatches, release-to-order scope mismatches, restore-to-write-off parent mismatches, and company GR/IR declarations with account-ownership mismatches. These inventory counts do not infer ownership or
+company/legacy invoice-match counts and parent-scope mismatches, separate write-off and restore counts (plus their combined total), catch-up counts, PO-line account-scope mismatches, release-to-order scope mismatches, restore-to-write-off parent mismatches, and company GR/IR declarations with account-ownership mismatches or a non-company target unit. These inventory counts do not infer ownership or
 authorize writes/backfills. Its disposable PostgreSQL mechanics are covered in CI run `45578812457`, but it has not
 been run against a production-equivalent database: `ERP_DATABASE_ADMIN_URL` is not configured in this workspace. Once
 an approved runtime is available, run the tool from `backend/` with `--out` directed to a protected evidence path,
