@@ -382,21 +382,38 @@ def _count_report(facts: TenantFacts) -> dict[str, int]:
     }
 
 
-def _row_report(facts: TenantFacts) -> dict[str, Any]:
-    """Derive explicit unknowns and safe next-step flags without inventing source data."""
-    missing: list[str] = [
-        "legal_name",
-        "jurisdiction_code",
-        "tax_registration_set",
-        "sealing_dates",
-        "lock_dates",
-    ]
+def _missing_company_configuration_fields(facts: TenantFacts) -> list[str]:
+    """List required source values that cannot be inferred from tenant display metadata."""
+    missing = ["legal_name", "jurisdiction_code", "tax_registration_set", "sealing_dates", "lock_dates"]
     if facts.currency_setting is None or not _CURRENCY.fullmatch(facts.currency_setting):
         missing.append("functional_currency")
     if not facts.fiscal_year_variant_setting:
         missing.append("fiscal_calendar_variant")
     if facts.account_count == 0:
         missing.append("chart_of_accounts")
+    return missing
+
+
+def _source_values(facts: TenantFacts) -> dict[str, Any]:
+    """Return only explicitly sourced tenant settings; never infer legal identity."""
+    return {
+        "functional_currency": {
+            "value": facts.currency_setting,
+            "source": "platform.tenant_setting[currency]" if facts.currency_setting is not None else None,
+            "valid_format": bool(facts.currency_setting and _CURRENCY.fullmatch(facts.currency_setting)),
+        },
+        "fiscal_calendar_variant": {
+            "value": facts.fiscal_year_variant_setting,
+            "source": "platform.tenant_setting[fiscal_year_variant]"
+            if facts.fiscal_year_variant_setting is not None
+            else None,
+        },
+    }
+
+
+def _row_report(facts: TenantFacts) -> dict[str, Any]:
+    """Derive explicit unknowns and safe next-step flags without inventing source data."""
+    missing = _missing_company_configuration_fields(facts)
     ownership_clear = facts.existing_company_count == 0 and facts.already_owned_account_count == 0
     journal_scope_clear = facts.already_scoped_entry_count == 0
     return {
@@ -405,19 +422,7 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
         # Display-only context; never used as legal identity.
         "tenant_display_name": facts.tenant_name,
         "provisional_company_legal_identity": None,
-        "source_values": {
-            "functional_currency": {
-                "value": facts.currency_setting,
-                "source": "platform.tenant_setting[currency]" if facts.currency_setting is not None else None,
-                "valid_format": bool(facts.currency_setting and _CURRENCY.fullmatch(facts.currency_setting)),
-            },
-            "fiscal_calendar_variant": {
-                "value": facts.fiscal_year_variant_setting,
-                "source": "platform.tenant_setting[fiscal_year_variant]"
-                if facts.fiscal_year_variant_setting is not None
-                else None,
-            },
-        },
+        "source_values": _source_values(facts),
         "required_company_configuration_still_missing": missing,
         "counts": _count_report(facts),
         "first_wave_ownership_unassigned": ownership_clear and journal_scope_clear,
