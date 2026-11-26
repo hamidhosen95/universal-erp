@@ -386,6 +386,12 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
         AccountCreate(code="81007", name="Legacy AR scope probe", account_type="INCOME"),
         actor=actor,
     )
+    legacy_control = fin.create_account(
+        tenant,
+        AccountCreate(code="11007", name="Legacy AR control", account_type="ASSET"),
+        actor=actor,
+    )
+    ar.set_control(tenant, party_type="CUSTOMER", account_code=legacy_control.code, actor=actor)
     legacy_draft = ar.create_document(
         tenant,
         ArDocumentCreate(
