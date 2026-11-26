@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import stat
 import uuid
+from dataclasses import asdict
+from types import SimpleNamespace
 from unittest.mock import Mock
+
+from sqlalchemy.sql.elements import TextClause
 
 import pytest
 
 from tools.company_scope_preflight import (
     TenantFacts,
     _assert_schema_revision,
+    _facts,
     _row_report,
     _validate_schema_revisions,
     _write_report_file,
@@ -178,6 +183,18 @@ def facts(**overrides: object) -> TenantFacts:
     }
     values.update(overrides)
     return TenantFacts(**values)  # type: ignore[arg-type]
+
+
+def test_facts_executes_companion_sql_as_one_statement() -> None:
+    expected = facts()
+    connection = Mock()
+    connection.execute.return_value = [SimpleNamespace(_mapping=asdict(expected))]
+
+    assert _facts(connection) == [expected]
+    connection.execute.assert_called_once()
+    statement = connection.execute.call_args.args[0]
+    assert isinstance(statement, TextClause)
+    assert "FROM platform.tenant t" in str(statement)
 
 
 def test_preflight_never_infers_legal_identity_and_requires_history_backfill_path() -> None:
