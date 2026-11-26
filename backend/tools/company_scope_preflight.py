@@ -38,6 +38,11 @@ if str(_BACKEND) not in sys.path:
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
 _MINIMUM_SCHEMA_REVISION = 45
+_MINIMUM_SCHEMA_REVISION_LABEL = f"{_MINIMUM_SCHEMA_REVISION:04d}"
+_SCHEMA_REQUIREMENT = (
+    f"numeric Alembic revision {_MINIMUM_SCHEMA_REVISION_LABEL} or later "
+    "with enabled company PO approval block trigger"
+)
 _FACTS_QUERY_PATH = Path(__file__).with_suffix(".sql")
 
 
@@ -58,7 +63,7 @@ def _validate_schema_revisions(revisions: Sequence[str]) -> None:
     ]
     if stale:
         raise RuntimeError(
-            "Company-scope preflight requires numeric revision 0045 or later; "
+            f"Company-scope preflight requires numeric revision {_MINIMUM_SCHEMA_REVISION_LABEL} or later; "
             f"active revision(s) are {', '.join(stale)}."
         )
 
@@ -437,7 +442,8 @@ def _assert_schema_revision(conn: Any) -> None:
         revisions = conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
     except SQLAlchemyError as exc:
         raise RuntimeError(
-            "Cannot verify Alembic schema revision; apply migration 0045 before running company-scope preflight."
+            f"Cannot verify Alembic schema revision; apply migration {_MINIMUM_SCHEMA_REVISION_LABEL} "
+            "before running company-scope preflight."
         ) from exc
     _validate_schema_revisions(revisions)
     _assert_company_po_approval_block_enabled(conn)
@@ -486,7 +492,7 @@ def build_report(rows: list[TenantFacts]) -> dict[str, Any]:
     return {
         "report": "E48 legacy company ownership preflight",
         "generated_at": datetime.datetime.now(datetime.UTC).isoformat(),
-        "schema_requirement": "numeric Alembic revision 0045 or later with enabled company PO approval block trigger",
+        "schema_requirement": _SCHEMA_REQUIREMENT,
         "read_only": True,
         "tenant_count": len(rows),
         "tenants": [_row_report(row) for row in rows],
