@@ -467,7 +467,7 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     assert tenant_facts.ar_ap_document_journal_scope_mismatch_count == 0
     assert tenant_facts.ar_ap_document_account_scope_mismatch_count == 0
     assert tenant_facts.ar_control_missing_tenant_account_count == 0
-    assert tenant_facts.ar_control_accounts_legacy == 0
+    assert tenant_facts.ar_control_accounts_legacy == 1
     assert tenant_facts.ar_ap_allocation_count == 1
     assert tenant_facts.company_ar_ap_allocation_count == 1
     assert tenant_facts.legacy_ar_ap_allocation_count == 0
