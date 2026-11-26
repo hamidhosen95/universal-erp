@@ -440,6 +440,11 @@ def _assert_schema_revision(conn: Any) -> None:
             "Cannot verify Alembic schema revision; apply migration 0045 before running company-scope preflight."
         ) from exc
     _validate_schema_revisions(revisions)
+    _assert_company_po_approval_block_enabled(conn)
+
+
+def _assert_company_po_approval_block_enabled(conn: Any) -> None:
+    """Refuse preflight unless migration 0045's direct-write safety trigger is enabled."""
     try:
         guard_enabled = conn.execute(
             text(
