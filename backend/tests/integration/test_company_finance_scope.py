@@ -437,6 +437,7 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
         tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
     # Deliberately corrupted scoped and legacy draft lines remain visible to preflight.
     assert tenant_facts.company_configuration_non_company_target_count == 0
+    assert tenant_facts.companies_with_incomplete_current_configuration_count == 0
     assert tenant_facts.company_confirmation_scope_mismatch_count == 0
     assert tenant_facts.company_confirmation_invalid_actor_count == 0
     assert tenant_facts.companies_missing_current_hierarchy_version_count == 0

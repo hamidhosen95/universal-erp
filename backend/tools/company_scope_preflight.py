@@ -77,6 +77,7 @@ class TenantFacts:
     company_confirmation_invalid_actor_count: int
     stale_company_confirmation_count: int
     companies_not_posting_ready: int
+    companies_with_incomplete_current_configuration_count: int
     companies_missing_current_hierarchy_version_count: int
     companies_with_current_parent_scope_mismatch_count: int
     account_count: int
@@ -268,6 +269,7 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "company_confirmations_with_invalid_actor": facts.company_confirmation_invalid_actor_count,
             "company_confirmations_with_stale_account_fingerprint": facts.stale_company_confirmation_count,
             "companies_not_currently_posting_ready": facts.companies_not_posting_ready,
+            "companies_with_incomplete_current_configuration": facts.companies_with_incomplete_current_configuration_count,
             "companies_missing_current_hierarchy_version": facts.companies_missing_current_hierarchy_version_count,
             "companies_with_current_parent_scope_mismatch": facts.companies_with_current_parent_scope_mismatch_count,
             "accounts": facts.account_count,
@@ -521,6 +523,27 @@ def _facts(conn: Any) -> list[TenantFacts]:
                                      ), ''))
                               )
                        )) AS companies_not_posting_ready,
+                   (SELECT count(*) FROM platform.organisation_unit u
+                      JOIN LATERAL (
+                          SELECT c.legal_name, c.jurisdiction_code, c.functional_currency,
+                                 c.fiscal_calendar_variant, c.tax_registration_set,
+                                 c.sealing_dates, c.lock_dates
+                            FROM platform.company_configuration c
+                           WHERE c.tenant_id = u.tenant_id AND c.company_id = u.id
+                             AND c.recorded_to IS NULL AND c.effective_from <= CURRENT_DATE
+                             AND (c.effective_to IS NULL OR CURRENT_DATE < c.effective_to)
+                           ORDER BY c.effective_from DESC
+                           LIMIT 1
+                      ) current_config ON true
+                     WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY'
+                       AND (nullif(btrim(current_config.legal_name), '') IS NULL
+                         OR nullif(btrim(current_config.jurisdiction_code), '') IS NULL
+                         OR current_config.functional_currency IS NULL
+                         OR current_config.fiscal_calendar_variant IS NULL
+                         OR current_config.tax_registration_set IS NULL
+                         OR current_config.sealing_dates IS NULL
+                         OR current_config.lock_dates IS NULL))
+                       AS companies_with_incomplete_current_configuration_count,
                    (SELECT count(*) FROM platform.organisation_unit u
                      WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY'
                        AND NOT EXISTS (

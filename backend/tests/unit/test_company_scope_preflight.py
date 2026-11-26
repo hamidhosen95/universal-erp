@@ -32,6 +32,7 @@ def facts(**overrides: object) -> TenantFacts:
         "company_confirmation_invalid_actor_count": 1,
         "stale_company_confirmation_count": 1,
         "companies_not_posting_ready": 0,
+        "companies_with_incomplete_current_configuration_count": 1,
         "companies_missing_current_hierarchy_version_count": 1,
         "companies_with_current_parent_scope_mismatch_count": 2,
         "account_count": 12,
@@ -260,6 +261,7 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert counts["existing_company_units"] == 0
     assert counts["companies_marked_confirmed"] == 0
     assert counts["companies_not_currently_posting_ready"] == 0
+    assert counts["companies_with_incomplete_current_configuration"] == 1
     assert counts["company_configurations_with_non_company_target"] == 1
     assert counts["company_confirmations_with_scope_mismatch"] == 2
     assert counts["company_confirmations_with_invalid_actor"] == 1
