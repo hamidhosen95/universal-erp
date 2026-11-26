@@ -80,6 +80,11 @@ def test_a_match_claims_received_and_not_yet_billed(books, delivered) -> None:  
     assert tenant_facts.legacy_invoice_match_count == 1
     assert tenant_facts.company_invoice_match_count == 0
     assert tenant_facts.invoice_match_scope_mismatch_count == 0
+    assert tenant_facts.invoice_match_count == (
+        tenant_facts.company_invoice_match_count
+        + tenant_facts.legacy_invoice_match_count
+        + tenant_facts.invoice_match_scope_mismatch_count
+    )
 
     assert matched.quantity == D("100")
     assert matched.order_no == "PO-1" and matched.order_line_no == 1

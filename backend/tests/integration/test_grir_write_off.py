@@ -128,6 +128,9 @@ def test_a_write_off_reverses_the_accrual_on_the_same_accounts(delivered) -> Non
     assert tenant_facts.gr_ir_write_off_restore_count == 1
     assert tenant_facts.legacy_gr_ir_write_off_restore_count == 1
     assert tenant_facts.company_gr_ir_write_off_restore_count == 0
+    assert tenant_facts.gr_ir_write_off_restore_count == (
+        tenant_facts.company_gr_ir_write_off_restore_count + tenant_facts.legacy_gr_ir_write_off_restore_count
+    )
     assert tenant_facts.gr_ir_write_off_count == 1
     assert tenant_facts.legacy_gr_ir_write_off_count == 1
     assert tenant_facts.company_gr_ir_write_off_count == 0
@@ -539,6 +542,12 @@ def test_a_restore_puts_the_accrual_back(delivered) -> None:
     assert tenant_facts.gr_ir_write_off_restore_count == 2
     assert tenant_facts.legacy_gr_ir_write_off_restore_count == 2
     assert tenant_facts.company_gr_ir_write_off_restore_count == 0
+    assert tenant_facts.gr_ir_write_off_restore_count == (
+        tenant_facts.company_gr_ir_write_off_restore_count + tenant_facts.legacy_gr_ir_write_off_restore_count
+    )
+    assert tenant_facts.gr_ir_write_off_restore_count == (
+        tenant_facts.gr_ir_write_off_count + tenant_facts.gr_ir_restore_count
+    )
     assert tenant_facts.gr_ir_write_off_count == 1
     assert tenant_facts.legacy_gr_ir_write_off_count == 1
     assert tenant_facts.company_gr_ir_write_off_count == 0

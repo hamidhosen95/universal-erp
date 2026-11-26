@@ -163,6 +163,9 @@ def test_the_catch_up_posts_the_accrual_that_receipt_would_have_made(legacy) -> 
     assert tenant_facts.gr_ir_catch_up_count == 1
     assert tenant_facts.legacy_gr_ir_catch_up_count == 1
     assert tenant_facts.company_gr_ir_catch_up_count == 0
+    assert tenant_facts.gr_ir_catch_up_count == (
+        tenant_facts.company_gr_ir_catch_up_count + tenant_facts.legacy_gr_ir_catch_up_count
+    )
     assert tenant_facts.gr_ir_catch_up_scope_mismatch_count == 0
     assert _ledger(books) == D("-12000")  # the liability the dock created
     assert _ledger(books, "5000") == D("12000")  # against the line's own account, as a receipt accrual

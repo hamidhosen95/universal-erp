@@ -33,6 +33,7 @@ from app.procurement.schemas import (
 from app.finance.schemas import (
     AccountCreate,
     ApDocumentCreate,
+    ArAllocationCreate,
     ArDocumentCreate,
     ArLineIn,
     JournalEntryCreate,
@@ -354,6 +355,59 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     posted_bill = ap.post_document(tenant, bill.id, actor=actor)
     assert posted_bill.status == "POSTED"
 
+    credit_note = ar.create_document(
+        tenant,
+        ArDocumentCreate(
+            company_id=first["id"],
+            document_no="ORG-CN-USD",
+            document_type="CREDIT_NOTE",
+            party_code="CUST-ORG",
+            document_date=today,
+            currency="USD",
+            lines=[ArLineIn(account_code=first["income"], amount=D("25"))],
+        ),
+        actor=actor,
+    )
+    ar.post_document(tenant, credit_note.id, actor=actor)
+    ar.allocate(
+        tenant,
+        ArAllocationCreate(
+            document_id=invoice.id,
+            kind="CREDIT_NOTE",
+            amount=D("25"),
+            allocated_on=today,
+            source_document_id=credit_note.id,
+        ),
+        actor=actor,
+    )
+
+    legacy_income = fin.create_account(
+        tenant,
+        AccountCreate(code="81007", name="Legacy AR scope probe", account_type="INCOME"),
+        actor=actor,
+    )
+    legacy_draft = ar.create_document(
+        tenant,
+        ArDocumentCreate(
+            document_no="ORG-LEGACY-AR-SCOPE-PROBE",
+            party_code="CUST-ORG",
+            document_date=today,
+            due_date=today,
+            currency="BDT",
+            lines=[ArLineIn(account_code=legacy_income.code, amount=D("10"))],
+        ),
+        actor=actor,
+    )
+    with admin_session() as session:
+        session.execute(
+            text(
+                "UPDATE fin.ar_line SET account_id = ("
+                "SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :company_account) "
+                "WHERE tenant_id = :tenant AND document_id = :document"
+            ),
+            {"tenant": tenant, "company_account": first["income"], "document": legacy_draft.id},
+        )
+
     with tenant_session(tenant, actor) as session:
         journal_companies = session.execute(
             text(
@@ -375,9 +429,47 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     assert {row.document_company for row in journal_companies} == {first["id"], second["id"]}
     with admin_session() as session:
         tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
-    # The earlier deliberately corrupted draft remains in the book and should be visible to preflight.
-    assert tenant_facts.scoped_ar_line_account_scope_mismatch_count == 1
-    assert tenant_facts.scoped_ap_line_account_scope_mismatch_count == 0
+    # Deliberately corrupted scoped and legacy draft lines remain visible to preflight.
+    assert tenant_facts.company_configuration_non_company_target_count == 0
+    assert tenant_facts.company_confirmation_scope_mismatch_count == 0
+    assert tenant_facts.companies_missing_current_hierarchy_version_count == 0
+    assert tenant_facts.companies_with_current_parent_scope_mismatch_count == 0
+    assert tenant_facts.company_fiscal_period_non_company_owner_count == 0
+    assert tenant_facts.fiscal_period_count == (
+        tenant_facts.company_fiscal_period_count + tenant_facts.legacy_tenant_fiscal_period_count
+    )
+    assert tenant_facts.company_account_owner_type_mismatch_count == 0
+    assert tenant_facts.account_count == (
+        tenant_facts.already_owned_account_count + tenant_facts.legacy_account_count
+    )
+    assert tenant_facts.account_parent_company_scope_mismatch_count == 0
+    assert tenant_facts.company_owned_accounts_with_ledger_history_count > 0
+    assert tenant_facts.company_account_rollup_mismatch_count == 0
+    assert tenant_facts.ar_document_count == (
+        tenant_facts.scoped_ar_document_count + tenant_facts.legacy_ar_document_count
+    )
+    assert tenant_facts.ap_document_count == (
+        tenant_facts.scoped_ap_document_count + tenant_facts.legacy_ap_document_count
+    )
+    assert tenant_facts.ar_ap_line_missing_tenant_document_count == 0
+    assert tenant_facts.ar_line_account_scope_mismatch_count == 2
+    assert tenant_facts.ap_line_account_scope_mismatch_count == 0
+    assert tenant_facts.ar_ap_document_non_company_owner_count == 0
+    assert tenant_facts.ar_ap_document_missing_tenant_journal_count == 0
+    assert tenant_facts.ar_ap_document_journal_scope_mismatch_count == 0
+    assert tenant_facts.ar_ap_document_account_scope_mismatch_count == 0
+    assert tenant_facts.ar_control_missing_tenant_account_count == 0
+    assert tenant_facts.ar_ap_allocation_count == 1
+    assert tenant_facts.company_ar_ap_allocation_count == 1
+    assert tenant_facts.legacy_ar_ap_allocation_count == 0
+    assert tenant_facts.orphaned_ar_ap_allocation_count == 0
+    assert tenant_facts.ar_ap_allocation_count == (
+        tenant_facts.company_ar_ap_allocation_count
+        + tenant_facts.legacy_ar_ap_allocation_count
+        + tenant_facts.orphaned_ar_ap_allocation_count
+    )
+    assert tenant_facts.ar_ap_allocation_scope_mismatch_count == 0
+    assert tenant_facts.ap_withholding_account_scope_mismatch_count == 0
     assert tenant_facts.company_ar_ap_control_scope_mismatch_count == 0
 
 
@@ -550,6 +642,79 @@ def test_scoped_manual_journal_requires_current_company_confirmation(company_boo
                 {"company": second["id"], "tenant": tenant, "period": first_period_id},
             )
     assert "fiscal period company ownership is immutable" in str(period_owner_immutable.value)
+
+    # Preflight must expose a draft journal whose line account was corrupted outside the service.
+    scope_probe = fin.post_entry(
+        tenant,
+        command.model_copy(update={"post": False, "description": "Preflight scope mismatch probe"}),
+        actor=actor,
+    )
+    with admin_session() as session:
+        session.execute(
+            text(
+                "UPDATE fin.journal_line SET account_id = ("
+                "SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :wrong_account) "
+                "WHERE tenant_id = :tenant AND entry_id = :entry AND account_id = ("
+                "SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :right_account)"
+            ),
+            {
+                "tenant": tenant,
+                "entry": scope_probe.id,
+                "right_account": first["income"],
+                "wrong_account": second["income"],
+            },
+        )
+    legacy_accounts = (
+        fin.create_account(
+            tenant,
+            AccountCreate(code="81005", name="Legacy draft debit", account_type="ASSET"),
+            actor=actor,
+        ),
+        fin.create_account(
+            tenant,
+            AccountCreate(code="81006", name="Legacy draft credit", account_type="INCOME"),
+            actor=actor,
+        ),
+    )
+    legacy_probe = fin.post_entry(
+        tenant,
+        JournalEntryCreate(
+            entry_date=today,
+            currency="BDT",
+            description="Legacy journal scope mismatch probe",
+            post=False,
+            lines=[
+                JournalLineIn(account_code=legacy_accounts[0].code, debit=D("10")),
+                JournalLineIn(account_code=legacy_accounts[1].code, credit=D("10")),
+            ],
+        ),
+        actor=actor,
+    )
+    with admin_session() as session:
+        session.execute(
+            text(
+                "UPDATE fin.journal_line SET account_id = ("
+                "SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :company_account) "
+                "WHERE tenant_id = :tenant AND entry_id = :entry AND account_id = ("
+                "SELECT id FROM fin.account WHERE tenant_id = :tenant AND code = :legacy_account)"
+            ),
+            {
+                "tenant": tenant,
+                "entry": legacy_probe.id,
+                "company_account": first["income"],
+                "legacy_account": legacy_accounts[1].code,
+            },
+        )
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.journal_line_account_scope_mismatch_count == 2
+    assert tenant_facts.journal_line_missing_tenant_entry_count == 0
+    assert tenant_facts.journal_period_scope_mismatch_count == 0
+    assert tenant_facts.journal_entry_missing_tenant_period_count == 0
+    assert tenant_facts.journal_entry_non_company_owner_count == 0
+    assert tenant_facts.journal_entry_count == (
+        tenant_facts.already_scoped_entry_count + tenant_facts.legacy_journal_entry_count
+    )
 
     # A changed account set invalidates the exact configuration snapshot confirmed above.
     extra = fin.create_account(
@@ -801,6 +966,12 @@ def test_company_period_close_uses_exact_scope_and_company_approval(company_book
         first["id"]: "CLOSED",
         second["id"]: "OPEN",
     }
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.company_closed_period_count == 1
+    assert tenant_facts.company_closed_periods_missing_close_run_count == 0
+    assert tenant_facts.company_closed_periods_with_incomplete_close_steps_count == 0
+    assert tenant_facts.company_closed_periods_missing_approved_close_request_count == 0
 
 
 def test_company_result_transfer_posts_to_company_retained_earnings(company_books) -> None:  # type: ignore[no-untyped-def]
@@ -919,6 +1090,13 @@ def test_company_aging_is_explicit_and_never_inherits_tenant_buckets(company_boo
                 {"tenant": tenant, "company": first["id"]},
             )
     assert "company_ar_aging_edges_chk" in str(invalid_database_edges.value)
+
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.aging_configuration_row_count == 1
+    assert tenant_facts.company_aging_configuration_row_count == 2
+    assert tenant_facts.companies_missing_company_aging_configuration == 0
+    assert tenant_facts.company_aging_non_company_owner_count == 0
 
 
 def test_company_aging_database_rejects_non_company_owner(company_books) -> None:  # type: ignore[no-untyped-def]
@@ -1138,6 +1316,20 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
         )
     assert blocked_po_policy.value.code is ErrorCode.APPROVAL_POLICY_INVALID
 
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.company_approval_request_count == 1
+    assert tenant_facts.approval_request_count == (
+        tenant_facts.company_approval_request_count + tenant_facts.legacy_approval_request_count
+    )
+    assert tenant_facts.approval_request_non_company_owner_count == 0
+    assert tenant_facts.approval_request_scope_mismatch_count == 0
+    assert tenant_facts.company_approval_policy_count == 2
+    assert tenant_facts.approval_policy_count == (
+        tenant_facts.company_approval_policy_count + tenant_facts.legacy_approval_policy_count
+    )
+    assert tenant_facts.company_approval_policy_company_type_mismatch_count == 0
+
 
 def test_company_matching_setting_never_falls_back_to_tenant_policy(company_books) -> None:  # type: ignore[no-untyped-def]
     tenant = company_books["tenant"]
@@ -1201,6 +1393,14 @@ def test_company_matching_setting_never_falls_back_to_tenant_policy(company_book
         with tenant_session(tenant, actor) as session:
             procurement.matching_required(session, tenant, company_id=first["id"])
     assert stale_confirmation.value.code == ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE
+
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.company_matching_policy_count == 2
+    assert tenant_facts.company_matching_confirmation_count == 2
+    assert tenant_facts.companies_missing_company_matching_policy == 0
+    assert tenant_facts.company_matching_policy_not_currently_confirmed_count == 1
+    assert tenant_facts.company_matching_non_company_owner_count == 0
 
 
 def test_company_matching_database_rejects_non_company_scope(company_books) -> None:  # type: ignore[no-untyped-def]
@@ -1285,8 +1485,13 @@ def test_company_purchase_order_approval_and_receipt_remain_blocked_until_consum
         tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
     assert tenant_facts.purchase_order_count == 2
     assert tenant_facts.company_purchase_order_count == 1
+    assert tenant_facts.company_purchase_order_past_draft_count == 0
     assert tenant_facts.legacy_purchase_order_count == 1
+    assert tenant_facts.purchase_order_count == (
+        tenant_facts.company_purchase_order_count + tenant_facts.legacy_purchase_order_count
+    )
     assert tenant_facts.purchase_order_line_account_scope_mismatch_count == 0
+    assert tenant_facts.invoice_match_scope_mismatch_count == 0
 
     with pytest.raises(DBAPIError) as database_account_scope:
         with admin_session() as session:
@@ -1614,11 +1819,23 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
     assert tenant_facts.goods_receipt_count == 1
     assert tenant_facts.company_goods_receipt_count == 0
     assert tenant_facts.legacy_goods_receipt_count == 1
+    assert tenant_facts.goods_receipt_count == (
+        tenant_facts.company_goods_receipt_count + tenant_facts.legacy_goods_receipt_count
+    )
     assert tenant_facts.receipt_scope_mismatch_count == 0
+    assert tenant_facts.procurement_non_company_owner_count == 0
     assert tenant_facts.goods_receipt_line_count == 1
     assert tenant_facts.company_receipt_line_count == 0
     assert tenant_facts.legacy_receipt_line_count == 1
+    assert tenant_facts.goods_receipt_line_count == (
+        tenant_facts.company_receipt_line_count + tenant_facts.legacy_receipt_line_count
+    )
     assert tenant_facts.receipt_line_scope_mismatch_count == 0
+    assert tenant_facts.gr_ir_release_scope_mismatch_count == 0
+    assert tenant_facts.gr_ir_catch_up_scope_mismatch_count == 0
+    assert tenant_facts.gr_ir_restore_parent_mismatch_count == 0
+    assert tenant_facts.company_gr_ir_control_scope_mismatch_count == 0
+    assert tenant_facts.company_gr_ir_control_company_type_mismatch_count == 0
 
     with pytest.raises(DBAPIError) as mismatched_receipt_scope:
         with tenant_session(tenant, actor) as session:
