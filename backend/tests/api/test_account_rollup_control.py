@@ -64,6 +64,8 @@ def test_the_control_route_answers_with_the_verdict(
         "consistent": True,
         "accounts_with_drift": 0,
         "projection_rows": 412,
+        "company_projections_checked": 0,
+        "company_projection_rows": 0,
         "drift": [],
         "drift_truncated": False,
     }

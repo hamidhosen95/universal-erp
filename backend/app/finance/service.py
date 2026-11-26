@@ -178,9 +178,15 @@ def create_period(
         return period
 
 
-def list_periods(tenant_id: uuid.UUID) -> list[FiscalPeriod]:
+def list_periods(tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> list[FiscalPeriod]:
+    """List exactly one scope; an omitted company selector means legacy tenant-owned periods."""
+    statement = select(FiscalPeriod).where(FiscalPeriod.tenant_id == tenant_id)
+    if company_id is None:
+        statement = statement.where(FiscalPeriod.company_id.is_(None))
+    else:
+        statement = statement.where(FiscalPeriod.company_id == company_id)
     with tenant_session(tenant_id) as session:
-        rows = session.scalars(select(FiscalPeriod).order_by(FiscalPeriod.starts_on)).all()
+        rows = session.scalars(statement.order_by(FiscalPeriod.starts_on)).all()
         for row in rows:
             session.expunge(row)
         return list(rows)
@@ -199,13 +205,13 @@ def close_period(
         period = session.get(FiscalPeriod, period_id, with_for_update=True)
         if period is None:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
+        if period.status == "CLOSED":
+            raise AppError(ErrorCode.CONFLICT, "period is already closed")
         if period.company_id is not None:
             raise AppError(
                 ErrorCode.FIN_CLOSE_BLOCKED,
-                "company-period close controls are not yet company-scoped; this period remains open",
+                "company periods must be closed through the scoped close checklist",
             )
-        if period.status == "CLOSED":
-            raise AppError(ErrorCode.CONFLICT, "period is already closed")
         # E07: closing a period is not a money movement, so the amount is zero — a policy with a
         # threshold of zero is how a tenant says "every close needs a second pair of eyes".
         approval.require_approval(
@@ -1072,36 +1078,54 @@ def list_entries(tenant_id: uuid.UUID, limit: int = 50, offset: int = 0) -> list
 
 
 def trial_balance(
-    tenant_id: uuid.UUID, as_of: datetime.date | None = None, currency: str = "BDT"
+    tenant_id: uuid.UUID,
+    as_of: datetime.date | None = None,
+    currency: str = "BDT",
+    *,
+    company_id: uuid.UUID | None = None,
 ) -> TrialBalance:
-    """Balances from posted lines only; drafts never reach a statement.
-
-    `as_of` defaults to the **tenant's** business day (epic E20, ADR-0029): a report asked for without a
-    date is a report about today where the tenant is, not where the server is.
-
-    Epic E29: the figures come from `fin.account_rollup`, the projection the database keeps as entries post
-    (ADR-0038). E28 measured the line-level version of this query at 1.8 s per million lines and found its plan
-    flipping between 0.6 s and 1.8 s on identical data; the projection is one row per account per day, which is
-    what a balance at a date actually needs. `fin.verify_account_rollup` is the witness that it still agrees
-    with the lines, and `GET /finance/controls/account-rollup` is how an operator asks.
-    """
+    """Trial balance over the exact company projection or the legacy unscoped ledger."""
     with tenant_session(tenant_id) as session:
         as_of = as_of or tenant_business_date(session, tenant_id)
-        rows = session.execute(
-            text(
-                """
+        if company_id is not None:
+            from app.finance.reporting import _company_report_currency  # noqa: PLC0415
+
+            currency = _company_report_currency(session, tenant_id, company_id, as_of=as_of)
+            query = """
                 SELECT a.code, a.name, a.account_type, a.normal_side,
-                       COALESCE(SUM(r.debit), 0)  AS total_debit,
-                       COALESCE(SUM(r.credit), 0) AS total_credit
+                       coalesce(sum(r.debit), 0) AS total_debit,
+                       coalesce(sum(r.credit), 0) AS total_credit
                   FROM fin.account a
-                  JOIN fin.account_rollup r ON r.account_id = a.id AND r.tenant_id = a.tenant_id
-                 WHERE a.tenant_id = :tenant
-                   AND r.entry_date <= :as_of
+                  JOIN fin.account_company_rollup r
+                    ON r.tenant_id = a.tenant_id AND r.account_id = a.id AND r.company_id = :company
+                 WHERE a.tenant_id = :tenant AND a.company_id = :company AND r.entry_date <= :as_of
                  GROUP BY a.code, a.name, a.account_type, a.normal_side
                  ORDER BY a.code
-                """
-            ),
-            {"tenant": str(tenant_id), "as_of": as_of},
+            """
+        else:
+            query = """
+                WITH company_movement AS (
+                    SELECT tenant_id, account_id, entry_date, closing,
+                           sum(debit) AS debit, sum(credit) AS credit
+                      FROM fin.account_company_rollup
+                     WHERE tenant_id = :tenant AND entry_date <= :as_of
+                     GROUP BY tenant_id, account_id, entry_date, closing
+                )
+                SELECT a.code, a.name, a.account_type, a.normal_side,
+                       coalesce(sum(r.debit - coalesce(c.debit, 0)), 0) AS total_debit,
+                       coalesce(sum(r.credit - coalesce(c.credit, 0)), 0) AS total_credit
+                  FROM fin.account a
+                  JOIN fin.account_rollup r ON r.account_id = a.id AND r.tenant_id = a.tenant_id
+                  LEFT JOIN company_movement c
+                    ON c.tenant_id = r.tenant_id AND c.account_id = r.account_id
+                   AND c.entry_date = r.entry_date AND c.closing = r.closing
+                 WHERE a.tenant_id = :tenant AND a.company_id IS NULL AND r.entry_date <= :as_of
+                 GROUP BY a.code, a.name, a.account_type, a.normal_side
+                 ORDER BY a.code
+            """
+        rows = session.execute(
+            text(query),
+            {"tenant": str(tenant_id), "company": str(company_id) if company_id else None, "as_of": as_of},
         ).all()
 
     result: list[TrialBalanceRow] = []
@@ -1127,6 +1151,7 @@ def trial_balance(
     return TrialBalance(
         as_of=as_of,
         currency=currency,
+        company_id=company_id,
         rows=result,
         total_debit=total_debit,
         total_credit=total_credit,

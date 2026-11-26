@@ -108,6 +108,40 @@ def test_close_includes_legacy_unscoped_control_and_companies(monkeypatch: Any) 
     assert f"company {COMPANY_A}" in detail
 
 
+def test_company_period_close_reconciles_only_the_selected_company(monkeypatch: Any) -> None:
+    session = FakeSession([COMPANY_A, COMPANY_B])
+    seen: list[uuid.UUID | None] = []
+    monkeypatch.setattr(ar, "control_declared", lambda *_args, **_kwargs: True)
+
+    def reconcile(
+        _session: Any, _tenant: uuid.UUID, *, as_of: datetime.date, company_id: uuid.UUID | None
+    ) -> SimpleNamespace:
+        assert as_of == AS_OF
+        seen.append(company_id)
+        return SimpleNamespace(
+            reconciled=True,
+            ledger_balance=Decimal("0"),
+            subledger_open=Decimal("0"),
+            open_document_count=0,
+            difference=Decimal("0"),
+        )
+
+    monkeypatch.setattr(ar, "reconcile_in_session", reconcile)
+    code, status, detail = reporting.subledger_step(
+        "AR_RECONCILED",
+        session,
+        TENANT_ID,
+        AS_OF,
+        company_id=COMPANY_A,  # type: ignore[arg-type]
+    )
+
+    assert code == "AR_RECONCILED"
+    assert status == STEP_PASSED
+    assert seen == [COMPANY_A]
+    assert f"company {COMPANY_A}" in detail
+    assert str(COMPANY_B) not in detail
+
+
 def test_close_fails_instead_of_skipping_posted_company_documents_without_controls(
     monkeypatch: Any,
 ) -> None:

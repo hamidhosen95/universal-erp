@@ -118,9 +118,12 @@ def create_account(
 @router.get("/periods", response_model=list[PeriodRead], summary="Fiscal periods")
 def list_periods(
     principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
+    company_id: uuid.UUID | None = None,
 ) -> list[PeriodRead]:
     assert principal.tenant_id is not None
-    return [PeriodRead.model_validate(p) for p in service.list_periods(principal.tenant_id)]
+    return [
+        PeriodRead.model_validate(p) for p in service.list_periods(principal.tenant_id, company_id=company_id)
+    ]
 
 
 @router.post(
@@ -355,10 +358,11 @@ def read_entry(
 def trial_balance(
     principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
     as_of: Annotated[datetime.date | None, Query()] = None,
+    company_id: Annotated[uuid.UUID | None, Query(description="exact company scope")] = None,
 ) -> TrialBalance:
     assert principal.tenant_id is not None
     # Epic E20: no default here — the service dates the report to the tenant's business day (ADR-0029).
-    return service.trial_balance(principal.tenant_id, as_of)
+    return service.trial_balance(principal.tenant_id, as_of, company_id=company_id)
 
 
 # ---------------------------------------------------------------------- statements
@@ -500,10 +504,16 @@ def profit_and_loss(
     end: Annotated[datetime.date, Query()],
     prior_start: Annotated[datetime.date | None, Query(description="comparison period start")] = None,
     prior_end: Annotated[datetime.date | None, Query(description="comparison period end")] = None,
+    company_id: Annotated[uuid.UUID | None, Query(description="exact company scope")] = None,
 ) -> StatementOut:
     assert principal.tenant_id is not None
     statement = reporting.profit_and_loss(
-        principal.tenant_id, start=start, end=end, prior_start=prior_start, prior_end=prior_end
+        principal.tenant_id,
+        start=start,
+        end=end,
+        prior_start=prior_start,
+        prior_end=prior_end,
+        company_id=company_id,
     )
     return notes_api.annotate(principal.tenant_id, statement)
 
@@ -517,9 +527,12 @@ def balance_sheet(
     principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
     as_of: Annotated[datetime.date | None, Query()] = None,
     prior_as_of: Annotated[datetime.date | None, Query(description="comparison date")] = None,
+    company_id: Annotated[uuid.UUID | None, Query(description="exact company scope")] = None,
 ) -> StatementOut:
     assert principal.tenant_id is not None
-    statement = reporting.balance_sheet(principal.tenant_id, as_of=as_of, prior_as_of=prior_as_of)
+    statement = reporting.balance_sheet(
+        principal.tenant_id, as_of=as_of, prior_as_of=prior_as_of, company_id=company_id
+    )
     return notes_api.annotate(principal.tenant_id, statement)
 
 
@@ -532,9 +545,10 @@ def equity_statement(
     principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
     start: Annotated[datetime.date, Query()],
     end: Annotated[datetime.date, Query()],
+    company_id: Annotated[uuid.UUID | None, Query(description="exact company scope")] = None,
 ) -> EquityStatementOut:
     assert principal.tenant_id is not None
-    return reporting.equity_statement(principal.tenant_id, start=start, end=end)
+    return reporting.equity_statement(principal.tenant_id, start=start, end=end, company_id=company_id)
 
 
 @router.get(
@@ -546,9 +560,12 @@ def cash_flow_statement(
     principal: Annotated[Principal, Depends(require_permission(Permission.ENTRY_READ))],
     start: Annotated[datetime.date, Query()],
     end: Annotated[datetime.date, Query()],
+    company_id: Annotated[uuid.UUID | None, Query(description="exact company scope")] = None,
 ) -> CashFlowOut:
     assert principal.tenant_id is not None
-    statement = reporting.cash_flow_statement(principal.tenant_id, start=start, end=end)
+    statement = reporting.cash_flow_statement(
+        principal.tenant_id, start=start, end=end, company_id=company_id
+    )
     return notes_api.annotate_cash_flow(principal.tenant_id, statement)
 
 

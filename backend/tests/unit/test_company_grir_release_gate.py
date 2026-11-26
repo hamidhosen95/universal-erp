@@ -1,8 +1,68 @@
 from __future__ import annotations
 
+import datetime
+import uuid
+from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.platform.errors import AppError, ErrorCode
+from app.procurement import grir
+from tests.conftest import principal
 
 BACKEND = Path(__file__).resolve().parents[2]
+
+
+def test_company_grir_restore_refuses_before_recording_a_release(monkeypatch: pytest.MonkeyPatch) -> None:
+    company_id = uuid.uuid4()
+    row = SimpleNamespace(
+        line_id=uuid.uuid4(),
+        tenant_id=uuid.uuid4(),
+        account_id=uuid.uuid4(),
+        unit_price=Decimal("12.50"),
+        order_no="COMPANY-PO-1",
+        company_id=company_id,
+        line_no=1,
+        write_off_id=uuid.uuid4(),
+        kind="WRITE_OFF",
+        released=Decimal("1"),
+    )
+
+    class Session:
+        def execute(self, *_args: object, **_kwargs: object) -> SimpleNamespace:
+            return SimpleNamespace(first=lambda: row)
+
+    class SessionContext:
+        def __enter__(self) -> Session:
+            return Session()
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    recorded = False
+
+    def record_release(*_args: object, **_kwargs: object) -> None:
+        nonlocal recorded
+        recorded = True
+
+    monkeypatch.setattr(grir, "tenant_session", lambda *_args, **_kwargs: SessionContext())
+    monkeypatch.setattr(grir, "_record_release_in_session", record_release)
+
+    with pytest.raises(AppError) as blocked:
+        grir.restore(
+            uuid.uuid4(),
+            write_off_id=row.write_off_id,
+            quantity=Decimal("1"),
+            restored_on=datetime.date(2026, 11, 14),
+            reason="company restore gate test",
+            actor=principal(),
+        )
+
+    assert blocked.value.code == ErrorCode.PROC_GRIR_RESTORE_INVALID
+    assert "company GR/IR restores are disabled" in blocked.value.detail
+    assert not recorded
 
 
 def test_company_grir_release_and_catch_up_are_closed_in_service_and_sql() -> None:

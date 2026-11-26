@@ -186,11 +186,21 @@ def test_trial_balance_is_readable(client: TestClient, as_principal: Any, monkey
     from app.finance import service as fin_service
     from app.finance.schemas import TrialBalance
 
-    def fake_trial_balance(tenant_id: Any, as_of: Any = None, currency: str = "BDT") -> TrialBalance:
+    received_company_ids: list[uuid.UUID | None] = []
+
+    def fake_trial_balance(
+        tenant_id: Any,
+        as_of: Any = None,
+        currency: str = "BDT",
+        *,
+        company_id: uuid.UUID | None = None,
+    ) -> TrialBalance:
         assert as_of is None, "the route must not invent a date; the service resolves the tenant's day"
+        received_company_ids.append(company_id)
         return TrialBalance(
             as_of=datetime.date(2026, 11, 30),
             currency="BDT",
+            company_id=company_id,
             rows=[],
             total_debit=Decimal("0"),
             total_credit=Decimal("0"),
@@ -202,6 +212,32 @@ def test_trial_balance_is_readable(client: TestClient, as_principal: Any, monkey
     r = client.get("/api/v1/finance/trial-balance")
     assert r.status_code == 200
     assert r.json()["balanced"] is True
+    company_id = uuid.uuid4()
+    scoped = client.get("/api/v1/finance/trial-balance", params={"company_id": str(company_id)})
+    assert scoped.status_code == 200
+    assert scoped.json()["company_id"] == str(company_id)
+    assert received_company_ids == [None, company_id]
+
+
+def test_period_list_forwards_exact_company_selector(
+    client: TestClient, as_principal: Any, monkeypatch: Any
+) -> None:
+    received: list[uuid.UUID | None] = []
+
+    def fake_list_periods(tenant_id: uuid.UUID, *, company_id: uuid.UUID | None = None) -> list[Any]:
+        assert tenant_id == TENANT
+        received.append(company_id)
+        return []
+
+    monkeypatch.setattr(finance_api.service, "list_periods", fake_list_periods)
+    as_principal(principal(permissions={Permission.ENTRY_READ}))
+
+    legacy = client.get("/api/v1/finance/periods")
+    company_id = uuid.uuid4()
+    scoped = client.get("/api/v1/finance/periods", params={"company_id": str(company_id)})
+
+    assert legacy.status_code == scoped.status_code == 200
+    assert received == [None, company_id]
 
 
 def test_every_finance_write_permission_is_human_only() -> None:

@@ -213,8 +213,8 @@ def test_a_posting_cannot_land_between_the_checklist_and_the_lock(books, monkeyp
     poster_ready = threading.Event()
     real_draft_count = reporting._draft_count
 
-    def slow_draft_count(session, tenant_id, period):  # type: ignore[no-untyped-def]
-        value = real_draft_count(session, tenant_id, period)
+    def slow_draft_count(session, tenant_id, period, *, company_id=None):  # type: ignore[no-untyped-def]
+        value = real_draft_count(session, tenant_id, period, company_id=company_id)
         # A window between the checklist's first step and the lock it applies — the window D-86 lived in.
         window_open.set()
         poster_ready.wait(timeout=20)

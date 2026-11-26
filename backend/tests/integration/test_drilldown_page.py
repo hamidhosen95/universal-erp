@@ -120,4 +120,4 @@ def test_the_page_is_bounded_by_the_query_not_by_a_slice_of_everything(books):  
     assert "LIMIT :limit" in reporting._LEDGER_SQL
     # The totals come from the projection, not from the rows: the statement names the table and its own line count.
     assert "fin.account_rollup" in reporting._LEDGER_TOTALS_SQL
-    assert "SUM(r.lines)" in reporting._LEDGER_TOTALS_SQL
+    assert "SUM(lines)" in reporting._LEDGER_TOTALS_SQL

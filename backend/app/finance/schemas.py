@@ -322,6 +322,7 @@ class TrialBalanceRow(BaseModel):
 class TrialBalance(BaseModel):
     as_of: datetime.date
     currency: str
+    company_id: uuid.UUID | None = None
     rows: list[TrialBalanceRow]
     total_debit: Decimal
     total_credit: Decimal
@@ -331,6 +332,7 @@ class TrialBalance(BaseModel):
 class RollupDriftRow(BaseModel):
     """One account whose projected figures and ledger lines have parted company."""
 
+    company_id: uuid.UUID | None = None
     account_code: str | None
     projected_debit: Decimal
     ledger_debit: Decimal
@@ -353,6 +355,8 @@ class AccountRollupCheckOut(BaseModel):
     consistent: bool
     accounts_with_drift: int
     projection_rows: int
+    company_projections_checked: int = 0
+    company_projection_rows: int = 0
     drift: list[RollupDriftRow] = []
     drift_truncated: bool = False
 
@@ -443,6 +447,7 @@ class StatementOut(BaseModel):
 
     statement: StatementCode
     currency: str
+    company_id: uuid.UUID | None = None
     as_of: datetime.date
     period_start: datetime.date | None = None
     sections: list[SectionTotalOut]
@@ -555,6 +560,7 @@ class EquityStatementOut(BaseModel):
     """Statement of changes in equity, tied back to the statement of profit or loss."""
 
     currency: str
+    company_id: uuid.UUID | None = None
     period_start: datetime.date
     period_end: datetime.date
     rows: list[EquityRowOut]
@@ -579,6 +585,7 @@ class CashFlowOut(BaseModel):
     """Indirect cash-flow statement. `reconciled` is false only when the ledger disagrees."""
 
     currency: str
+    company_id: uuid.UUID | None = None
     period_start: datetime.date
     period_end: datetime.date
     result_for_period: Decimal

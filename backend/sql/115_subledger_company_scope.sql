@@ -4,6 +4,122 @@
 ALTER TABLE fin.ar_document ADD COLUMN IF NOT EXISTS company_id uuid;
 ALTER TABLE fin.ap_document ADD COLUMN IF NOT EXISTS company_id uuid;
 
+-- Use company-specific AR/AP controls for scoped allocations; keep tenant controls for legacy rows.
+CREATE OR REPLACE FUNCTION fin.assert_subledger_allocation_valid() RETURNS trigger AS $$
+DECLARE
+    v_side       text := TG_ARGV[0];
+    v_code       text := fin.subledger_code(TG_ARGV[0]);
+    v_prefix     text := fin.subledger_prefix(TG_ARGV[0]);
+    v_party_type text := fin.subledger_party_type(TG_ARGV[0]);
+    v_kinds      text[] := CASE WHEN TG_ARGV[0] = 'AR' THEN ARRAY['RECEIPT', 'WRITE_OFF'] ELSE ARRAY['PAYMENT', 'WRITE_OFF'] END;
+    v_target     record;
+    v_source     record;
+    v_declared   uuid;
+    v_target_left numeric(20,4);
+BEGIN
+    IF NEW.kind NOT IN ('CREDIT_NOTE') AND NOT (NEW.kind = ANY (v_kinds)) THEN
+        RAISE EXCEPTION '%: a % cannot settle a % document',
+            v_code || '-ALLOCATION-INVALID', NEW.kind, lower(v_code)
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    EXECUTE format(
+        'SELECT id, tenant_id, party_id, document_type, status, total_amount, open_amount, '
+        'control_account_id, company_id FROM fin.%I_document WHERE id = $1', v_prefix
+    ) INTO v_target USING NEW.document_id;
+    IF v_target.id IS NULL THEN
+        RAISE EXCEPTION '%: document % does not exist', v_code || '-DOCUMENT-UNKNOWN', NEW.document_id
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF v_target.tenant_id <> NEW.tenant_id OR v_target.party_id <> NEW.party_id THEN
+        RAISE EXCEPTION '%: the allocation, the document and the party belong to different tenants or parties',
+            v_code || '-ALLOCATION-INVALID'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF v_target.status <> 'POSTED' THEN
+        RAISE EXCEPTION '%: a draft document cannot be settled', v_code || '-DOCUMENT-INVALID'
+            USING ERRCODE = 'check_violation';
+    END IF;
+    IF v_target.document_type = 'CREDIT_NOTE' THEN
+        RAISE EXCEPTION '%: a credit note is set off against other documents, it is not a target',
+            v_code || '-ALLOCATION-INVALID'
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    -- How much of the target is still open, expressed as a positive number on both sides.
+    v_target_left := CASE WHEN v_side = 'AR' THEN v_target.open_amount ELSE -v_target.open_amount END;
+    IF NEW.amount > v_target_left THEN
+        RAISE EXCEPTION '%: % exceeds the open amount % of document %',
+            v_code || '-OVER-ALLOCATED', NEW.amount, v_target_left, v_target.id
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    IF NEW.kind = 'CREDIT_NOTE' THEN
+        EXECUTE format(
+            'SELECT id, tenant_id, party_id, document_type, status, total_amount, open_amount '
+            'FROM fin.%I_document WHERE id = $1', v_prefix
+        ) INTO v_source USING NEW.source_document_id;
+        IF v_source.id IS NULL THEN
+            RAISE EXCEPTION '%: credit note % does not exist',
+                v_code || '-DOCUMENT-UNKNOWN', NEW.source_document_id
+                USING ERRCODE = 'foreign_key_violation';
+        END IF;
+        IF v_source.tenant_id <> NEW.tenant_id OR v_source.party_id <> NEW.party_id THEN
+            RAISE EXCEPTION '%: a credit note may only be applied to its own party',
+                v_code || '-ALLOCATION-INVALID'
+                USING ERRCODE = 'check_violation';
+        END IF;
+        IF v_source.document_type <> 'CREDIT_NOTE' THEN
+            RAISE EXCEPTION '%: document % is a %, not a credit note',
+                v_code || '-ALLOCATION-INVALID', v_source.id, v_source.document_type
+                USING ERRCODE = 'check_violation';
+        END IF;
+        IF v_source.status <> 'POSTED' THEN
+            RAISE EXCEPTION '%: a draft credit note cannot be applied', v_code || '-DOCUMENT-INVALID'
+                USING ERRCODE = 'check_violation';
+        END IF;
+        -- Unapplied credit, again positive on both sides.
+        IF NEW.amount > (CASE WHEN v_side = 'AR' THEN -v_source.open_amount ELSE v_source.open_amount END) THEN
+            RAISE EXCEPTION '%: % exceeds the unapplied credit % of document %',
+                v_code || '-OVER-ALLOCATED', NEW.amount,
+                (CASE WHEN v_side = 'AR' THEN -v_source.open_amount ELSE v_source.open_amount END),
+                v_source.id
+                USING ERRCODE = 'check_violation';
+        END IF;
+    ELSE
+        -- A payment or a write-off moves money: the journal is created by the service and the
+        -- allocation must name it. There is no "allocation without an entry" for cash.
+        IF NEW.entry_id IS NULL THEN
+            RAISE EXCEPTION '%: a % allocation must name the journal that records it',
+                v_code || '-ALLOCATION-INVALID', NEW.kind
+                USING ERRCODE = 'check_violation';
+        END IF;
+        -- Read through the row's JSON: only the payable allocation carries this column, and a
+        -- direct NEW.withholding_amount reference is planned even on the side that lacks it.
+        IF v_side = 'AP' AND NEW.kind <> 'PAYMENT'
+           AND coalesce((to_jsonb(NEW) ->> 'withholding_amount')::numeric, 0) <> 0 THEN
+            RAISE EXCEPTION 'FIN-AP-ALLOCATION-INVALID: only a payment can withhold tax'
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+
+    IF v_target.company_id IS NULL THEN
+        SELECT account_id INTO v_declared
+          FROM fin.ar_control WHERE tenant_id = NEW.tenant_id AND party_type = v_party_type;
+    ELSE
+        EXECUTE 'SELECT account_id FROM fin.company_ar_control '
+                'WHERE tenant_id = $1 AND company_id = $2 AND party_type = $3'
+           INTO v_declared USING NEW.tenant_id, v_target.company_id, v_party_type;
+    END IF;
+    IF v_declared IS NULL OR v_declared <> v_target.control_account_id THEN
+        RAISE EXCEPTION '%: document % is not on the declared control account',
+            v_code || '-CONTROL-INVALID', v_target.id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'ar_document_company_tenant_fk') THEN

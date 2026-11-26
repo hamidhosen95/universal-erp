@@ -443,6 +443,22 @@ def list_notes(tenant_id: uuid.UUID, *, include_retired: bool = False) -> list[N
 #: lines — deliberately not the statement engine's query, so that a disagreement between the two
 #: is detectable rather than invisible.
 _LEDGER_SQL = """
+WITH company_movement AS (
+    SELECT tenant_id, account_id, entry_date, closing,
+           sum(debit) AS debit, sum(credit) AS credit
+      FROM fin.account_company_rollup
+     WHERE tenant_id = :tenant AND entry_date <= :as_of
+     GROUP BY tenant_id, account_id, entry_date, closing
+), legacy_movement AS (
+    SELECT r.tenant_id, r.account_id, r.entry_date, r.closing,
+           r.debit - coalesce(c.debit, 0) AS debit,
+           r.credit - coalesce(c.credit, 0) AS credit
+      FROM fin.account_rollup r
+      LEFT JOIN company_movement c
+        ON c.tenant_id = r.tenant_id AND c.account_id = r.account_id
+       AND c.entry_date = r.entry_date AND c.closing = r.closing
+     WHERE r.tenant_id = :tenant AND r.entry_date <= :as_of
+)
 SELECT a.code, a.name, a.account_type, s.code AS section_code,
        -- The range is closed at both ends: a profit-and-loss note must stop where the statement
        -- stops even when the balance sheet is drawn at a later date.
@@ -460,7 +476,7 @@ SELECT a.code, a.name, a.account_type, s.code AS section_code,
              AND (a.account_type NOT IN ('INCOME', 'EXPENSE') OR NOT r.closing)), 0) AS range_credit,
        COALESCE(SUM(r.debit), 0)  AS cumulative_debit,
        COALESCE(SUM(r.credit), 0) AS cumulative_credit
-  FROM fin.account_rollup r
+  FROM legacy_movement r
   JOIN fin.account a ON a.id = r.account_id AND a.tenant_id = r.tenant_id
   JOIN fin.account_mapping m ON m.account_id = a.id AND m.tenant_id = a.tenant_id
   JOIN fin.statement_section s ON s.id = m.section_id AND s.tenant_id = a.tenant_id

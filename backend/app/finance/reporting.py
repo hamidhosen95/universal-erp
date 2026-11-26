@@ -146,6 +146,7 @@ def build_statement(
     period_start: datetime.date | None = None,
     computed_section: tuple[str, str, str, int] | None = None,
     prior: list[Movement] | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> StatementOut:
     """Render a statement, or refuse. Never omit a balance silently.
 
@@ -161,6 +162,8 @@ def build_statement(
         period_start=period_start,
         computed_section=computed_section,
     )
+    if company_id is not None:
+        current = current.model_copy(update={"company_id": company_id})
     if prior is None:
         return current
     previous = _build_single(
@@ -662,17 +665,23 @@ def set_cash_flag(
 #: ADR-0038) — for a hundredth of the rows, and with no plan to choose between: E28 measured the line-level join at
 #: 0.6-1.8 s per million lines depending on the shape PostgreSQL picked that afternoon.
 _MOVEMENT_SQL = """
-WITH movement AS (
+WITH company_movement AS (
+    SELECT tenant_id, account_id, entry_date, closing, sum(debit) AS debit, sum(credit) AS credit
+      FROM fin.account_company_rollup
+     WHERE tenant_id = :tenant AND entry_date <= :end_date
+       AND (CAST(:start_date AS date) IS NULL OR entry_date >= CAST(:start_date AS date))
+     GROUP BY tenant_id, account_id, entry_date, closing
+), movement AS (
     SELECT r.account_id,
-           SUM(r.debit)  AS debit,
-           SUM(r.credit) AS credit
+           SUM(r.debit - coalesce(c.debit, 0)) AS debit,
+           SUM(r.credit - coalesce(c.credit, 0)) AS credit
       FROM fin.account_rollup r
+      LEFT JOIN company_movement c
+        ON c.tenant_id = r.tenant_id AND c.account_id = r.account_id
+       AND c.entry_date = r.entry_date AND c.closing = r.closing
      WHERE r.tenant_id = :tenant
        AND r.entry_date <= :end_date
        AND (CAST(:start_date AS date) IS NULL OR r.entry_date >= CAST(:start_date AS date))
-       -- Epic E16: a closing entry moves the year's result into retained earnings. It belongs in the
-       -- balance sheet (that is where retained earnings comes from) and NOT in the income statement,
-       -- where its reversal of every profit-and-loss account would print a trading month as nil.
        AND (CAST(:include_closing AS boolean) OR NOT r.closing)
      GROUP BY r.account_id
 )
@@ -690,6 +699,30 @@ SELECT a.code, a.name, a.account_type,
  ORDER BY a.code
 """
 
+_COMPANY_MOVEMENT_SQL = """
+WITH movement AS (
+    SELECT r.account_id, SUM(r.debit) AS debit, SUM(r.credit) AS credit
+      FROM fin.account_company_rollup r
+     WHERE r.tenant_id = :tenant AND r.company_id = :company
+       AND r.entry_date <= :end_date
+       AND (CAST(:start_date AS date) IS NULL OR r.entry_date >= CAST(:start_date AS date))
+       AND (CAST(:include_closing AS boolean) OR NOT r.closing)
+     GROUP BY r.account_id
+)
+SELECT a.code, a.name, a.account_type,
+       COALESCE(mv.debit, 0) AS debit, COALESCE(mv.credit, 0) AS credit,
+       s.code, s.name, s.side, s.sort_order, s.statement,
+       COALESCE(s.is_retained_earnings, false), COALESCE(s.is_current_result, false),
+       a.is_cash, s.cashflow_category
+  FROM fin.account a
+  LEFT JOIN movement mv ON mv.account_id = a.id
+  LEFT JOIN fin.account_mapping m ON m.account_id = a.id AND m.tenant_id = a.tenant_id
+  LEFT JOIN fin.statement_section s ON s.id = m.section_id AND s.tenant_id = a.tenant_id
+ WHERE a.tenant_id = :tenant AND a.company_id = :company
+   AND a.is_postable = true AND a.is_active = true
+ ORDER BY a.code
+"""
+
 
 def _load_movements(
     session: Session,
@@ -698,6 +731,7 @@ def _load_movements(
     start: datetime.date | None,
     end: datetime.date,
     include_closing: bool = True,
+    company_id: uuid.UUID | None = None,
 ) -> list[Movement]:
     """Movements for a range.
 
@@ -707,10 +741,12 @@ def _load_movements(
     closing entry inverts every profit-and-loss account, so including one turns a trading month into
     a nil one and a trading year into a nil year.
     """
+    query = _COMPANY_MOVEMENT_SQL if company_id is not None else _MOVEMENT_SQL
     rows = session.execute(
-        text(_MOVEMENT_SQL),
+        text(query),
         {
             "tenant": str(tenant_id),
+            "company": str(company_id) if company_id is not None else None,
             "start_date": start,
             "end_date": end,
             "include_closing": include_closing,
@@ -763,6 +799,54 @@ def _computed_line(session: Session, tenant_id: uuid.UUID) -> tuple[str, str, st
     return (section.code, section.name, section.side, section.sort_order)
 
 
+def _company_report_currency(
+    session: Session, tenant_id: uuid.UUID, company_id: uuid.UUID, *, as_of: datetime.date
+) -> str:
+    """Resolve an exact company currency and refuse a history spanning a currency change."""
+    unit_type = session.execute(
+        text(
+            "SELECT unit_type FROM platform.organisation_unit " "WHERE tenant_id = :tenant AND id = :company"
+        ),
+        {"tenant": str(tenant_id), "company": str(company_id)},
+    ).scalar_one_or_none()
+    if unit_type != "COMPANY":
+        raise AppError(ErrorCode.ORG_UNIT_UNKNOWN, "company does not exist in this tenant")
+    rows = (
+        session.execute(
+            text(
+                "SELECT functional_currency FROM platform.company_configuration "
+                "WHERE tenant_id = :tenant AND company_id = :company "
+                "AND recorded_to IS NULL AND effective_from <= :as_of "
+                "ORDER BY effective_from"
+            ),
+            {"tenant": str(tenant_id), "company": str(company_id), "as_of": as_of},
+        )
+        .scalars()
+        .all()
+    )
+    currencies = {str(value) for value in rows if value is not None}
+    if not currencies or len(currencies) != 1:
+        raise AppError(
+            ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+            "company statements require one effective functional currency across the reported history",
+        )
+    current = session.execute(
+        text(
+            "SELECT functional_currency FROM platform.company_configuration "
+            "WHERE tenant_id = :tenant AND company_id = :company "
+            "AND recorded_to IS NULL AND effective_from <= :as_of "
+            "AND (effective_to IS NULL OR :as_of < effective_to)"
+        ),
+        {"tenant": str(tenant_id), "company": str(company_id), "as_of": as_of},
+    ).scalar_one_or_none()
+    if current is None:
+        raise AppError(
+            ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+            "company has no effective functional currency for the statement date",
+        )
+    return str(current)
+
+
 def profit_and_loss(
     tenant_id: uuid.UUID,
     *,
@@ -771,6 +855,7 @@ def profit_and_loss(
     currency: str = "BDT",
     prior_start: datetime.date | None = None,
     prior_end: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> StatementOut:
     """Profit and loss for a range, optionally with the comparison period beside it."""
     if end < start:
@@ -783,9 +868,27 @@ def profit_and_loss(
     if prior_start is not None and prior_end is not None and prior_end < prior_start:
         raise AppError(ErrorCode.VALIDATION_FAILED, "the comparison period end precedes its start")
     with tenant_session(tenant_id) as session:
-        movements = _load_movements(session, tenant_id, start=start, end=end, include_closing=False)
+        if company_id is not None:
+            currency = _company_report_currency(session, tenant_id, company_id, as_of=end)
+            if prior_end is not None:
+                prior_currency = _company_report_currency(session, tenant_id, company_id, as_of=prior_end)
+                if prior_currency != currency:
+                    raise AppError(
+                        ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+                        "comparative company statements cannot span a functional-currency change",
+                    )
+        movements = _load_movements(
+            session, tenant_id, start=start, end=end, include_closing=False, company_id=company_id
+        )
         prior = (
-            _load_movements(session, tenant_id, start=prior_start, end=prior_end, include_closing=False)
+            _load_movements(
+                session,
+                tenant_id,
+                start=prior_start,
+                end=prior_end,
+                include_closing=False,
+                company_id=company_id,
+            )
             if prior_start is not None and prior_end is not None
             else None
         )
@@ -797,6 +900,7 @@ def profit_and_loss(
         period_start=start,
         computed_section=None,
         prior=prior,
+        company_id=company_id,
     )
 
 
@@ -806,6 +910,7 @@ def balance_sheet(
     as_of: datetime.date | None = None,
     currency: str = "BDT",
     prior_as_of: datetime.date | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> StatementOut:
     """Balance sheet as of a date, optionally with the comparison date beside it.
 
@@ -814,10 +919,19 @@ def balance_sheet(
     """
     with tenant_session(tenant_id) as session:
         as_of = as_of or tenant_business_date(session, tenant_id)
-        movements = _load_movements(session, tenant_id, start=None, end=as_of)
+        if company_id is not None:
+            currency = _company_report_currency(session, tenant_id, company_id, as_of=as_of)
+            if prior_as_of is not None:
+                prior_currency = _company_report_currency(session, tenant_id, company_id, as_of=prior_as_of)
+                if prior_currency != currency:
+                    raise AppError(
+                        ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE,
+                        "comparative company statements cannot span a functional-currency change",
+                    )
+        movements = _load_movements(session, tenant_id, start=None, end=as_of, company_id=company_id)
         computed = _computed_line(session, tenant_id)
         prior = (
-            _load_movements(session, tenant_id, start=None, end=prior_as_of)
+            _load_movements(session, tenant_id, start=None, end=prior_as_of, company_id=company_id)
             if prior_as_of is not None
             else None
         )
@@ -836,6 +950,7 @@ def balance_sheet(
             as_of=as_of,
             computed_section=computed,
             prior=prior,
+            company_id=company_id,
         )
     )
 
@@ -856,18 +971,23 @@ def equity_statement(
     start: datetime.date,
     end: datetime.date,
     currency: str = "BDT",
+    company_id: uuid.UUID | None = None,
 ) -> EquityStatementOut:
     if end < start:
         raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
     with tenant_session(tenant_id) as session:
+        if company_id is not None:
+            currency = _company_report_currency(session, tenant_id, company_id, as_of=end)
         opening_movements = _load_movements(
-            session, tenant_id, start=None, end=start - datetime.timedelta(days=1)
+            session, tenant_id, start=None, end=start - datetime.timedelta(days=1), company_id=company_id
         )
-        range_movements = _load_movements(session, tenant_id, start=start, end=end)
+        range_movements = _load_movements(session, tenant_id, start=start, end=end, company_id=company_id)
         # Epic E16: the *result* of the period is trading only. The equity roll-forward still needs the
         # closing entries (they are the movement into retained earnings), but the result beside it must
         # not be the closing entry's inversion of every profit-and-loss account.
-        result_movements = _load_movements(session, tenant_id, start=start, end=end, include_closing=False)
+        result_movements = _load_movements(
+            session, tenant_id, start=start, end=end, include_closing=False, company_id=company_id
+        )
     return build_equity_statement(
         opening_movements,
         range_movements,
@@ -875,6 +995,7 @@ def equity_statement(
         start=start,
         end=end,
         result_movements=result_movements,
+        company_id=company_id,
     )
 
 
@@ -886,6 +1007,7 @@ def build_equity_statement(
     start: datetime.date,
     end: datetime.date,
     result_movements: list[Movement] | None = None,
+    company_id: uuid.UUID | None = None,
 ) -> EquityStatementOut:
     """Roll every equity account forward, and tie the change to the result for the period.
 
@@ -983,6 +1105,7 @@ def build_equity_statement(
 
     return EquityStatementOut(
         currency=currency,
+        company_id=company_id,
         period_start=start,
         period_end=end,
         rows=rows,
@@ -1005,16 +1128,23 @@ def cash_flow_statement(
     start: datetime.date,
     end: datetime.date,
     currency: str = "BDT",
+    company_id: uuid.UUID | None = None,
 ) -> CashFlowOut:
     if end < start:
         raise AppError(ErrorCode.VALIDATION_FAILED, "the period end cannot precede its start")
     with tenant_session(tenant_id) as session:
+        if company_id is not None:
+            currency = _company_report_currency(session, tenant_id, company_id, as_of=end)
         # Epic E16: `build_cash_flow_statement` derives the period's result from the profit-and-loss
         # accounts, and a closing entry inverts exactly those. Excluding it leaves the cash accounts
         # untouched (a closing entry moves no cash) and the result right — before this, a year of
         # closes reported a result of nil beside a cash movement of 60,000.
-        movements = _load_movements(session, tenant_id, start=start, end=end, include_closing=False)
-    return build_cash_flow_statement(movements, currency=currency, start=start, end=end)
+        movements = _load_movements(
+            session, tenant_id, start=start, end=end, include_closing=False, company_id=company_id
+        )
+    return build_cash_flow_statement(
+        movements, currency=currency, start=start, end=end, company_id=company_id
+    )
 
 
 def build_cash_flow_statement(
@@ -1023,6 +1153,7 @@ def build_cash_flow_statement(
     currency: str,
     start: datetime.date,
     end: datetime.date,
+    company_id: uuid.UUID | None = None,
 ) -> CashFlowOut:
     """Indirect-method cash flow, reconciled against the movement on cash accounts.
 
@@ -1110,6 +1241,7 @@ def build_cash_flow_statement(
 
     return CashFlowOut(
         currency=currency,
+        company_id=company_id,
         period_start=start,
         period_end=end,
         result_for_period=result_for_period,
@@ -1162,8 +1294,38 @@ def verify_projection(tenant_id: uuid.UUID, *, as_of: datetime.date | None = Non
             ),
             {"tenant": str(tenant_id), "as_of": as_of},
         )
+        company_projection_rows = session.scalar(
+            text(
+                "SELECT count(*) FROM fin.account_company_rollup "
+                "WHERE tenant_id = :tenant AND entry_date <= :as_of"
+            ),
+            {"tenant": str(tenant_id), "as_of": as_of},
+        )
+        company_projections_checked = session.scalar(
+            text(
+                "SELECT count(*) FROM ("
+                "SELECT company_id FROM fin.journal_entry WHERE tenant_id = :tenant AND company_id IS NOT NULL "
+                "AND status IN ('POSTED', 'REVERSED') AND entry_date <= :as_of "
+                "UNION SELECT company_id FROM fin.account_company_rollup "
+                "WHERE tenant_id = :tenant AND entry_date <= :as_of) companies"
+            ),
+            {"tenant": str(tenant_id), "as_of": as_of},
+        )
+        company_drift_rows = session.execute(
+            text(
+                "SELECT c.company_id, d.account_id, d.code, d.projected_debit, d.ledger_debit, "
+                "d.projected_credit, d.ledger_credit, d.projected_lines, d.ledger_lines "
+                "FROM (SELECT company_id FROM fin.journal_entry WHERE tenant_id = :tenant AND company_id IS NOT NULL "
+                "AND status IN ('POSTED', 'REVERSED') AND entry_date <= :as_of "
+                "UNION SELECT company_id FROM fin.account_company_rollup "
+                "WHERE tenant_id = :tenant AND entry_date <= :as_of) c "
+                "CROSS JOIN LATERAL fin.verify_account_company_rollup(:tenant, c.company_id, :as_of) d"
+            ),
+            {"tenant": str(tenant_id), "as_of": as_of},
+        ).all()
     drift = [
         RollupDriftRow(
+            company_id=None,
             account_code=code,
             projected_debit=Decimal(projected_debit),
             ledger_debit=Decimal(ledger_debit),
@@ -1174,22 +1336,41 @@ def verify_projection(tenant_id: uuid.UUID, *, as_of: datetime.date | None = Non
         )
         for _account, code, projected_debit, ledger_debit, projected_credit, ledger_credit, projected_lines, ledger_lines in rows
     ]
+    drift.extend(
+        RollupDriftRow(
+            company_id=company_id,
+            account_code=code,
+            projected_debit=Decimal(projected_debit),
+            ledger_debit=Decimal(ledger_debit),
+            projected_credit=Decimal(projected_credit),
+            ledger_credit=Decimal(ledger_credit),
+            projected_lines=int(projected_lines),
+            ledger_lines=int(ledger_lines),
+        )
+        for company_id, _account, code, projected_debit, ledger_debit, projected_credit, ledger_credit, projected_lines, ledger_lines in company_drift_rows
+    )
     return AccountRollupCheckOut(
         as_of=as_of,
         consistent=not drift,
         accounts_with_drift=len(drift),
-        # The size of the thing that made the reports fast: one row per account per day, not one per line.
+        # The size of the tenant and company projections; both are derived from the same immutable ledger lines.
         projection_rows=int(projection_rows or 0),
+        company_projections_checked=int(company_projections_checked or 0),
+        company_projection_rows=int(company_projection_rows or 0),
         drift=drift[:ROLLUP_DRIFT_LIMIT],
         drift_truncated=len(drift) > ROLLUP_DRIFT_LIMIT,
     )
 
 
 # ------------------------------------------------------- what the planner knows (E41, ADR-0050)
-#: The three tables every finance report reads. `fin.journal_entry` and `fin.journal_line` are the book; the
-#: statements and the drill-down's totals read `fin.account_rollup`. If the planner has no statistics for these, it
-#: plans the drill-down as if the book held one entry, and E41 measured that at 1,132 ms against 33.7 ms.
-BOOK_TABLES = ("fin.journal_entry", "fin.journal_line", "fin.account_rollup")
+#: The ledger tables and both derived projections used by finance reports. If the planner has no statistics for these,
+#: it plans the drill-down as if the book held one entry, and E41 measured that at 1,132 ms against 33.7 ms.
+BOOK_TABLES = (
+    "fin.journal_entry",
+    "fin.journal_line",
+    "fin.account_rollup",
+    "fin.account_company_rollup",
+)
 
 
 def book_statistics(tenant_id: uuid.UUID) -> list[TableStatistics]:
@@ -1219,6 +1400,7 @@ SELECT l.entry_id, e.entry_no, e.entry_date, e.description, e.source_type, e.sta
   JOIN fin.journal_entry e ON e.id = l.entry_id AND e.tenant_id = l.tenant_id
   LEFT JOIN fin.rd_project p ON p.id = l.rd_project_id AND p.tenant_id = l.tenant_id
  WHERE l.tenant_id = :tenant AND l.account_id = :account_id
+   AND e.company_id IS NULL
    AND e.status IN ('POSTED', 'REVERSED')
    AND e.entry_date BETWEEN :start_date AND :end_date
  ORDER BY e.entry_date, e.entry_no, l.line_no
@@ -1230,16 +1412,31 @@ SELECT l.entry_id, e.entry_no, e.entry_date, e.description, e.source_type, e.sta
 #: the totals summed whatever the page query had fetched — which is why a one-year drill-down had to fetch a year to
 #: add it up. `lines` is the projection's own count, so `truncated` no longer depends on how much was fetched.
 _LEDGER_TOTALS_SQL = """
-SELECT COALESCE(SUM(r.debit)  FILTER (WHERE r.entry_date <  :start_date), 0) AS opening_debit,
-       COALESCE(SUM(r.credit) FILTER (WHERE r.entry_date <  :start_date), 0) AS opening_credit,
-       COALESCE(SUM(r.debit)  FILTER (WHERE r.entry_date >= :start_date
-                                        AND r.entry_date <= :end_date), 0) AS window_debit,
-       COALESCE(SUM(r.credit) FILTER (WHERE r.entry_date >= :start_date
-                                        AND r.entry_date <= :end_date), 0) AS window_credit,
-       COALESCE(SUM(r.lines)  FILTER (WHERE r.entry_date >= :start_date
-                                        AND r.entry_date <= :end_date), 0) AS window_lines
-  FROM fin.account_rollup r
- WHERE r.tenant_id = :tenant AND r.account_id = :account_id
+WITH company_movement AS (
+    SELECT tenant_id, account_id, entry_date, closing,
+           sum(debit) AS debit, sum(credit) AS credit, sum(lines) AS lines
+      FROM fin.account_company_rollup
+     WHERE tenant_id = :tenant AND account_id = :account_id AND entry_date <= :end_date
+     GROUP BY tenant_id, account_id, entry_date, closing
+), legacy_movement AS (
+    SELECT r.entry_date, r.debit - coalesce(c.debit, 0) AS debit,
+           r.credit - coalesce(c.credit, 0) AS credit,
+           r.lines - coalesce(c.lines, 0) AS lines
+      FROM fin.account_rollup r
+      LEFT JOIN company_movement c
+        ON c.tenant_id = r.tenant_id AND c.account_id = r.account_id
+       AND c.entry_date = r.entry_date AND c.closing = r.closing
+     WHERE r.tenant_id = :tenant AND r.account_id = :account_id
+)
+SELECT COALESCE(SUM(debit) FILTER (WHERE entry_date < :start_date), 0) AS opening_debit,
+       COALESCE(SUM(credit) FILTER (WHERE entry_date < :start_date), 0) AS opening_credit,
+       COALESCE(SUM(debit) FILTER (WHERE entry_date >= :start_date AND entry_date <= :end_date), 0)
+           AS window_debit,
+       COALESCE(SUM(credit) FILTER (WHERE entry_date >= :start_date AND entry_date <= :end_date), 0)
+           AS window_credit,
+       COALESCE(SUM(lines) FILTER (WHERE entry_date >= :start_date AND entry_date <= :end_date), 0)
+           AS window_lines
+  FROM legacy_movement
 """
 
 
@@ -1355,15 +1552,14 @@ SUBLEDGER_STEPS: dict[str, tuple[str, str, str]] = {
 
 
 def subledger_step(
-    code: str, session: Session, tenant_id: uuid.UUID, ends_on: datetime.date
+    code: str,
+    session: Session,
+    tenant_id: uuid.UUID,
+    ends_on: datetime.date,
+    *,
+    company_id: uuid.UUID | None = None,
 ) -> tuple[str, str, str]:
-    """One subledger, reconciled against its control account **at the period end** (epics E14, E22, E23).
-
-    Skips — with its reason — when neither the legacy tenant scope nor any company has declared a control
-    account for that side. Every declared scope is reconciled separately at period end; the checklist never
-    adds distinct companies' control accounts together. It never demands a nil balance: an open invoice is
-    a business, not a problem.
-    """
+    """Reconcile the selected scope, or every scope for a legacy tenant period."""
     from app.finance import ap, ar  # noqa: PLC0415 - reporting is imported by their module family
 
     party_type, label, plural = SUBLEDGER_STEPS[code]
@@ -1376,66 +1572,70 @@ def subledger_step(
     from app.platform.organisation.models import CompanyConfigurationVersion  # noqa: PLC0415
 
     document_model = ArDocument if party_type == "CUSTOMER" else ApDocument
-    missing_company_ids = session.scalars(
-        select(document_model.company_id)
+    missing_company_query = select(document_model.company_id).where(
+        document_model.tenant_id == tenant_id,
+        document_model.company_id.is_not(None),
+        document_model.status == "POSTED",
+        document_model.document_date <= ends_on,
+        ~select(CompanyArControl.company_id)
         .where(
-            document_model.tenant_id == tenant_id,
-            document_model.company_id.is_not(None),
-            document_model.status == "POSTED",
-            document_model.document_date <= ends_on,
-            ~select(CompanyArControl.company_id)
-            .where(
-                CompanyArControl.tenant_id == document_model.tenant_id,
-                CompanyArControl.company_id == document_model.company_id,
-                CompanyArControl.party_type == party_type,
-                CompanyArControl.account_id == document_model.control_account_id,
-            )
-            .exists(),
+            CompanyArControl.tenant_id == document_model.tenant_id,
+            CompanyArControl.company_id == document_model.company_id,
+            CompanyArControl.party_type == party_type,
+            CompanyArControl.account_id == document_model.control_account_id,
         )
-        .distinct()
-    ).all()
-    missing_currency_company_ids = session.scalars(
-        select(document_model.company_id)
-        .where(
-            document_model.tenant_id == tenant_id,
-            document_model.company_id.is_not(None),
-            document_model.status == "POSTED",
-            document_model.document_date <= ends_on,
-            ~select(CompanyConfigurationVersion.company_id)
-            .where(
-                CompanyConfigurationVersion.tenant_id == document_model.tenant_id,
-                CompanyConfigurationVersion.company_id == document_model.company_id,
-                CompanyConfigurationVersion.recorded_to.is_(None),
-                CompanyConfigurationVersion.functional_currency == document_model.currency,
-                CompanyConfigurationVersion.effective_from <= document_model.document_date,
-                or_(
-                    CompanyConfigurationVersion.effective_to.is_(None),
-                    document_model.document_date < CompanyConfigurationVersion.effective_to,
-                ),
-            )
-            .exists(),
-        )
-        .distinct()
-    ).all()
-    scopes: list[uuid.UUID | None] = []
-    if module.control_declared(session, tenant_id, party_type):
-        scopes.append(None)  # the legacy tenant declaration covers only unscoped records
-    scopes.extend(
-        session.scalars(
-            select(CompanyArControl.company_id).where(
-                CompanyArControl.tenant_id == tenant_id,
-                CompanyArControl.party_type == party_type,
-            )
-        ).all()
+        .exists(),
     )
+    missing_currency_query = select(document_model.company_id).where(
+        document_model.tenant_id == tenant_id,
+        document_model.company_id.is_not(None),
+        document_model.status == "POSTED",
+        document_model.document_date <= ends_on,
+        ~select(CompanyConfigurationVersion.company_id)
+        .where(
+            CompanyConfigurationVersion.tenant_id == document_model.tenant_id,
+            CompanyConfigurationVersion.company_id == document_model.company_id,
+            CompanyConfigurationVersion.recorded_to.is_(None),
+            CompanyConfigurationVersion.functional_currency == document_model.currency,
+            CompanyConfigurationVersion.effective_from <= document_model.document_date,
+            or_(
+                CompanyConfigurationVersion.effective_to.is_(None),
+                document_model.document_date < CompanyConfigurationVersion.effective_to,
+            ),
+        )
+        .exists(),
+    )
+    if company_id is not None:
+        missing_company_query = missing_company_query.where(document_model.company_id == company_id)
+        missing_currency_query = missing_currency_query.where(document_model.company_id == company_id)
+    missing_company_ids = session.scalars(missing_company_query.distinct()).all()
+    missing_currency_company_ids = session.scalars(missing_currency_query.distinct()).all()
+
+    if company_id is not None:
+        scopes: list[uuid.UUID | None] = (
+            [company_id]
+            if module.control_declared(session, tenant_id, party_type, company_id=company_id)
+            else []
+        )
+    else:
+        scopes = []
+        if module.control_declared(session, tenant_id, party_type):
+            scopes.append(None)  # the legacy tenant declaration covers only unscoped records
+        scopes.extend(
+            session.scalars(
+                select(CompanyArControl.company_id).where(
+                    CompanyArControl.tenant_id == tenant_id,
+                    CompanyArControl.party_type == party_type,
+                )
+            ).all()
+        )
     if not scopes and not missing_company_ids and not missing_currency_company_ids:
         return (
             code,
             STEP_SKIPPED,
             f"no {label} control account is declared; {plural} are not reconciled",
         )
-    # E22 / D-83: reconcile every declared control scope at period end, never mixing balances from
-    # different companies into a tenant-level account comparison.
+
     outcomes = [
         (scope, module.reconcile_in_session(session, tenant_id, as_of=ends_on, company_id=scope))
         for scope in scopes
@@ -1448,14 +1648,14 @@ def subledger_step(
     status = STEP_FAILED if failed_count else STEP_PASSED
     details = []
     if missing_company_ids:
-        shown = ", ".join(str(company_id) for company_id in missing_company_ids[:4])
+        shown = ", ".join(str(scope) for scope in missing_company_ids[:4])
         suffix = "" if len(missing_company_ids) <= 4 else ", …"
         details.append(
             f"posted company documents lack a matching {label} control in "
             f"{len(missing_company_ids)} company scope(s): {shown}{suffix}"
         )
     if missing_currency_company_ids:
-        shown = ", ".join(str(company_id) for company_id in missing_currency_company_ids[:4])
+        shown = ", ".join(str(scope) for scope in missing_currency_company_ids[:4])
         suffix = "" if len(missing_currency_company_ids) <= 4 else ", …"
         details.append(
             f"posted company documents lack matching effective functional currency in "
@@ -1481,17 +1681,26 @@ STEP_FAILED = "FAILED"
 STEP_SKIPPED = "SKIPPED"
 
 
-def _draft_count(session: Session, tenant_id: uuid.UUID, period: object) -> int:
+def _draft_count(
+    session: Session, tenant_id: uuid.UUID, period: object, *, company_id: uuid.UUID | None = None
+) -> int:
     from app.finance.models import FiscalPeriod
 
     assert isinstance(period, FiscalPeriod)
+    scope_clause = "company_id IS NULL" if company_id is None else "company_id = :company"
     return int(
         session.scalar(
             text(
                 "SELECT count(*) FROM fin.journal_entry "
-                "WHERE tenant_id = :t AND status = 'DRAFT' AND entry_date BETWEEN :s AND :e"
+                f"WHERE tenant_id = :t AND {scope_clause} AND status = 'DRAFT' "
+                "AND entry_date BETWEEN :s AND :e"
             ),
-            {"t": str(tenant_id), "s": period.starts_on, "e": period.ends_on},
+            {
+                "t": str(tenant_id),
+                "company": str(company_id) if company_id is not None else None,
+                "s": period.starts_on,
+                "e": period.ends_on,
+            },
         )
         or 0
     )
@@ -1505,7 +1714,11 @@ DRAFT_DETAIL_BUDGET = 380
 
 
 def _draft_documents_in_session(
-    session: Session, tenant_id: uuid.UUID, period: object
+    session: Session,
+    tenant_id: uuid.UUID,
+    period: object,
+    *,
+    company_id: uuid.UUID | None = None,
 ) -> list[tuple[str, str]]:
     """Draft invoices and bills whose date falls in the period (epic E23, defect D-91).
 
@@ -1517,6 +1730,7 @@ def _draft_documents_in_session(
 
     assert isinstance(period, FiscalPeriod)
     names: list[tuple[str, str]] = []
+    scope_clause = "company_id IS NULL" if company_id is None else "company_id = :company"
     sides = (
         ("fin.ar_document", "invoice"),
         ("fin.ap_document", "bill"),
@@ -1524,11 +1738,17 @@ def _draft_documents_in_session(
     for table, label in sides:
         rows = session.execute(
             text(
-                f"SELECT document_no FROM {table} "  # noqa: S608 — two literal table names, no input
-                "WHERE tenant_id = :t AND status = 'DRAFT' AND document_date BETWEEN :s AND :e "
+                f"SELECT document_no FROM {table} "  # noqa: S608 — table and scope clause are literals
+                f"WHERE tenant_id = :t AND {scope_clause} AND status = 'DRAFT' "
+                "AND document_date BETWEEN :s AND :e "
                 "ORDER BY document_no"
             ),
-            {"t": str(tenant_id), "s": period.starts_on, "e": period.ends_on},
+            {
+                "t": str(tenant_id),
+                "company": str(company_id) if company_id is not None else None,
+                "s": period.starts_on,
+                "e": period.ends_on,
+            },
         ).scalars()
         names.extend((number, label) for number in rows)
     return names
@@ -1586,12 +1806,6 @@ def run_close(
         period = session.get(FiscalPeriod, period_id, with_for_update=True)
         if period is None or period.tenant_id != tenant_id:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "period does not exist")
-        if period.company_id is not None:
-            raise AppError(
-                ErrorCode.FIN_CLOSE_BLOCKED,
-                "company-period close checklist consumers are not yet company-scoped; this period remains open",
-            )
-
         run = CloseRun(
             id=uuid7(),
             tenant_id=tenant_id,
@@ -1604,7 +1818,7 @@ def run_close(
 
         results: list[tuple[str, str, str]] = []
 
-        briefs = _draft_count(session, tenant_id, period)
+        briefs = _draft_count(session, tenant_id, period, company_id=period.company_id)
         results.append(
             (
                 "PERIOD_OPEN",
@@ -1615,7 +1829,7 @@ def run_close(
         # E23 / D-91: a draft *document* is not an entry yet, so counting journals counted half the
         # unfinished month. A bill keyed in November and left in draft blocks the close exactly as a draft
         # journal does — after the lock it can never post on its own date.
-        drafts = _draft_documents_in_session(session, tenant_id, period)
+        drafts = _draft_documents_in_session(session, tenant_id, period, company_id=period.company_id)
         results.append(
             (
                 "NO_DRAFT_ENTRIES",
@@ -1624,7 +1838,13 @@ def run_close(
             )
         )
 
-        movements = _load_movements(session, tenant_id, start=period.starts_on, end=period.ends_on)
+        movements = _load_movements(
+            session,
+            tenant_id,
+            start=period.starts_on,
+            end=period.ends_on,
+            company_id=period.company_id,
+        )
         unmapped = _unmapped(movements)
         results.append(
             (
@@ -1639,14 +1859,36 @@ def run_close(
         # The step that decides whether a period may close reads the same projection the statements read (E29):
         # a checklist that balanced on the lines while the balance sheet in front of the reader balanced on
         # something else would be two opinions about one ledger.
-        totals = session.execute(
-            text(
-                "SELECT COALESCE(SUM(r.debit), 0), COALESCE(SUM(r.credit), 0) "
-                "FROM fin.account_rollup r "
-                "WHERE r.tenant_id = :t AND r.entry_date BETWEEN :s AND :e"
-            ),
-            {"t": str(tenant_id), "s": period.starts_on, "e": period.ends_on},
-        ).one()
+        if period.company_id is not None:
+            totals = session.execute(
+                text(
+                    "SELECT coalesce(sum(debit), 0), coalesce(sum(credit), 0) "
+                    "FROM fin.account_company_rollup WHERE tenant_id = :t AND company_id = :company "
+                    "AND entry_date BETWEEN :s AND :e"
+                ),
+                {
+                    "t": str(tenant_id),
+                    "company": str(period.company_id),
+                    "s": period.starts_on,
+                    "e": period.ends_on,
+                },
+            ).one()
+        else:
+            totals = session.execute(
+                text(
+                    "WITH company_movement AS ("
+                    "SELECT tenant_id, account_id, entry_date, closing, sum(debit) AS debit, sum(credit) AS credit "
+                    "FROM fin.account_company_rollup WHERE tenant_id = :t AND entry_date BETWEEN :s AND :e "
+                    "GROUP BY tenant_id, account_id, entry_date, closing) "
+                    "SELECT COALESCE(SUM(r.debit - coalesce(c.debit, 0)), 0), "
+                    "COALESCE(SUM(r.credit - coalesce(c.credit, 0)), 0) "
+                    "FROM fin.account_rollup r LEFT JOIN company_movement c "
+                    "ON c.tenant_id = r.tenant_id AND c.account_id = r.account_id "
+                    "AND c.entry_date = r.entry_date AND c.closing = r.closing "
+                    "WHERE r.tenant_id = :t AND r.entry_date BETWEEN :s AND :e"
+                ),
+                {"t": str(tenant_id), "s": period.starts_on, "e": period.ends_on},
+            ).one()
         debit, credit = Decimal(totals[0]), Decimal(totals[1])
         results.append(
             (
@@ -1663,7 +1905,9 @@ def run_close(
         # to postpone a month-end receipt, which is the behaviour the accrual exists to expose.
         from app.procurement import grir  # noqa: PLC0415 - procurement reads this module's ledger
 
-        recon = grir.reconcile_in_session(session, tenant_id, as_of=period.ends_on)
+        recon = grir.reconcile_in_session(
+            session, tenant_id, as_of=period.ends_on, company_id=period.company_id
+        )
         if not recon.declared:
             results.append(
                 (
@@ -1687,8 +1931,12 @@ def run_close(
         # control account is SKIPPED with the reason, because "nothing to check" and "checked and fine"
         # must not print the same. One helper answers for both sides so the two steps cannot drift: an
         # asymmetry between them is exactly how D-90 survived nine epics (ADR-0032).
-        results.append(subledger_step("AR_RECONCILED", session, tenant_id, period.ends_on))
-        results.append(subledger_step("AP_RECONCILED", session, tenant_id, period.ends_on))
+        results.append(
+            subledger_step("AR_RECONCILED", session, tenant_id, period.ends_on, company_id=period.company_id)
+        )
+        results.append(
+            subledger_step("AP_RECONCILED", session, tenant_id, period.ends_on, company_id=period.company_id)
+        )
 
         # E17: has the period's result reached retained earnings? `movements` is the whole period,
         # closing entries included, so the residue is nil exactly when a closing entry has cleared the
@@ -1730,6 +1978,23 @@ def run_close(
             run.failure_code = ErrorCode.FIN_CLOSE_BLOCKED.value
             run.failure_detail = f"{failed[0][0]}: {failed[0][2]}"[:500]
         else:
+            if period.company_id is not None:
+                from app.platform.approval import service as approval  # noqa: PLC0415
+                from app.platform.approval.schemas import ActionKind  # noqa: PLC0415
+
+                currency = _company_report_currency(
+                    session, tenant_id, period.company_id, as_of=period.ends_on
+                )
+                approval.require_approval(
+                    session,
+                    tenant_id=tenant_id,
+                    action_kind=ActionKind.PERIOD_CLOSE.value,
+                    subject_id=period.id,
+                    amount=Decimal("0"),
+                    currency=currency,
+                    on_date=period.ends_on,
+                    company_id=period.company_id,
+                )
             period.status = "CLOSED"
             period.closed_at = now
             period.closed_by = actor.user_id
@@ -1787,11 +2052,6 @@ def post_closing_entries(
         )
         if period is None:
             raise AppError(ErrorCode.FIN_PERIOD_NOT_FOUND, "no such fiscal period")
-        if period.company_id is not None:
-            raise AppError(
-                ErrorCode.FIN_CLOSE_BLOCKED,
-                "company-period result transfer is not yet company-scoped; this period remains unchanged",
-            )
         # Epic E17: this used to refuse a closed period, which made the lock a one-way door — a period
         # locked before its result was transferred could never transfer it, so the result was stranded
         # in the profit-and-loss accounts forever (defect D-84). The transfer is allowed after the lock
@@ -1810,7 +2070,13 @@ def post_closing_entries(
             session.refresh(existing)
             session.expunge(existing)
             return existing
-        movements = _load_movements(session, tenant_id, start=period.starts_on, end=period.ends_on)
+        movements = _load_movements(
+            session,
+            tenant_id,
+            start=period.starts_on,
+            end=period.ends_on,
+            company_id=period.company_id,
+        )
         pl_movements = [m for m in movements if m.moved and m.account_type in PL_TYPES]
         if not pl_movements:
             raise AppError(
@@ -1823,6 +2089,7 @@ def post_closing_entries(
             .join(StatementSection, StatementSection.id == AccountMapping.section_id)
             .where(
                 Account.tenant_id == tenant_id,
+                Account.company_id.is_not_distinct_from(period.company_id),
                 StatementSection.is_retained_earnings,
             )
         )
@@ -1834,6 +2101,12 @@ def post_closing_entries(
         target_code = target.code
         period_code = period.code
         period_ends_on = period.ends_on
+        period_company_id = period.company_id
+        period_currency = (
+            _company_report_currency(session, tenant_id, period.company_id, as_of=period.ends_on)
+            if period.company_id is not None
+            else "BDT"
+        )
 
     lines: list[dict[str, object]] = []
     total_debit = Decimal("0")
@@ -1858,7 +2131,8 @@ def post_closing_entries(
 
     cmd = JournalEntryCreate(
         entry_date=period_ends_on,
-        currency="BDT",
+        currency=period_currency,
+        company_id=period_company_id,
         fx_rate=Decimal("1"),
         description=(description or f"Closing entry for period {period_code} to retained earnings")[:500],
         source_type="CLOSING",

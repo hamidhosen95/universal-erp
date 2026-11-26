@@ -47,9 +47,11 @@ from sqlalchemy.exc import DBAPIError
 from app.finance import reporting
 from app.finance import service as fin
 from app.finance.schemas import MappingSet
+from app.platform.db.engine import admin_session
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.procurement import grir
+from tools.company_scope_preflight import _facts
 
 from tests.integration.procurement_helpers import (
     books as make_books,
@@ -154,6 +156,17 @@ def test_the_catch_up_posts_the_accrual_that_receipt_would_have_made(legacy) -> 
     assert len(accrued.entries) == 1
     assert accrued.entries[0].quantity == D("100")
     assert accrued.entries[0].unit_price == D("120")
+    with admin_session() as session:
+        tenant_facts = next(
+            fact for fact in _facts(session.connection()) if fact.tenant_id == books["tenant"]
+        )
+    assert tenant_facts.gr_ir_catch_up_count == 1
+    assert tenant_facts.legacy_gr_ir_catch_up_count == 1
+    assert tenant_facts.company_gr_ir_catch_up_count == 0
+    assert tenant_facts.gr_ir_catch_up_count == (
+        tenant_facts.company_gr_ir_catch_up_count + tenant_facts.legacy_gr_ir_catch_up_count
+    )
+    assert tenant_facts.gr_ir_catch_up_scope_mismatch_count == 0
     assert _ledger(books) == D("-12000")  # the liability the dock created
     assert _ledger(books, "5000") == D("12000")  # against the line's own account, as a receipt accrual
     assert _stranded(books) == 0

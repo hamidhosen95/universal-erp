@@ -762,8 +762,19 @@ def _ledger_balance(
             """
             -- Epic E29: the control's own balance comes from the same projection the statements read, so a
             -- reconciliation can never disagree with the balance sheet over which of them is right.
-            SELECT coalesce(round(sum(r.debit - r.credit), 4), 0)
+            WITH company_movement AS (
+                SELECT tenant_id, account_id, entry_date, closing,
+                       sum(debit) AS debit, sum(credit) AS credit
+                  FROM fin.account_company_rollup
+                 WHERE tenant_id = :t AND account_id = :a AND entry_date <= :as_of
+                 GROUP BY tenant_id, account_id, entry_date, closing
+            )
+            SELECT coalesce(round(sum(r.debit - coalesce(c.debit, 0)
+                                    - r.credit + coalesce(c.credit, 0)), 4), 0)
               FROM fin.account_rollup r
+              LEFT JOIN company_movement c
+                ON c.tenant_id = r.tenant_id AND c.account_id = r.account_id
+               AND c.entry_date = r.entry_date AND c.closing = r.closing
              WHERE r.tenant_id = :t AND r.account_id = :a
                AND r.entry_date <= :as_of
             """

@@ -43,4 +43,7 @@ def test_subledger_company_ddl_preserves_tenant_fk_and_gates_posted_document_con
     assert "BEFORE INSERT OR UPDATE OF company_id, status, entry_id" in NORMALISED_SQL
     assert "a credit note may only be set off against a document in the same company" in NORMALISED_SQL
     assert "an allocation journal must use the target document company" in NORMALISED_SQL
+    assert "IF v_target.company_id IS NULL THEN" in NORMALISED_SQL
+    assert "FROM fin.company_ar_control" in NORMALISED_SQL
+    assert "FROM fin.ar_control WHERE tenant_id = NEW.tenant_id" in NORMALISED_SQL
     assert "trg_aa_allocation_company_scope" in NORMALISED_SQL

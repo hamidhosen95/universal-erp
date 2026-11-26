@@ -1,8 +1,8 @@
 # E48 — Organisation scope first (ORG-01)
 
-**Status: approved direction; implementation plan for review.** Owner decision: build the multi-company organisation
-model before adding more business data (ADR-0057). This is not a delivered epic, and D-51, D-59 and D-62 remain open
-until company scope reaches their consuming records.
+**Status: in progress; owner review and production evidence remain required.** Owner decision: build the
+multi-company organisation model before adding more business data (ADR-0057). This is not a delivered epic, and
+D-51, D-59 and D-62 remain open until company scope reaches their consuming records.
 
 ## 1. Decisions recorded
 
@@ -117,10 +117,11 @@ PostgreSQL integration proof is added for distinct company/tenant bucket sets an
 execution of that new proof is still pending. Migration `0034` scopes approval policies and requests to a company while
 retaining tenant RLS: a company action looks up only its company's policy, its request must name the same company as
 its subject, and a tenant policy is never a company fallback. Finance journal and AP bill/payment gates pass their
-company scope. Migration `0034` initially blocked company PO and period-close approvals; migration `0036` now enables
-company PO approval because the order subject carries exact immutable ownership. Company period-close approvals remain
-blocked. Unit proofs cover exact-scope lookup; PostgreSQL integration proofs for company policy lookup, subject matching,
-and migrations `0034`–`0036` are added and pending CI verification for the current head. The database requires posted
+company scope. Migration `0034` initially blocked company PO and period-close approvals; migration `0036` enabled company PO approval
+because the order subject carries exact immutable ownership. Migration `0044` deliberately restores the company PO policy
+and request block until the remaining PO approval consumers are scoped, while enabling company period-close approval only
+after its close consumers were scoped. PostgreSQL integration coverage now proves company policy lookup and exact subject
+matching for supported actions, and that company PO policy creation remains rejected. The database requires posted
 subledger/journal company equality and checks account ownership; credit set-offs and payment journals cannot cross
 company boundaries; the manual journal gate still binds to the exact confirmed configuration and current account-set fingerprint. Reversals preserve their source
 company. Migration `0032` adds optional company ownership to fiscal periods, tenant/company-specific code uniqueness
@@ -146,27 +147,50 @@ only the exact company declaration, checks company-owned line accounts, and uses
 period and effective functional currency; this does not enable receipt posting. Migration `0041` also blocks company
 write-off, restore, and catch-up writes in service and SQL. Migration `0042` adds parent-checked company ownership
 and company-aware read helpers to release/catch-up records without backfilling old rows; approval-backed company writes
-remain disabled under ADR-0058. Company matching/PO APIs and PostgreSQL proofs through `0036` passed CI; `0037`–`0042`,
-the company report slice, and the accrual/release probes require PostgreSQL CI verification. Period-close approval and company
-close paths remain blocked. No provisional companies or
-ownership backfill have been applied. Production-equivalent preflight, ownership reconciliation, and company-specific
-concurrency/RLS proofs remain outstanding.
+remain disabled under ADR-0058. Migrations `0043` and `0044` provide company-keyed reporting and exact-company
+close checklist inputs, reconciliation/balance checks, result transfer and approval proof. `reporting.run_close` is the
+company close path; direct `service.close_period` remains fail-closed for company periods. Company PO approval remains
+explicitly blocked: migration `0044` blocks company policy/request creation, and migration `0045` blocks service and
+direct SQL approval transitions. The current branch also proves exact period API selector forwarding and expands
+`backend/tools/company_scope_preflight.py` to count explicit/legacy procurement and GR/IR ownership plus receipt, line,
+release and catch-up parent-scope mismatches. The preflight is revision-gated at `0045+`, transaction-read-only and
+observational only; it does not authorize writes or backfills. CI run `45578812457` passed all four jobs on PostgreSQL 16,
+including integration, database-backed unit/API, static analysis and isolation/authority checks. This validates tested
+code, not production data, the production-equivalent preflight, or company-specific production concurrency/RLS.
+Company receipt, release/catch-up and direct GR/IR posting writes remain blocked; no provisional companies or ownership
+backfill have been applied.
 
 1. Add company scope to the remaining finance headers and company-owned setup rows; retain database-enforced tenant and
    company consistency rather than accepting arbitrary caller values.
 2. Complete fiscal-calendar variant validation and company-scoped close steps; finish company receipt/accrual,
    order-to-bill matching and GR/IR accounting/reconciliation scope while retaining tenant RLS. `0037` establishes
    company GR/IR declaration configuration only; receipt, release and reconciliation consumers are still outstanding.
-   Company PO ownership/approval is implemented in `0036`; AP-document matching policy and AP/journal approval scope
-   are in `0035` and `0034`.
-   Company period-close approvals remain blocked.
+   Company PO ownership is implemented in `0036`, but company PO approval remains blocked by `0044`/`0045` pending its
+   remaining consumers; AP-document matching policy and AP/journal approval scope are in `0035` and `0034`.
+   Migration `0044` now supports company period-close approvals after exact-scope consumer proof; direct service close
+   remains blocked. Company PO approvals remain blocked pending their remaining consumers.
 3. Backfill existing rows only under the approved mapping; prove every migrated row has exactly one in-tenant company,
    balances and projections remain identical, and no posted history or document number changes.
 4. Keep a migration report with per-tenant counts, unresolved values and a failure mode that rolls back atomically.
 
 ### E48.4 — Consumer proofs and defect closure
 
-- Re-run finance contracts, RLS and negative controls on PostgreSQL; add cross-company and cross-tenant probes.
+- Draft the implementation-derived downstream contract in `docs/architecture/ORG-01_API_CONTRACT.md`. It is not frozen
+  until owner review, production-equivalent preflight and the outstanding RLS/concurrency evidence are complete.
+- Re-run finance contracts, RLS and negative controls on PostgreSQL; add cross-company and cross-tenant probes. The
+  read-only ownership preflight refuses Alembic revisions below `0045`, verifies the company PO approval-block trigger is enabled, and starts a PostgreSQL `READ ONLY` transaction.
+  It reports explicit/legacy company ownership for procurement and GR/IR rows and parent-scope mismatches, without
+  inferring ownership or authorizing writes/backfills. PostgreSQL CI run `45578812457` passed all four jobs, including
+  the disposable-database integration contract. A production-equivalent run and retained JSON evidence remain
+  outstanding because `ERP_DATABASE_ADMIN_URL` is not configured in this workspace; do not infer ownership or backfill
+  before an owner reviews the production-equivalent report.
+- Migration `0043` adds `fin.account_company_rollup`, maintained by database triggers with a backfill, verifier and
+  operator-only rebuild; company-selectable trial balance and statements read that exact projection. Legacy report
+  readers subtract the company projection from the existing tenant aggregate, preserving the unscoped ledger view.
+  PostgreSQL CI run `45546499276` applied migration `0043` and passed all four jobs, including integration tests for
+  projection parity and company/legacy report separation. This verifies the tested implementation, not production data,
+  production-equivalent preflight or company-specific concurrency. A GR/IR-specific direct ledger scan is not a substitute
+  for reporting across finance consumers.
 - Prove a tenant with two companies can use distinct chart/calendar/currency/GR/IR/matching/approval settings and
   cannot read or mutate the other company's records through a scoped API.
 - Close D-51, D-59 and D-62 individually only after their respective consumers, historical data and evidence are
@@ -197,10 +221,13 @@ with the same explicit company-setup flow rather than inheriting a hidden legal 
 The completeness predicate and human-only confirmation/audit path are implemented in the Python service and SQL draft;
 confirmation records bind to one exact configuration version and the account-set fingerprint at attestation time.
 They still require PostgreSQL execution and concurrency/RLS verification. Configuration writes, account assignment,
-confirmation and posting share a tenant/company advisory lock, but its behavior is only parser- and contract-tested. A
-read-only operator instrument (`backend/tools/company_scope_preflight.py`) now reports tenant source values, ownership and
-history counts, current company-vs-legacy fiscal-period counts, and posted-entry balance exceptions; it has not been run
-against a live database. Run it after migration `0032` so the report sees the new period scope. If an existing tenant
-lacks a required source value, that field remains unconfigured and the provisional status cannot be cleared. The
-provisional-company creation, source-value copy, ownership backfill, rollback/count evidence and before/after
-reconciliation are not implemented yet.
+confirmation and posting share a tenant/company advisory lock, but its behavior is only parser- and contract-tested. The
+read-only operator instrument (`backend/tools/company_scope_preflight.py`) requires numeric Alembic revision `0045` or
+later and opens a PostgreSQL `READ ONLY` transaction. It reports source values, ownership and history counts, companies with incomplete current configurations, missing current company hierarchy versions, invalid company-to-legal-entity parents, non-company configuration targets, confirmation-to-configuration scope mismatches, company confirmations attributed to missing, cross-tenant, or non-human actors, or stale company account-set confirmation fingerprints, explicit/legacy account counts, company accounts with invalid owners, account parent-company scope mismatches, ledger history, or account-rollup drift, journal lines with missing tenant-matched entries or accounts and line/account company-scope mismatches in either direction (company or legacy entries), explicit/legacy journal-entry counts, journal entries with missing tenant-matched periods or period-scope mismatches, and non-company journal/document owners, explicit/legacy AR/AP document counts, lines with missing tenant-matched documents or accounts, and line-account scope mismatches in either direction and missing tenant-matched document journals and document-to-journal/control/tax-account scope mismatches, company/legacy AR/AP allocation counts with missing target/source/journal parents and parent-scope mismatches and AP withholding-account scope mismatches in either direction, company/legacy approval policy and request counts with invalid approver permissions, company PO actions that remain blocked, non-company owners, request-to-subject scope mismatches, requesters missing from or outside the tenant, approved/rejected requests without a same-tenant human decider or that violate the effective policy's second-human rule, requests with invalid decision evidence, and cancellations by a non-requester, supported subjects missing tenant-matched parents, null or unrecognized subject types, and action/subject-kind mismatches, company matching-policy confirmation readiness, stale confirmation counts, and confirmations attributed to missing, cross-tenant, or non-human actors, company aging configuration and missing-company counts, company-versus-legacy fiscal periods and invalid company-period owners, close runs or checklist steps with missing tenant-matched parents, closed company periods with missing close runs, incomplete checklist steps, or required approval evidence, posted-entry balance exceptions, explicit/legacy PO counts and company POs already approved and already closed as separate counts, receipt/receipt-line missing tenant-matched parent and GR/IR owner-type checks and company/legacy invoice-match counts, missing tenant-matched invoice-match parent counts, and parent-scope mismatches (including missing referenced rows), separate write-off and restore counts (plus their combined total), catch-up counts, PO-line account-scope mismatches (including missing orders/accounts), separate missing-tenant-parent counts for GR/IR releases and catch-ups, release-to-order scope mismatches (including missing order parents), separate missing-tenant-target counts for GR/IR restores, restore-to-write-off parent mismatches (including missing targets), and tenant-level GR/IR and AR/AP controls split between company-owned, legacy-owned, and missing tenant-matched accounts, company GR/IR declarations with account-ownership mismatches or a non-company target unit, plus company AR/AP controls with mismatched account or company scope. These inventory counts do not infer ownership or
+authorize writes/backfills. Its disposable PostgreSQL mechanics are covered in CI run `45578812457`, but it has not
+been run against a production-equivalent database: `ERP_DATABASE_ADMIN_URL` is not configured in this workspace. Once
+an approved runtime is available, run the tool from `backend/` with `--out` directed to a protected evidence path,
+and retain the JSON output for owner review before any migration decision. If an existing tenant lacks a required
+source value, that field remains unconfigured and the provisional status cannot be cleared. Provisional-company
+creation, source-value copy, ownership backfill, rollback/count evidence and before/after reconciliation are not
+implemented yet.

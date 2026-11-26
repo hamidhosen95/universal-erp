@@ -32,6 +32,7 @@ from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.procurement import service as proc
 from app.procurement.schemas import MatchCreate
+from tools.company_scope_preflight import _facts
 
 from tests.integration.procurement_helpers import bill, books as make_books, order, receipt
 
@@ -71,6 +72,21 @@ def _match(books, *, order_no="PO-1", line_no=1, document_no="BILL-1", document_
 def test_a_match_claims_received_and_not_yet_billed(books, delivered) -> None:  # type: ignore[no-untyped-def]
     draft = bill(books, amount="12000")
     matched = _match(delivered)
+    with tenant_session(books["tenant"], books["actor"]) as session:
+        tenant_facts = next(
+            fact for fact in _facts(session.connection()) if fact.tenant_id == books["tenant"]
+        )
+    assert tenant_facts.invoice_match_count == 1
+    assert tenant_facts.legacy_invoice_match_count == 1
+    assert tenant_facts.company_invoice_match_count == 0
+    assert tenant_facts.invoice_match_missing_parent_count == 0
+    assert tenant_facts.invoice_match_scope_mismatch_count == 0
+    assert tenant_facts.invoice_match_count == (
+        tenant_facts.company_invoice_match_count
+        + tenant_facts.legacy_invoice_match_count
+        + tenant_facts.invoice_match_scope_mismatch_count
+    )
+
     assert matched.quantity == D("100")
     assert matched.order_no == "PO-1" and matched.order_line_no == 1
     assert matched.document_no == "BILL-1" and matched.document_line_no == 1
