@@ -6,7 +6,7 @@ present, and whether the proposed first-wave account/journal ownership is still 
 It deliberately does not turn tenant name, slug, or region into legal identity, and does not
 claim the result proves live migration safety; the output is an input to the reviewed migration.
 
-Usage (from ``backend/`` after migration 0044 or a later numeric revision):
+Usage (from ``backend/`` after migration 0045 or a later numeric revision):
 
     python tools/company_scope_preflight.py
     python tools/company_scope_preflight.py --out /secure/path/company-scope-preflight.json
@@ -36,7 +36,7 @@ if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
-_MINIMUM_SCHEMA_REVISION = 44
+_MINIMUM_SCHEMA_REVISION = 45
 
 
 def _validate_schema_revisions(revisions: Sequence[str]) -> None:
@@ -56,7 +56,7 @@ def _validate_schema_revisions(revisions: Sequence[str]) -> None:
     ]
     if stale:
         raise RuntimeError(
-            "Company-scope preflight requires numeric revision 0044 or later; "
+            "Company-scope preflight requires numeric revision 0045 or later; "
             f"active revision(s) are {', '.join(stale)}."
         )
 
@@ -74,6 +74,8 @@ class TenantFacts:
     company_confirmation_row_count: int
     company_configuration_non_company_target_count: int
     company_confirmation_scope_mismatch_count: int
+    company_confirmation_invalid_actor_count: int
+    stale_company_confirmation_count: int
     companies_not_posting_ready: int
     companies_missing_current_hierarchy_version_count: int
     companies_with_current_parent_scope_mismatch_count: int
@@ -92,6 +94,7 @@ class TenantFacts:
     journal_entry_non_company_owner_count: int
     journal_line_count: int
     journal_line_missing_tenant_entry_count: int
+    journal_line_missing_tenant_account_count: int
     journal_line_account_scope_mismatch_count: int
     journal_entry_missing_tenant_period_count: int
     journal_period_scope_mismatch_count: int
@@ -100,6 +103,8 @@ class TenantFacts:
     legacy_tenant_fiscal_period_count: int
     company_fiscal_period_non_company_owner_count: int
     company_closed_period_count: int
+    close_run_missing_tenant_period_count: int
+    close_step_missing_tenant_run_count: int
     company_closed_periods_missing_close_run_count: int
     company_closed_periods_with_incomplete_close_steps_count: int
     company_closed_periods_missing_approved_close_request_count: int
@@ -115,6 +120,7 @@ class TenantFacts:
     ar_ap_document_account_scope_mismatch_count: int
     ar_ap_allocation_count: int
     orphaned_ar_ap_allocation_count: int
+    ar_ap_allocation_missing_source_or_journal_count: int
     company_ar_ap_allocation_count: int
     legacy_ar_ap_allocation_count: int
     ar_ap_allocation_scope_mismatch_count: int
@@ -122,26 +128,32 @@ class TenantFacts:
     scoped_ar_documents_missing_company_control: int
     scoped_ap_documents_missing_company_control: int
     ar_ap_line_missing_tenant_document_count: int
+    ar_ap_line_missing_tenant_account_count: int
     ar_line_account_scope_mismatch_count: int
     ap_line_account_scope_mismatch_count: int
     scoped_documents_missing_effective_currency: int
     purchase_order_count: int
     company_purchase_order_count: int
     company_purchase_order_past_draft_count: int
+    company_purchase_order_approved_count: int
+    company_purchase_order_closed_count: int
     legacy_purchase_order_count: int
     purchase_order_line_account_scope_mismatch_count: int
     procurement_non_company_owner_count: int
     invoice_match_count: int
     company_invoice_match_count: int
     legacy_invoice_match_count: int
+    invoice_match_missing_parent_count: int
     invoice_match_scope_mismatch_count: int
     goods_receipt_count: int
     company_goods_receipt_count: int
     legacy_goods_receipt_count: int
+    goods_receipt_missing_tenant_order_count: int
     receipt_scope_mismatch_count: int
     goods_receipt_line_count: int
     company_receipt_line_count: int
     legacy_receipt_line_count: int
+    goods_receipt_line_missing_tenant_parent_count: int
     receipt_line_scope_mismatch_count: int
     gr_ir_write_off_restore_count: int
     company_gr_ir_write_off_restore_count: int
@@ -152,19 +164,25 @@ class TenantFacts:
     gr_ir_restore_count: int
     company_gr_ir_restore_count: int
     legacy_gr_ir_restore_count: int
+    gr_ir_release_missing_tenant_parent_count: int
     gr_ir_release_scope_mismatch_count: int
+    gr_ir_restore_missing_tenant_target_count: int
     gr_ir_restore_parent_mismatch_count: int
     gr_ir_catch_up_count: int
     company_gr_ir_catch_up_count: int
     legacy_gr_ir_catch_up_count: int
+    gr_ir_catch_up_missing_tenant_parent_count: int
     gr_ir_catch_up_scope_mismatch_count: int
     company_gr_ir_control_count: int
     company_gr_ir_control_scope_mismatch_count: int
     company_gr_ir_control_company_type_mismatch_count: int
     tenant_gr_ir_control_count: int
     tenant_gr_ir_control_accounts_company_owned: int
+    tenant_gr_ir_control_accounts_legacy: int
+    tenant_gr_ir_control_missing_tenant_account_count: int
     ar_control_row_count: int
     ar_control_accounts_company_owned: int
+    ar_control_accounts_legacy: int
     ar_control_missing_tenant_account_count: int
     company_control_row_count: int
     company_ar_ap_control_scope_mismatch_count: int
@@ -172,15 +190,27 @@ class TenantFacts:
     company_approval_policy_count: int
     legacy_approval_policy_count: int
     company_approval_policy_company_type_mismatch_count: int
+    approval_policy_invalid_permission_count: int
+    company_approval_policy_blocked_purchase_order_count: int
     approval_request_count: int
     company_approval_request_count: int
     legacy_approval_request_count: int
     approval_request_non_company_owner_count: int
+    approval_request_requester_tenant_mismatch_count: int
+    approval_request_decider_human_tenant_mismatch_count: int
+    approval_request_self_decision_with_second_human_required_count: int
+    approval_request_invalid_decision_evidence_count: int
+    approval_request_cancelled_by_non_requester_count: int
+    approval_request_missing_tenant_subject_count: int
+    approval_request_unrecognized_subject_count: int
+    approval_request_action_subject_mismatch_count: int
     approval_request_scope_mismatch_count: int
     company_matching_policy_count: int
     company_matching_confirmation_count: int
     companies_missing_company_matching_policy: int
     company_matching_policy_not_currently_confirmed_count: int
+    company_matching_stale_confirmation_count: int
+    company_matching_invalid_confirmation_actor_count: int
     company_matching_non_company_owner_count: int
     companies_missing_effective_currency: int
     companies_missing_customer_or_supplier_control: int
@@ -235,6 +265,8 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "company_confirmation_records": facts.company_confirmation_row_count,
             "company_configurations_with_non_company_target": facts.company_configuration_non_company_target_count,
             "company_confirmations_with_scope_mismatch": facts.company_confirmation_scope_mismatch_count,
+            "company_confirmations_with_invalid_actor": facts.company_confirmation_invalid_actor_count,
+            "company_confirmations_with_stale_account_fingerprint": facts.stale_company_confirmation_count,
             "companies_not_currently_posting_ready": facts.companies_not_posting_ready,
             "companies_missing_current_hierarchy_version": facts.companies_missing_current_hierarchy_version_count,
             "companies_with_current_parent_scope_mismatch": facts.companies_with_current_parent_scope_mismatch_count,
@@ -253,6 +285,7 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "company_scoped_journal_entries_with_non_company_owner": facts.journal_entry_non_company_owner_count,
             "journal_lines": facts.journal_line_count,
             "journal_lines_with_missing_tenant_entry": facts.journal_line_missing_tenant_entry_count,
+            "journal_lines_with_missing_tenant_account": facts.journal_line_missing_tenant_account_count,
             "journal_lines_with_company_scope_mismatch": facts.journal_line_account_scope_mismatch_count,
             "journal_entries_with_missing_tenant_period": facts.journal_entry_missing_tenant_period_count,
             "journal_entries_with_period_scope_mismatch": facts.journal_period_scope_mismatch_count,
@@ -261,6 +294,8 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "legacy_tenant_fiscal_periods": facts.legacy_tenant_fiscal_period_count,
             "company_fiscal_periods_with_non_company_owner": facts.company_fiscal_period_non_company_owner_count,
             "company_closed_periods": facts.company_closed_period_count,
+            "close_runs_with_missing_tenant_period": facts.close_run_missing_tenant_period_count,
+            "close_steps_with_missing_tenant_run": facts.close_step_missing_tenant_run_count,
             "company_closed_periods_without_closed_run": facts.company_closed_periods_missing_close_run_count,
             "company_closed_periods_with_incomplete_checklist": facts.company_closed_periods_with_incomplete_close_steps_count,
             "company_closed_periods_missing_required_approval": facts.company_closed_periods_missing_approved_close_request_count,
@@ -276,6 +311,7 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "ar_ap_documents_with_control_or_tax_account_scope_mismatch": facts.ar_ap_document_account_scope_mismatch_count,
             "ar_ap_allocations": facts.ar_ap_allocation_count,
             "ar_ap_allocations_with_missing_target_document": facts.orphaned_ar_ap_allocation_count,
+            "ar_ap_allocations_with_missing_source_or_journal": facts.ar_ap_allocation_missing_source_or_journal_count,
             "company_scoped_ar_ap_allocations": facts.company_ar_ap_allocation_count,
             "legacy_tenant_ar_ap_allocations": facts.legacy_ar_ap_allocation_count,
             "ar_ap_allocations_with_parent_scope_mismatch": facts.ar_ap_allocation_scope_mismatch_count,
@@ -283,26 +319,32 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "scoped_ar_documents_missing_company_control": facts.scoped_ar_documents_missing_company_control,
             "scoped_ap_documents_missing_company_control": facts.scoped_ap_documents_missing_company_control,
             "ar_ap_lines_with_missing_tenant_document": facts.ar_ap_line_missing_tenant_document_count,
+            "ar_ap_lines_with_missing_tenant_account": facts.ar_ap_line_missing_tenant_account_count,
             "ar_lines_with_account_scope_mismatch": facts.ar_line_account_scope_mismatch_count,
             "ap_lines_with_account_scope_mismatch": facts.ap_line_account_scope_mismatch_count,
             "scoped_documents_missing_effective_currency": facts.scoped_documents_missing_effective_currency,
             "purchase_orders": facts.purchase_order_count,
             "company_owned_purchase_orders": facts.company_purchase_order_count,
             "company_purchase_orders_approved_or_closed": facts.company_purchase_order_past_draft_count,
+            "company_purchase_orders_approved": facts.company_purchase_order_approved_count,
+            "company_purchase_orders_closed": facts.company_purchase_order_closed_count,
             "legacy_tenant_purchase_orders": facts.legacy_purchase_order_count,
             "purchase_order_lines_with_account_scope_mismatch": facts.purchase_order_line_account_scope_mismatch_count,
             "procurement_rows_with_non_company_owner": facts.procurement_non_company_owner_count,
             "invoice_matches": facts.invoice_match_count,
             "company_scoped_invoice_matches": facts.company_invoice_match_count,
             "legacy_tenant_invoice_matches": facts.legacy_invoice_match_count,
+            "invoice_matches_with_missing_tenant_parents": facts.invoice_match_missing_parent_count,
             "invoice_matches_with_parent_scope_mismatch": facts.invoice_match_scope_mismatch_count,
             "goods_receipts": facts.goods_receipt_count,
             "company_owned_goods_receipts": facts.company_goods_receipt_count,
             "legacy_tenant_goods_receipts": facts.legacy_goods_receipt_count,
+            "goods_receipts_with_missing_tenant_order": facts.goods_receipt_missing_tenant_order_count,
             "goods_receipts_with_parent_scope_mismatch": facts.receipt_scope_mismatch_count,
             "goods_receipt_lines": facts.goods_receipt_line_count,
             "company_owned_goods_receipt_lines": facts.company_receipt_line_count,
             "legacy_tenant_goods_receipt_lines": facts.legacy_receipt_line_count,
+            "goods_receipt_lines_with_missing_tenant_parent": facts.goods_receipt_line_missing_tenant_parent_count,
             "goods_receipt_lines_with_parent_scope_mismatch": facts.receipt_line_scope_mismatch_count,
             "gr_ir_write_off_and_restore_rows": facts.gr_ir_write_off_restore_count,
             "company_owned_gr_ir_write_off_and_restore_rows": facts.company_gr_ir_write_off_restore_count,
@@ -313,19 +355,25 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "gr_ir_restore_rows": facts.gr_ir_restore_count,
             "company_owned_gr_ir_restore_rows": facts.company_gr_ir_restore_count,
             "legacy_tenant_gr_ir_restore_rows": facts.legacy_gr_ir_restore_count,
+            "gr_ir_release_rows_with_missing_tenant_parent": facts.gr_ir_release_missing_tenant_parent_count,
             "gr_ir_release_rows_with_parent_scope_mismatch": facts.gr_ir_release_scope_mismatch_count,
+            "gr_ir_restores_with_missing_tenant_target": facts.gr_ir_restore_missing_tenant_target_count,
             "gr_ir_restores_with_parent_mismatch": facts.gr_ir_restore_parent_mismatch_count,
             "gr_ir_catch_up_rows": facts.gr_ir_catch_up_count,
             "company_owned_gr_ir_catch_up_rows": facts.company_gr_ir_catch_up_count,
             "legacy_tenant_gr_ir_catch_up_rows": facts.legacy_gr_ir_catch_up_count,
+            "gr_ir_catch_up_rows_with_missing_tenant_parent": facts.gr_ir_catch_up_missing_tenant_parent_count,
             "gr_ir_catch_up_rows_with_parent_scope_mismatch": facts.gr_ir_catch_up_scope_mismatch_count,
             "company_gr_ir_control_declarations": facts.company_gr_ir_control_count,
             "company_gr_ir_controls_with_account_scope_mismatch": facts.company_gr_ir_control_scope_mismatch_count,
             "company_gr_ir_controls_with_non_company_target": facts.company_gr_ir_control_company_type_mismatch_count,
             "tenant_level_gr_ir_control_rows": facts.tenant_gr_ir_control_count,
             "tenant_level_gr_ir_controls_on_company_owned_accounts": facts.tenant_gr_ir_control_accounts_company_owned,
+            "tenant_level_gr_ir_controls_on_legacy_accounts": facts.tenant_gr_ir_control_accounts_legacy,
+            "tenant_gr_ir_controls_with_missing_tenant_account": facts.tenant_gr_ir_control_missing_tenant_account_count,
             "tenant_level_ar_ap_control_rows": facts.ar_control_row_count,
-            "tenant_level_controls_currently_on_company_owned_accounts": facts.ar_control_accounts_company_owned,
+            "tenant_level_ar_ap_controls_on_company_owned_accounts": facts.ar_control_accounts_company_owned,
+            "tenant_level_ar_ap_controls_on_legacy_accounts": facts.ar_control_accounts_legacy,
             "tenant_ar_ap_controls_with_missing_tenant_account": facts.ar_control_missing_tenant_account_count,
             "company_level_control_rows": facts.company_control_row_count,
             "company_ar_ap_controls_with_scope_mismatch": facts.company_ar_ap_control_scope_mismatch_count,
@@ -333,15 +381,27 @@ def _row_report(facts: TenantFacts) -> dict[str, Any]:
             "company_scoped_approval_policies": facts.company_approval_policy_count,
             "legacy_tenant_approval_policies": facts.legacy_approval_policy_count,
             "company_approval_policies_with_non_company_target": facts.company_approval_policy_company_type_mismatch_count,
+            "approval_policies_with_missing_or_non_human_permission": facts.approval_policy_invalid_permission_count,
+            "company_approval_policies_with_blocked_purchase_order_action": facts.company_approval_policy_blocked_purchase_order_count,
             "approval_requests": facts.approval_request_count,
             "company_scoped_approval_requests": facts.company_approval_request_count,
             "legacy_tenant_approval_requests": facts.legacy_approval_request_count,
             "approval_requests_with_non_company_owner": facts.approval_request_non_company_owner_count,
+            "approval_requesters_missing_or_outside_tenant": facts.approval_request_requester_tenant_mismatch_count,
+            "approved_or_rejected_requests_with_invalid_decider": facts.approval_request_decider_human_tenant_mismatch_count,
+            "approval_requests_with_self_decision_where_second_human_required": facts.approval_request_self_decision_with_second_human_required_count,
+            "approval_requests_with_invalid_decision_evidence": facts.approval_request_invalid_decision_evidence_count,
+            "approval_requests_cancelled_by_non_requester": facts.approval_request_cancelled_by_non_requester_count,
+            "approval_requests_with_missing_tenant_subject": facts.approval_request_missing_tenant_subject_count,
+            "approval_requests_with_unrecognized_subject_type": facts.approval_request_unrecognized_subject_count,
+            "approval_requests_with_action_subject_mismatch": facts.approval_request_action_subject_mismatch_count,
             "approval_requests_with_subject_scope_mismatch": facts.approval_request_scope_mismatch_count,
             "company_matching_policies": facts.company_matching_policy_count,
             "company_matching_confirmations": facts.company_matching_confirmation_count,
             "companies_missing_company_matching_policy": facts.companies_missing_company_matching_policy,
             "company_matching_policies_not_currently_confirmed": facts.company_matching_policy_not_currently_confirmed_count,
+            "company_matching_stale_confirmations": facts.company_matching_stale_confirmation_count,
+            "company_matching_confirmations_with_invalid_actor": facts.company_matching_invalid_confirmation_actor_count,
             "company_matching_rows_with_non_company_owner": facts.company_matching_non_company_owner_count,
             "companies_missing_effective_functional_currency": facts.companies_missing_effective_currency,
             "companies_missing_customer_or_supplier_control": facts.companies_missing_customer_or_supplier_control,
@@ -363,9 +423,37 @@ def _assert_schema_revision(conn: Any) -> None:
         revisions = conn.execute(text("SELECT version_num FROM alembic_version")).scalars().all()
     except SQLAlchemyError as exc:
         raise RuntimeError(
-            "Cannot verify Alembic schema revision; apply migration 0044 before running company-scope preflight."
+            "Cannot verify Alembic schema revision; apply migration 0045 before running company-scope preflight."
         ) from exc
     _validate_schema_revisions(revisions)
+    try:
+        guard_enabled = conn.execute(
+            text(
+                """
+                SELECT EXISTS (
+                    SELECT 1
+                      FROM pg_trigger tr
+                      JOIN pg_class tbl ON tbl.oid = tr.tgrelid
+                      JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+                      JOIN pg_proc fn ON fn.oid = tr.tgfoid
+                      JOIN pg_namespace fns ON fns.oid = fn.pronamespace
+                     WHERE ns.nspname = 'prc'
+                       AND tbl.relname = 'purchase_order'
+                       AND tr.tgname = 'trg_company_purchase_order_approval_block'
+                       AND fns.nspname = 'prc'
+                       AND fn.proname = 'block_company_purchase_order_approval'
+                       AND NOT tr.tgisinternal
+                       AND tr.tgenabled IN ('O', 'A')
+                )
+                """
+            )
+        ).scalar_one()
+    except SQLAlchemyError as exc:
+        raise RuntimeError("Cannot verify the company purchase-order approval block trigger.") from exc
+    if not guard_enabled:
+        raise RuntimeError(
+            "Company-scope preflight requires the enabled company purchase-order approval block trigger."
+        )
 
 
 def _facts(conn: Any) -> list[TenantFacts]:
@@ -399,6 +487,22 @@ def _facts(conn: Any) -> list[TenantFacts]:
                        AND (u.unit_type IS DISTINCT FROM 'COMPANY' OR c.id IS NULL
                             OR c.company_id IS DISTINCT FROM cf.company_id))
                        AS company_confirmation_scope_mismatch_count,
+                   (SELECT count(*) FROM platform.company_confirmation cf
+                      LEFT JOIN platform.app_user confirmer ON confirmer.id = cf.confirmed_by
+                     WHERE cf.tenant_id = t.id
+                       AND (confirmer.id IS NULL OR confirmer.tenant_id IS DISTINCT FROM cf.tenant_id
+                            OR confirmer.actor_type IS DISTINCT FROM 'HUMAN'))
+                       AS company_confirmation_invalid_actor_count,
+                   (SELECT count(*) FROM platform.company_confirmation cf
+                      JOIN platform.organisation_unit u
+                        ON u.tenant_id = cf.tenant_id AND u.id = cf.company_id
+                     WHERE cf.tenant_id = t.id AND u.unit_type = 'COMPANY'
+                       AND cf.account_set_fingerprint IS DISTINCT FROM md5(coalesce((
+                           SELECT string_agg(a.id::text, ',' ORDER BY a.id)
+                             FROM fin.account a
+                            WHERE a.tenant_id = cf.tenant_id AND a.company_id = cf.company_id
+                       ), '')))
+                       AS stale_company_confirmation_count,
                    (SELECT count(*) FROM platform.organisation_unit u
                      WHERE u.tenant_id = t.id AND u.unit_type = 'COMPANY'
                        AND NOT EXISTS (
@@ -492,11 +596,16 @@ def _facts(conn: Any) -> list[TenantFacts]:
                      WHERE l.tenant_id = t.id AND e.id IS NULL)
                        AS journal_line_missing_tenant_entry_count,
                    (SELECT count(*) FROM fin.journal_line l
+                      LEFT JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                     WHERE l.tenant_id = t.id AND a.id IS NULL)
+                       AS journal_line_missing_tenant_account_count,
+                   (SELECT count(*) FROM fin.journal_line l
                       LEFT JOIN fin.journal_entry e ON e.tenant_id = l.tenant_id AND e.id = l.entry_id
                       LEFT JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
                      WHERE l.tenant_id = t.id
-                       AND (e.id IS NULL OR ((e.company_id IS NOT NULL OR a.company_id IS NOT NULL)
-                         AND (a.id IS NULL OR a.company_id IS DISTINCT FROM e.company_id))))
+                       AND (e.id IS NULL OR a.id IS NULL
+                         OR ((e.company_id IS NOT NULL OR a.company_id IS NOT NULL)
+                           AND a.company_id IS DISTINCT FROM e.company_id)))
                        AS journal_line_account_scope_mismatch_count,
                    (SELECT count(*) FROM fin.journal_entry e
                       LEFT JOIN fin.fiscal_period p ON p.tenant_id = e.tenant_id AND p.id = e.period_id
@@ -521,6 +630,14 @@ def _facts(conn: Any) -> list[TenantFacts]:
                    (SELECT count(*) FROM fin.fiscal_period p
                      WHERE p.tenant_id = t.id AND p.company_id IS NOT NULL AND p.status = 'CLOSED')
                        AS company_closed_period_count,
+                   (SELECT count(*) FROM fin.close_run r
+                      LEFT JOIN fin.fiscal_period p ON p.tenant_id = r.tenant_id AND p.id = r.period_id
+                     WHERE r.tenant_id = t.id AND p.id IS NULL)
+                       AS close_run_missing_tenant_period_count,
+                   (SELECT count(*) FROM fin.close_step s
+                      LEFT JOIN fin.close_run r ON r.tenant_id = s.tenant_id AND r.id = s.run_id
+                     WHERE s.tenant_id = t.id AND r.id IS NULL)
+                       AS close_step_missing_tenant_run_count,
                    (SELECT count(*) FROM fin.fiscal_period p
                      WHERE p.tenant_id = t.id AND p.company_id IS NOT NULL AND p.status = 'CLOSED'
                        AND NOT EXISTS (SELECT 1 FROM fin.close_run r
@@ -644,6 +761,19 @@ def _facts(conn: Any) -> list[TenantFacts]:
                      WHERE a.tenant_id = t.id AND d.id IS NULL)
                        AS orphaned_ar_ap_allocation_count,
                    (SELECT count(*) FROM fin.ar_allocation a
+                      LEFT JOIN fin.ar_document s ON s.tenant_id = a.tenant_id AND s.id = a.source_document_id
+                      LEFT JOIN fin.journal_entry e ON e.tenant_id = a.tenant_id AND e.id = a.entry_id
+                     WHERE a.tenant_id = t.id
+                       AND ((a.kind = 'CREDIT_NOTE' AND s.id IS NULL)
+                            OR (a.entry_id IS NOT NULL AND e.id IS NULL)))
+                     + (SELECT count(*) FROM fin.ap_allocation a
+                      LEFT JOIN fin.ap_document s ON s.tenant_id = a.tenant_id AND s.id = a.source_document_id
+                      LEFT JOIN fin.journal_entry e ON e.tenant_id = a.tenant_id AND e.id = a.entry_id
+                     WHERE a.tenant_id = t.id
+                       AND ((a.kind = 'CREDIT_NOTE' AND s.id IS NULL)
+                            OR (a.entry_id IS NOT NULL AND e.id IS NULL)))
+                       AS ar_ap_allocation_missing_source_or_journal_count,
+                   (SELECT count(*) FROM fin.ar_allocation a
                       JOIN fin.ar_document d ON d.tenant_id = a.tenant_id AND d.id = a.document_id
                      WHERE a.tenant_id = t.id AND d.company_id IS NOT NULL)
                      + (SELECT count(*) FROM fin.ap_allocation a
@@ -705,18 +835,27 @@ def _facts(conn: Any) -> list[TenantFacts]:
                      WHERE l.tenant_id = t.id AND d.id IS NULL)
                        AS ar_ap_line_missing_tenant_document_count,
                    (SELECT count(*) FROM fin.ar_line l
+                      LEFT JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                     WHERE l.tenant_id = t.id AND a.id IS NULL)
+                     + (SELECT count(*) FROM fin.ap_line l
+                      LEFT JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                     WHERE l.tenant_id = t.id AND a.id IS NULL)
+                       AS ar_ap_line_missing_tenant_account_count,
+                   (SELECT count(*) FROM fin.ar_line l
                       LEFT JOIN fin.ar_document d ON d.tenant_id = l.tenant_id AND d.id = l.document_id
                       LEFT JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
                      WHERE l.tenant_id = t.id
-                       AND (d.id IS NULL OR ((d.company_id IS NOT NULL OR a.company_id IS NOT NULL)
-                         AND (a.id IS NULL OR a.company_id IS DISTINCT FROM d.company_id))))
+                       AND (d.id IS NULL OR a.id IS NULL
+                         OR ((d.company_id IS NOT NULL OR a.company_id IS NOT NULL)
+                           AND a.company_id IS DISTINCT FROM d.company_id)))
                        AS ar_line_account_scope_mismatch_count,
                    (SELECT count(*) FROM fin.ap_line l
                       LEFT JOIN fin.ap_document d ON d.tenant_id = l.tenant_id AND d.id = l.document_id
                       LEFT JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
                      WHERE l.tenant_id = t.id
-                       AND (d.id IS NULL OR ((d.company_id IS NOT NULL OR a.company_id IS NOT NULL)
-                         AND (a.id IS NULL OR a.company_id IS DISTINCT FROM d.company_id))))
+                       AND (d.id IS NULL OR a.id IS NULL
+                         OR ((d.company_id IS NOT NULL OR a.company_id IS NOT NULL)
+                           AND a.company_id IS DISTINCT FROM d.company_id)))
                        AS ap_line_account_scope_mismatch_count,
                    (SELECT count(*) FROM (
                        SELECT d.id FROM fin.ar_document d
@@ -741,6 +880,12 @@ def _facts(conn: Any) -> list[TenantFacts]:
                    (SELECT count(*) FROM prc.purchase_order po
                      WHERE po.tenant_id = t.id AND po.company_id IS NOT NULL
                        AND po.status IN ('APPROVED', 'CLOSED')) AS company_purchase_order_past_draft_count,
+                   (SELECT count(*) FROM prc.purchase_order po
+                     WHERE po.tenant_id = t.id AND po.company_id IS NOT NULL AND po.status = 'APPROVED')
+                       AS company_purchase_order_approved_count,
+                   (SELECT count(*) FROM prc.purchase_order po
+                     WHERE po.tenant_id = t.id AND po.company_id IS NOT NULL AND po.status = 'CLOSED')
+                       AS company_purchase_order_closed_count,
                    (SELECT count(*) FROM prc.purchase_order po
                      WHERE po.tenant_id = t.id AND po.company_id IS NULL) AS legacy_purchase_order_count,
                    (SELECT count(*) FROM prc.purchase_order_line pol
@@ -792,6 +937,12 @@ def _facts(conn: Any) -> list[TenantFacts]:
                       LEFT JOIN prc.purchase_order_line pol ON pol.tenant_id = m.tenant_id AND pol.id = m.order_line_id
                       LEFT JOIN prc.purchase_order po ON po.tenant_id = pol.tenant_id AND po.id = pol.order_id
                       LEFT JOIN fin.ap_document d ON d.tenant_id = m.tenant_id AND d.id = m.document_id
+                     WHERE m.tenant_id = t.id AND (pol.id IS NULL OR po.id IS NULL OR d.id IS NULL))
+                       AS invoice_match_missing_parent_count,
+                   (SELECT count(*) FROM prc.invoice_match m
+                      LEFT JOIN prc.purchase_order_line pol ON pol.tenant_id = m.tenant_id AND pol.id = m.order_line_id
+                      LEFT JOIN prc.purchase_order po ON po.tenant_id = pol.tenant_id AND po.id = pol.order_id
+                      LEFT JOIN fin.ap_document d ON d.tenant_id = m.tenant_id AND d.id = m.document_id
                      WHERE m.tenant_id = t.id
                        AND (po.id IS NULL OR d.id IS NULL OR po.company_id IS DISTINCT FROM d.company_id))
                        AS invoice_match_scope_mismatch_count,
@@ -800,6 +951,10 @@ def _facts(conn: Any) -> list[TenantFacts]:
                       WHERE r.tenant_id = t.id AND r.company_id IS NOT NULL) AS company_goods_receipt_count,
                    (SELECT count(*) FROM prc.goods_receipt r
                       WHERE r.tenant_id = t.id AND r.company_id IS NULL) AS legacy_goods_receipt_count,
+                   (SELECT count(*) FROM prc.goods_receipt r
+                      LEFT JOIN prc.purchase_order po ON po.tenant_id = r.tenant_id AND po.id = r.order_id
+                     WHERE r.tenant_id = t.id AND po.id IS NULL)
+                       AS goods_receipt_missing_tenant_order_count,
                    (SELECT count(*) FROM prc.goods_receipt r
                       LEFT JOIN prc.purchase_order po ON po.tenant_id = r.tenant_id AND po.id = r.order_id
                      WHERE r.tenant_id = t.id
@@ -811,6 +966,11 @@ def _facts(conn: Any) -> list[TenantFacts]:
                       WHERE rl.tenant_id = t.id AND rl.company_id IS NOT NULL) AS company_receipt_line_count,
                    (SELECT count(*) FROM prc.goods_receipt_line rl
                       WHERE rl.tenant_id = t.id AND rl.company_id IS NULL) AS legacy_receipt_line_count,
+                   (SELECT count(*) FROM prc.goods_receipt_line rl
+                      LEFT JOIN prc.goods_receipt r ON r.tenant_id = rl.tenant_id AND r.id = rl.receipt_id
+                      LEFT JOIN prc.purchase_order po ON po.tenant_id = r.tenant_id AND po.id = r.order_id
+                     WHERE rl.tenant_id = t.id AND (r.id IS NULL OR po.id IS NULL))
+                       AS goods_receipt_line_missing_tenant_parent_count,
                    (SELECT count(*) FROM prc.goods_receipt_line rl
                       LEFT JOIN prc.goods_receipt r ON r.tenant_id = rl.tenant_id AND r.id = rl.receipt_id
                       LEFT JOIN prc.purchase_order po ON po.tenant_id = r.tenant_id AND po.id = r.order_id
@@ -845,9 +1005,19 @@ def _facts(conn: Any) -> list[TenantFacts]:
                    (SELECT count(*) FROM prc.gr_ir_write_off w
                       LEFT JOIN prc.purchase_order_line ol ON ol.tenant_id = w.tenant_id AND ol.id = w.order_line_id
                       LEFT JOIN prc.purchase_order po ON po.tenant_id = ol.tenant_id AND po.id = ol.order_id
+                     WHERE w.tenant_id = t.id AND (ol.id IS NULL OR po.id IS NULL))
+                       AS gr_ir_release_missing_tenant_parent_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off w
+                      LEFT JOIN prc.purchase_order_line ol ON ol.tenant_id = w.tenant_id AND ol.id = w.order_line_id
+                      LEFT JOIN prc.purchase_order po ON po.tenant_id = ol.tenant_id AND po.id = ol.order_id
                      WHERE w.tenant_id = t.id
                        AND (ol.id IS NULL OR po.id IS NULL OR w.company_id IS DISTINCT FROM po.company_id))
                        AS gr_ir_release_scope_mismatch_count,
+                   (SELECT count(*) FROM prc.gr_ir_write_off r
+                      LEFT JOIN prc.gr_ir_write_off target
+                        ON target.tenant_id = r.tenant_id AND target.id = r.restores_id
+                     WHERE r.tenant_id = t.id AND r.kind = 'RESTORE' AND target.id IS NULL)
+                       AS gr_ir_restore_missing_tenant_target_count,
                    (SELECT count(*) FROM prc.gr_ir_write_off r
                       LEFT JOIN prc.gr_ir_write_off target ON target.id = r.restores_id
                      WHERE r.tenant_id = t.id AND r.kind = 'RESTORE'
@@ -861,6 +1031,11 @@ def _facts(conn: Any) -> list[TenantFacts]:
                       WHERE c.tenant_id = t.id AND c.company_id IS NOT NULL) AS company_gr_ir_catch_up_count,
                    (SELECT count(*) FROM prc.gr_ir_catch_up c
                       WHERE c.tenant_id = t.id AND c.company_id IS NULL) AS legacy_gr_ir_catch_up_count,
+                   (SELECT count(*) FROM prc.gr_ir_catch_up c
+                      LEFT JOIN prc.purchase_order_line ol ON ol.tenant_id = c.tenant_id AND ol.id = c.order_line_id
+                      LEFT JOIN prc.purchase_order po ON po.tenant_id = ol.tenant_id AND po.id = ol.order_id
+                     WHERE c.tenant_id = t.id AND (ol.id IS NULL OR po.id IS NULL))
+                       AS gr_ir_catch_up_missing_tenant_parent_count,
                    (SELECT count(*) FROM prc.gr_ir_catch_up c
                       LEFT JOIN prc.purchase_order_line ol ON ol.tenant_id = c.tenant_id AND ol.id = c.order_line_id
                       LEFT JOIN prc.purchase_order po ON po.tenant_id = ol.tenant_id AND po.id = ol.order_id
@@ -882,12 +1057,23 @@ def _facts(conn: Any) -> list[TenantFacts]:
                        AS tenant_gr_ir_control_count,
                    (SELECT count(*) FROM prc.control_account c
                       LEFT JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
-                     WHERE c.tenant_id = t.id AND (a.id IS NULL OR a.company_id IS NOT NULL))
+                     WHERE c.tenant_id = t.id AND a.company_id IS NOT NULL)
                        AS tenant_gr_ir_control_accounts_company_owned,
+                   (SELECT count(*) FROM prc.control_account c
+                      LEFT JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
+                     WHERE c.tenant_id = t.id AND a.id IS NOT NULL AND a.company_id IS NULL)
+                       AS tenant_gr_ir_control_accounts_legacy,
+                   (SELECT count(*) FROM prc.control_account c
+                      LEFT JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
+                     WHERE c.tenant_id = t.id AND a.id IS NULL)
+                       AS tenant_gr_ir_control_missing_tenant_account_count,
                    (SELECT count(*) FROM fin.ar_control c WHERE c.tenant_id = t.id) AS ar_control_row_count,
                    (SELECT count(*) FROM fin.ar_control c
                       JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
                      WHERE c.tenant_id = t.id AND a.company_id IS NOT NULL) AS ar_control_accounts_company_owned,
+                   (SELECT count(*) FROM fin.ar_control c
+                      JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
+                     WHERE c.tenant_id = t.id AND a.company_id IS NULL) AS ar_control_accounts_legacy,
                    (SELECT count(*) FROM fin.ar_control c
                       LEFT JOIN fin.account a ON a.tenant_id = c.tenant_id AND a.id = c.account_id
                      WHERE c.tenant_id = t.id AND a.id IS NULL)
@@ -913,6 +1099,15 @@ def _facts(conn: Any) -> list[TenantFacts]:
                      WHERE p.tenant_id = t.id AND p.company_id IS NOT NULL
                        AND u.unit_type IS DISTINCT FROM 'COMPANY')
                        AS company_approval_policy_company_type_mismatch_count,
+                   (SELECT count(*) FROM platform.approval_policy p
+                      LEFT JOIN platform.permission perm ON perm.code = p.approver_permission
+                     WHERE p.tenant_id = t.id
+                       AND (perm.code IS NULL OR perm.human_only IS DISTINCT FROM true))
+                       AS approval_policy_invalid_permission_count,
+                   (SELECT count(*) FROM platform.approval_policy p
+                     WHERE p.tenant_id = t.id AND p.company_id IS NOT NULL
+                       AND p.action_kind = 'PURCHASE_ORDER')
+                       AS company_approval_policy_blocked_purchase_order_count,
                    (SELECT count(*) FROM platform.approval_request r WHERE r.tenant_id = t.id)
                        AS approval_request_count,
                    (SELECT count(*) FROM platform.approval_request r
@@ -925,6 +1120,71 @@ def _facts(conn: Any) -> list[TenantFacts]:
                      WHERE r.tenant_id = t.id AND r.company_id IS NOT NULL
                        AND u.unit_type IS DISTINCT FROM 'COMPANY')
                        AS approval_request_non_company_owner_count,
+                   (SELECT count(*) FROM platform.approval_request r
+                      LEFT JOIN platform.app_user requester ON requester.id = r.requested_by
+                     WHERE r.tenant_id = t.id
+                       AND (requester.id IS NULL OR requester.tenant_id IS DISTINCT FROM r.tenant_id))
+                       AS approval_request_requester_tenant_mismatch_count,
+                   (SELECT count(*) FROM platform.approval_request r
+                      LEFT JOIN platform.app_user decider ON decider.id = r.decided_by
+                     WHERE r.tenant_id = t.id AND r.status IN ('APPROVED', 'REJECTED')
+                       AND (decider.id IS NULL OR decider.tenant_id IS DISTINCT FROM r.tenant_id
+                            OR decider.actor_type IS DISTINCT FROM 'HUMAN'))
+                       AS approval_request_decider_human_tenant_mismatch_count,
+                   (SELECT count(*) FROM platform.approval_request r
+                     WHERE r.tenant_id = t.id AND r.status IN ('APPROVED', 'REJECTED')
+                       AND r.decided_by = r.requested_by
+                       AND coalesce((
+                           SELECT p.requires_second_human FROM platform.approval_policy p
+                            WHERE p.tenant_id = r.tenant_id
+                              AND p.company_id IS NOT DISTINCT FROM r.company_id
+                              AND p.action_kind = r.action_kind AND p.currency = r.currency
+                              AND p.is_active
+                              AND p.effective_from <= (r.requested_at AT TIME ZONE 'UTC')::date
+                            ORDER BY p.effective_from DESC
+                            LIMIT 1
+                       ), true))
+                       AS approval_request_self_decision_with_second_human_required_count,
+                   (SELECT count(*) FROM platform.approval_request r
+                     WHERE r.tenant_id = t.id AND (
+                           ((r.status = 'REQUESTED') IS DISTINCT FROM
+                            (r.decided_by IS NULL AND r.decided_at IS NULL))
+                        OR (r.status = 'REJECTED' AND
+                            (r.decision_reason IS NULL OR length(btrim(r.decision_reason)) = 0))))
+                       AS approval_request_invalid_decision_evidence_count,
+                   (SELECT count(*) FROM platform.approval_request r
+                     WHERE r.tenant_id = t.id AND r.status = 'CANCELLED'
+                       AND r.decided_by IS DISTINCT FROM r.requested_by)
+                       AS approval_request_cancelled_by_non_requester_count,
+                   (SELECT count(*) FROM platform.approval_request r
+                      LEFT JOIN fin.ap_document ad
+                        ON r.subject_table = 'fin.ap_document' AND ad.tenant_id = r.tenant_id AND ad.id = r.subject_id
+                      LEFT JOIN fin.journal_entry je
+                        ON r.subject_table = 'fin.journal_entry' AND je.tenant_id = r.tenant_id AND je.id = r.subject_id
+                      LEFT JOIN fin.fiscal_period fp
+                        ON r.subject_table = 'fin.fiscal_period' AND fp.tenant_id = r.tenant_id AND fp.id = r.subject_id
+                      LEFT JOIN prc.purchase_order po
+                        ON r.subject_table = 'prc.purchase_order' AND po.tenant_id = r.tenant_id AND po.id = r.subject_id
+                     WHERE r.tenant_id = t.id AND (
+                           (r.subject_table = 'fin.ap_document' AND ad.id IS NULL)
+                        OR (r.subject_table = 'fin.journal_entry' AND je.id IS NULL)
+                        OR (r.subject_table = 'fin.fiscal_period' AND fp.id IS NULL)
+                        OR (r.subject_table = 'prc.purchase_order' AND po.id IS NULL)))
+                       AS approval_request_missing_tenant_subject_count,
+                   (SELECT count(*) FROM platform.approval_request r
+                     WHERE r.tenant_id = t.id
+                       AND (r.subject_table IS NULL OR r.subject_table NOT IN
+                            ('fin.ap_document', 'fin.journal_entry', 'fin.fiscal_period', 'prc.purchase_order')))
+                       AS approval_request_unrecognized_subject_count,
+                   (SELECT count(*) FROM platform.approval_request r
+                     WHERE r.tenant_id = t.id AND (
+                           (r.action_kind IN ('AP_PAYMENT', 'AP_BILL_POST') AND r.subject_table IS DISTINCT FROM 'fin.ap_document')
+                        OR (r.action_kind = 'JOURNAL_POST' AND r.subject_table IS DISTINCT FROM 'fin.journal_entry')
+                        OR (r.action_kind = 'PERIOD_CLOSE' AND r.subject_table IS DISTINCT FROM 'fin.fiscal_period')
+                        OR (r.action_kind = 'PURCHASE_ORDER' AND r.subject_table IS DISTINCT FROM 'prc.purchase_order')
+                        OR r.action_kind IS NULL
+                        OR r.action_kind NOT IN ('AP_PAYMENT', 'AP_BILL_POST', 'JOURNAL_POST', 'PERIOD_CLOSE', 'PURCHASE_ORDER')))
+                       AS approval_request_action_subject_mismatch_count,
                    (SELECT count(*) FROM platform.approval_request r
                       LEFT JOIN fin.ap_document ad
                         ON r.subject_table = 'fin.ap_document' AND ad.tenant_id = r.tenant_id AND ad.id = r.subject_id
@@ -959,6 +1219,17 @@ def _facts(conn: Any) -> list[TenantFacts]:
                             WHERE c.tenant_id = m.tenant_id AND c.company_id = m.company_id
                               AND c.version = m.version))
                        AS company_matching_policy_not_currently_confirmed_count,
+                   (SELECT count(*) FROM prc.company_matching_confirmation c
+                      LEFT JOIN prc.company_matching m
+                        ON m.tenant_id = c.tenant_id AND m.company_id = c.company_id AND m.version = c.version
+                     WHERE c.tenant_id = t.id AND m.company_id IS NULL)
+                       AS company_matching_stale_confirmation_count,
+                   (SELECT count(*) FROM prc.company_matching_confirmation c
+                      LEFT JOIN platform.app_user u ON u.id = c.confirmed_by
+                     WHERE c.tenant_id = t.id
+                       AND (u.id IS NULL OR u.tenant_id IS DISTINCT FROM c.tenant_id
+                            OR u.actor_type IS DISTINCT FROM 'HUMAN'))
+                       AS company_matching_invalid_confirmation_actor_count,
                    (SELECT count(*) FROM prc.company_matching m
                       LEFT JOIN platform.organisation_unit u
                         ON u.tenant_id = m.tenant_id AND u.id = m.company_id
@@ -1026,7 +1297,7 @@ def build_report(rows: list[TenantFacts]) -> dict[str, Any]:
     return {
         "report": "E48 legacy company ownership preflight",
         "generated_at": datetime.datetime.now(datetime.UTC).isoformat(),
-        "schema_requirement": "numeric Alembic revision 0044 or later (company_period_close)",
+        "schema_requirement": "numeric Alembic revision 0045 or later with enabled company PO approval block trigger",
         "read_only": True,
         "tenant_count": len(rows),
         "tenants": [_row_report(row) for row in rows],

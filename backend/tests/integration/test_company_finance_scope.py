@@ -438,6 +438,7 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     # Deliberately corrupted scoped and legacy draft lines remain visible to preflight.
     assert tenant_facts.company_configuration_non_company_target_count == 0
     assert tenant_facts.company_confirmation_scope_mismatch_count == 0
+    assert tenant_facts.company_confirmation_invalid_actor_count == 0
     assert tenant_facts.companies_missing_current_hierarchy_version_count == 0
     assert tenant_facts.companies_with_current_parent_scope_mismatch_count == 0
     assert tenant_facts.company_fiscal_period_non_company_owner_count == 0
@@ -458,6 +459,7 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
         tenant_facts.scoped_ap_document_count + tenant_facts.legacy_ap_document_count
     )
     assert tenant_facts.ar_ap_line_missing_tenant_document_count == 0
+    assert tenant_facts.ar_ap_line_missing_tenant_account_count == 0
     assert tenant_facts.ar_line_account_scope_mismatch_count == 2
     assert tenant_facts.ap_line_account_scope_mismatch_count == 0
     assert tenant_facts.ar_ap_document_non_company_owner_count == 0
@@ -465,10 +467,12 @@ def test_scoped_ar_ap_use_company_currency_controls_accounts_and_journals(compan
     assert tenant_facts.ar_ap_document_journal_scope_mismatch_count == 0
     assert tenant_facts.ar_ap_document_account_scope_mismatch_count == 0
     assert tenant_facts.ar_control_missing_tenant_account_count == 0
+    assert tenant_facts.ar_control_accounts_legacy == 0
     assert tenant_facts.ar_ap_allocation_count == 1
     assert tenant_facts.company_ar_ap_allocation_count == 1
     assert tenant_facts.legacy_ar_ap_allocation_count == 0
     assert tenant_facts.orphaned_ar_ap_allocation_count == 0
+    assert tenant_facts.ar_ap_allocation_missing_source_or_journal_count == 0
     assert tenant_facts.ar_ap_allocation_count == (
         tenant_facts.company_ar_ap_allocation_count
         + tenant_facts.legacy_ar_ap_allocation_count
@@ -573,6 +577,9 @@ def test_company_account_assignment_racing_confirmation_fails_closed(company_boo
     else:
         assert confirmation_state == "UNCONFIRMED"
         assert valid_confirmation is None
+    with admin_session() as session:
+        tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
+    assert tenant_facts.stale_company_confirmation_count > 0
 
 
 def test_scoped_manual_journal_requires_current_company_confirmation(company_books) -> None:  # type: ignore[no-untyped-def]
@@ -715,6 +722,7 @@ def test_scoped_manual_journal_requires_current_company_confirmation(company_boo
         tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
     assert tenant_facts.journal_line_account_scope_mismatch_count == 2
     assert tenant_facts.journal_line_missing_tenant_entry_count == 0
+    assert tenant_facts.journal_line_missing_tenant_account_count == 0
     assert tenant_facts.journal_period_scope_mismatch_count == 0
     assert tenant_facts.journal_entry_missing_tenant_period_count == 0
     assert tenant_facts.journal_entry_non_company_owner_count == 0
@@ -975,6 +983,8 @@ def test_company_period_close_uses_exact_scope_and_company_approval(company_book
     with admin_session() as session:
         tenant_facts = next(fact for fact in _facts(session.connection()) if fact.tenant_id == tenant)
     assert tenant_facts.company_closed_period_count == 1
+    assert tenant_facts.close_run_missing_tenant_period_count == 0
+    assert tenant_facts.close_step_missing_tenant_run_count == 0
     assert tenant_facts.company_closed_periods_missing_close_run_count == 0
     assert tenant_facts.company_closed_periods_with_incomplete_close_steps_count == 0
     assert tenant_facts.company_closed_periods_missing_approved_close_request_count == 0
@@ -1329,12 +1339,22 @@ def test_company_approval_lookup_is_exact_and_company_requests_match_subject(com
         tenant_facts.company_approval_request_count + tenant_facts.legacy_approval_request_count
     )
     assert tenant_facts.approval_request_non_company_owner_count == 0
+    assert tenant_facts.approval_request_requester_tenant_mismatch_count == 0
+    assert tenant_facts.approval_request_decider_human_tenant_mismatch_count == 0
+    assert tenant_facts.approval_request_self_decision_with_second_human_required_count == 0
+    assert tenant_facts.approval_request_invalid_decision_evidence_count == 0
+    assert tenant_facts.approval_request_cancelled_by_non_requester_count == 0
+    assert tenant_facts.approval_request_missing_tenant_subject_count == 0
+    assert tenant_facts.approval_request_unrecognized_subject_count == 0
+    assert tenant_facts.approval_request_action_subject_mismatch_count == 0
     assert tenant_facts.approval_request_scope_mismatch_count == 0
     assert tenant_facts.company_approval_policy_count == 2
     assert tenant_facts.approval_policy_count == (
         tenant_facts.company_approval_policy_count + tenant_facts.legacy_approval_policy_count
     )
     assert tenant_facts.company_approval_policy_company_type_mismatch_count == 0
+    assert tenant_facts.approval_policy_invalid_permission_count == 0
+    assert tenant_facts.company_approval_policy_blocked_purchase_order_count == 0
 
 
 def test_company_matching_setting_never_falls_back_to_tenant_policy(company_books) -> None:  # type: ignore[no-untyped-def]
@@ -1406,6 +1426,8 @@ def test_company_matching_setting_never_falls_back_to_tenant_policy(company_book
     assert tenant_facts.company_matching_confirmation_count == 2
     assert tenant_facts.companies_missing_company_matching_policy == 0
     assert tenant_facts.company_matching_policy_not_currently_confirmed_count == 1
+    assert tenant_facts.company_matching_stale_confirmation_count == 1
+    assert tenant_facts.company_matching_invalid_confirmation_actor_count == 0
     assert tenant_facts.company_matching_non_company_owner_count == 0
 
 
@@ -1492,6 +1514,8 @@ def test_company_purchase_order_approval_and_receipt_remain_blocked_until_consum
     assert tenant_facts.purchase_order_count == 2
     assert tenant_facts.company_purchase_order_count == 1
     assert tenant_facts.company_purchase_order_past_draft_count == 0
+    assert tenant_facts.company_purchase_order_approved_count == 0
+    assert tenant_facts.company_purchase_order_closed_count == 0
     assert tenant_facts.legacy_purchase_order_count == 1
     assert tenant_facts.purchase_order_count == (
         tenant_facts.company_purchase_order_count + tenant_facts.legacy_purchase_order_count
@@ -1828,6 +1852,7 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
     assert tenant_facts.goods_receipt_count == (
         tenant_facts.company_goods_receipt_count + tenant_facts.legacy_goods_receipt_count
     )
+    assert tenant_facts.goods_receipt_missing_tenant_order_count == 0
     assert tenant_facts.receipt_scope_mismatch_count == 0
     assert tenant_facts.procurement_non_company_owner_count == 0
     assert tenant_facts.goods_receipt_line_count == 1
@@ -1836,12 +1861,18 @@ def test_legacy_receipts_remain_unscoped_after_company_scope_columns(company_boo
     assert tenant_facts.goods_receipt_line_count == (
         tenant_facts.company_receipt_line_count + tenant_facts.legacy_receipt_line_count
     )
+    assert tenant_facts.goods_receipt_line_missing_tenant_parent_count == 0
     assert tenant_facts.receipt_line_scope_mismatch_count == 0
+    assert tenant_facts.gr_ir_release_missing_tenant_parent_count == 0
     assert tenant_facts.gr_ir_release_scope_mismatch_count == 0
+    assert tenant_facts.gr_ir_catch_up_missing_tenant_parent_count == 0
     assert tenant_facts.gr_ir_catch_up_scope_mismatch_count == 0
+    assert tenant_facts.gr_ir_restore_missing_tenant_target_count == 0
     assert tenant_facts.gr_ir_restore_parent_mismatch_count == 0
     assert tenant_facts.company_gr_ir_control_scope_mismatch_count == 0
     assert tenant_facts.company_gr_ir_control_company_type_mismatch_count == 0
+    assert tenant_facts.tenant_gr_ir_control_missing_tenant_account_count == 0
+    assert tenant_facts.tenant_gr_ir_control_accounts_legacy == 0
 
     with pytest.raises(DBAPIError) as mismatched_receipt_scope:
         with tenant_session(tenant, actor) as session:
