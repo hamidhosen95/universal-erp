@@ -1537,6 +1537,8 @@ CLOSE_STEPS = (
     # that reconciles what the business owes and not what it is owed has a blind side; the mirror — what
     # it *owes* — was missing for nine epics. One helper now answers for both sides.
     "AP_RECONCILED",
+    # E47: company/item carrying value must match the mapped inventory asset balance before lock.
+    "INVENTORY_VALUATION_RECONCILED",
     # E17: the result. A lock that says nothing about an untransferred result hides the fact that the
     # period closed with profit sitting outside retained earnings (defect D-84). Reported, not blocked:
     # an untransferred result is a legitimate state, and the door now stays open after the lock.
@@ -1549,6 +1551,60 @@ SUBLEDGER_STEPS: dict[str, tuple[str, str, str]] = {
     "AR_RECONCILED": ("CUSTOMER", "customer", "receivables"),
     "AP_RECONCILED": ("SUPPLIER", "payable", "payables"),
 }
+
+
+def inventory_valuation_step(
+    session: Session,
+    tenant_id: uuid.UUID,
+    ends_on: datetime.date,
+    *,
+    company_id: uuid.UUID | None,
+) -> tuple[str, str, str]:
+    """Reconcile a company valuation scope for the period, or explicitly skip legacy periods."""
+    if company_id is None:
+        return (
+            "INVENTORY_VALUATION_RECONCILED",
+            STEP_SKIPPED,
+            "legacy tenant period has no company-specific inventory valuation scope",
+        )
+    policies = session.execute(
+        text(
+            "SELECT count(*) FROM inv.valuation_policy " "WHERE tenant_id = :tenant AND company_id = :company"
+        ),
+        {"tenant": tenant_id, "company": company_id},
+    ).scalar_one()
+    if not policies:
+        return (
+            "INVENTORY_VALUATION_RECONCILED",
+            STEP_SKIPPED,
+            "no company/item inventory valuation policies are configured",
+        )
+    drift = (
+        session.execute(
+            text(
+                "SELECT inventory_account_id, currency, subledger_value, gl_value, drift "
+                "FROM inv.verify_valuation_gl(:tenant, :through) "
+                "WHERE company_id = :company ORDER BY inventory_account_id"
+            ),
+            {"tenant": tenant_id, "through": ends_on, "company": company_id},
+        )
+        .mappings()
+        .all()
+    )
+    if drift:
+        details = "; ".join(
+            f"account {row['inventory_account_id']}: subledger {row['subledger_value']} "
+            f"{row['currency']}, GL {row['gl_value']}, drift {row['drift']}"
+            for row in drift[:5]
+        )
+        if len(drift) > 5:
+            details += f"; and {len(drift) - 5} more account(s)"
+        return "INVENTORY_VALUATION_RECONCILED", STEP_FAILED, details[:500]
+    return (
+        "INVENTORY_VALUATION_RECONCILED",
+        STEP_PASSED,
+        "company/item valuation subledger agrees with mapped GL inventory accounts",
+    )
 
 
 def subledger_step(
@@ -1937,6 +1993,9 @@ def run_close(
         results.append(
             subledger_step("AP_RECONCILED", session, tenant_id, period.ends_on, company_id=period.company_id)
         )
+        results.append(
+            inventory_valuation_step(session, tenant_id, period.ends_on, company_id=period.company_id)
+        )
 
         # E17: has the period's result reached retained earnings? `movements` is the whole period,
         # closing entries included, so the residue is nil exactly when a closing entry has cleared the
@@ -2015,7 +2074,15 @@ def run_close(
                 "steps": {code: passed for code, passed, _ in results},
             },
         )
-        session.flush()
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            if "FIN-VALUATION-DRIFT" in str(getattr(exc, "orig", exc)):
+                raise AppError(
+                    ErrorCode.FIN_CLOSE_BLOCKED,
+                    "inventory valuation does not reconcile to the mapped GL inventory accounts",
+                ) from exc
+            raise
         # Epic E19 / D-87: `checked_at` carries `now()`, which is the *transaction's* start time — every step
         # of a run therefore has the same value, and `ORDER BY checked_at` sorted a constant. The order a run
         # reports is not decoration: `PERIOD_OPEN` comes first and `RESULT_TRANSFERRED` last, and the code

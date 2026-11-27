@@ -546,14 +546,20 @@ def test_the_month_closes_with_the_accrual_open_and_the_period_locks(month) -> N
         # E23 / D-90: payables, reconciled at the period end like every other step. This tenant borrows
         # nothing from a customer and owes a supplier, so this is the side that carries the balance.
         "AP_RECONCILED",
+        "INVENTORY_VALUATION_RECONCILED",
         # E17: the result is still in the profit-and-loss accounts when the month locks, and the
         # checklist says so instead of leaving it to be discovered years later (defect D-84).
         "RESULT_TRANSFERRED",
     ]
-    # Every step passed except the two that had nothing to check, and the close still closed: a
-    # skipped step is not a failure (ADR-0019), it is a statement about what this tenant is.
+    # The skipped subledgers, empty valuation scope, and open result are not failures: each says why
+    # there was nothing to reconcile or why the result remains transferable after the lock.
     passed = {step.code for step in run.steps if step.status == "PASSED"}
-    assert passed == set(reporting.CLOSE_STEPS) - {"AR_RECONCILED", "RESULT_TRANSFERRED"}, steps
+    assert passed == set(reporting.CLOSE_STEPS) - {
+        "AR_RECONCILED",
+        "INVENTORY_VALUATION_RECONCILED",
+        "RESULT_TRANSFERRED",
+    }, steps
+    assert steps["INVENTORY_VALUATION_RECONCILED"].status == "SKIPPED"
     assert steps["RESULT_TRANSFERRED"].status == "SKIPPED"
     assert "still unclosed" in (steps["RESULT_TRANSFERRED"].detail or "")
     assert "difference 0" in (steps["GRIR_RECONCILED"].detail or "")

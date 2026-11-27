@@ -54,6 +54,7 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("FIN-PERIOD-MISMATCH", ErrorCode.FIN_PERIOD_MISMATCH),
     ("FIN-PERIOD-COMPANY-INVALID", ErrorCode.ORG_PARENT_INVALID),
     ("FIN-CLOSE-COMPANY-SCOPE", ErrorCode.FIN_CLOSE_BLOCKED),
+    ("FIN-VALUATION-DRIFT", ErrorCode.FIN_CLOSE_BLOCKED),
     ("FIN-RD-PROJECT-UNKNOWN", ErrorCode.FIN_RD_PROJECT_UNKNOWN),
     ("FIN-RD-PROJECT-CLOSED", ErrorCode.FIN_RD_PROJECT_CLOSED),
     ("FIN-CURRENCY-MISMATCH", ErrorCode.FIN_CURRENCY_MISMATCH),
@@ -236,7 +237,10 @@ def close_period(
             correlation_id=correlation_id,
             detail={"code": period.code},
         )
-        session.flush()
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
         session.refresh(period)
         session.expunge(period)
         return period

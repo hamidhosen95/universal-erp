@@ -339,13 +339,13 @@ def test_a_draft_outside_the_month_does_not_block(books) -> None:  # type: ignor
     assert run.status == "CLOSED"
 
 
-def test_the_checklist_is_eight_steps_and_says_so(books) -> None:  # type: ignore[no-untyped-def]
+def test_the_checklist_is_nine_steps_and_says_so(books) -> None:  # type: ignore[no-untyped-def]
     """The order is a promise the run asserts against its own declaration; this pins the list itself."""
     _bill(books)
     run = reporting.run_close(books["tenant"], _period(books, "2026-11").id, actor=books["actor"])
 
     assert [step.code for step in run.steps] == list(reporting.CLOSE_STEPS)
-    assert len(reporting.CLOSE_STEPS) == 8
+    assert len(reporting.CLOSE_STEPS) == 9
     assert reporting.CLOSE_STEPS.index("AP_RECONCILED") == reporting.CLOSE_STEPS.index("AR_RECONCILED") + 1
 
 

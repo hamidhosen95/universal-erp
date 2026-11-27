@@ -1,12 +1,13 @@
-"""Inventory master-data and quantity-movement services (epic E46).
+"""Inventory master-data, quantity movement, and valuation services (epics E46/E47).
 
-PostgreSQL guards in ``134_inventory_ledger.sql`` remain the authority for tenant, actor, scope,
-period, immutability and on-hand invariants. This module adds usable responses, request idempotency,
-validation messages and audit events around those guards.
+PostgreSQL guards in ``134_inventory_ledger.sql`` and ``135_inventory_valuation.sql`` remain the
+authority for tenant, actor, scope, period, immutability, on-hand, valuation, and GL invariants.
+This module adds usable responses, request idempotency, validation messages, and audit events.
 """
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import uuid
@@ -34,6 +35,11 @@ from app.inventory.schemas import (
     MovementPost,
     MovementRead,
     MovementSummaryRead,
+    InventoryValuationDriftRead,
+    InventoryValuationEventRead,
+    InventoryValuationPolicyCreate,
+    InventoryValuationPolicyRead,
+    InventoryValuationPositionRead,
     StockBalanceRead,
     StockItemCreate,
     StockItemRead,
@@ -53,6 +59,7 @@ _DB_MARKERS: tuple[tuple[str, ErrorCode], ...] = (
     ("INV-MOVEMENT-INVALID", ErrorCode.INV_INVALID),
     ("INV-TRANSFER-INVALID", ErrorCode.INV_INVALID),
     ("INV-MOVEMENT-EMPTY", ErrorCode.INV_INVALID),
+    ("INV-VALUATION-", ErrorCode.INV_INVALID),
 )
 
 
@@ -66,6 +73,8 @@ def _translate(exc: DBAPIError) -> AppError:
         or "warehouse_legacy_code_uniq" in message
     ):
         return AppError(ErrorCode.INV_CODE_TAKEN, "the SKU or warehouse code is already in use in this scope")
+    if "valuation_policy_scope_uniq" in message:
+        return AppError(ErrorCode.CONFLICT, "a valuation policy already exists for this company and item")
     for marker, code in _DB_MARKERS:
         if marker in message:
             detail = message.split("CONTEXT:")[0].strip()[:400]
@@ -210,26 +219,205 @@ def list_warehouses(
     return [WarehouseRead(**row) for row in rows]
 
 
+def create_valuation_policy(
+    tenant_id: uuid.UUID,
+    cmd: InventoryValuationPolicyCreate,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> InventoryValuationPolicyRead:
+    try:
+        with tenant_session(tenant_id, actor) as session:
+            row = (
+                session.execute(
+                    text(
+                        "INSERT INTO inv.valuation_policy "
+                        "(id, tenant_id, company_id, item_id, method, inventory_account_id, "
+                        "receipt_offset_account_id, issue_account_id, adjustment_gain_account_id, "
+                        "adjustment_loss_account_id, created_by) "
+                        "VALUES (:id, :tenant, :company, :item, :method, :asset, :receipt, :issue, :gain, :loss, :actor) "
+                        "RETURNING id, company_id, item_id, method, inventory_account_id, "
+                        "receipt_offset_account_id, issue_account_id, adjustment_gain_account_id, "
+                        "adjustment_loss_account_id, created_at, created_by"
+                    ),
+                    {
+                        "id": uuid7(),
+                        "tenant": tenant_id,
+                        "company": cmd.company_id,
+                        "item": cmd.item_id,
+                        "method": cmd.method,
+                        "asset": cmd.inventory_account_id,
+                        "receipt": cmd.receipt_offset_account_id,
+                        "issue": cmd.issue_account_id,
+                        "gain": cmd.adjustment_gain_account_id,
+                        "loss": cmd.adjustment_loss_account_id,
+                        "actor": actor.user_id,
+                    },
+                )
+                .mappings()
+                .one()
+            )
+            audit.record(
+                session,
+                tenant_id=tenant_id,
+                principal=actor,
+                action="inventory.valuation.policy.create",
+                entity_type="inv.valuation_policy",
+                entity_id=row["id"],
+                correlation_id=correlation_id,
+                detail={
+                    "company_id": str(row["company_id"]),
+                    "item_id": str(row["item_id"]),
+                    "method": row["method"],
+                },
+            )
+            return InventoryValuationPolicyRead(**row)
+    except DBAPIError as exc:
+        raise _translate(exc) from exc
+
+
+def list_valuation_policies(
+    tenant_id: uuid.UUID,
+    *,
+    company_id: uuid.UUID | None = None,
+    item_id: uuid.UUID | None = None,
+    limit: int = 200,
+) -> list[InventoryValuationPolicyRead]:
+    with tenant_session(tenant_id) as session:
+        rows = (
+            session.execute(
+                text(
+                    "SELECT id, company_id, item_id, method, inventory_account_id, "
+                    "receipt_offset_account_id, issue_account_id, adjustment_gain_account_id, "
+                    "adjustment_loss_account_id, created_at, created_by "
+                    "FROM inv.valuation_policy "
+                    "WHERE (CAST(:company AS uuid) IS NULL OR company_id = :company) "
+                    "AND (CAST(:item AS uuid) IS NULL OR item_id = :item) "
+                    "ORDER BY company_id, item_id LIMIT :limit"
+                ),
+                {"company": company_id, "item": item_id, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+    return [InventoryValuationPolicyRead(**row) for row in rows]
+
+
+def list_valuation_positions(
+    tenant_id: uuid.UUID,
+    *,
+    company_id: uuid.UUID | None = None,
+    item_id: uuid.UUID | None = None,
+    limit: int = 500,
+) -> list[InventoryValuationPositionRead]:
+    with tenant_session(tenant_id) as session:
+        rows = (
+            session.execute(
+                text(
+                    "SELECT p.company_id, p.item_id, p.method, "
+                    "coalesce(max(e.currency), cfg.functional_currency) AS currency, "
+                    "coalesce(sum(e.quantity_delta), 0)::numeric(20,4) AS quantity_on_hand, "
+                    "coalesce(sum(e.value_delta), 0)::numeric(20,4) AS inventory_value "
+                    "FROM inv.valuation_policy p "
+                    "LEFT JOIN inv.valuation_event e ON e.tenant_id = p.tenant_id "
+                    "AND e.company_id = p.company_id AND e.item_id = p.item_id "
+                    "LEFT JOIN LATERAL (SELECT c.functional_currency "
+                    "FROM platform.company_configuration c WHERE c.tenant_id=p.tenant_id "
+                    "AND c.company_id=p.company_id AND c.recorded_to IS NULL "
+                    "AND c.effective_from <= current_date "
+                    "AND (c.effective_to IS NULL OR current_date < c.effective_to) "
+                    "ORDER BY c.effective_from DESC LIMIT 1) cfg ON true "
+                    "WHERE (CAST(:company AS uuid) IS NULL OR p.company_id = :company) "
+                    "AND (CAST(:item AS uuid) IS NULL OR p.item_id = :item) "
+                    "GROUP BY p.company_id, p.item_id, p.method, cfg.functional_currency "
+                    "ORDER BY p.company_id, p.item_id LIMIT :limit"
+                ),
+                {"company": company_id, "item": item_id, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+    return [InventoryValuationPositionRead(**row) for row in rows]
+
+
+def verify_valuation_gl(
+    tenant_id: uuid.UUID, *, through: datetime.date | None = None
+) -> list[InventoryValuationDriftRead]:
+    with tenant_session(tenant_id) as session:
+        rows = (
+            session.execute(
+                text(
+                    "SELECT company_id, inventory_account_id, currency, subledger_value, gl_value, drift "
+                    "FROM inv.verify_valuation_gl(:tenant, coalesce(:through, current_date)) "
+                    "ORDER BY company_id, inventory_account_id"
+                ),
+                {"tenant": tenant_id, "through": through},
+            )
+            .mappings()
+            .all()
+        )
+    return [InventoryValuationDriftRead(**row) for row in rows]
+
+
+def list_valuation_events(
+    tenant_id: uuid.UUID,
+    *,
+    company_id: uuid.UUID | None = None,
+    item_id: uuid.UUID | None = None,
+    limit: int = 200,
+) -> list[InventoryValuationEventRead]:
+    with tenant_session(tenant_id) as session:
+        rows = (
+            session.execute(
+                text(
+                    "SELECT id, company_id, item_id, source_line_id, movement_type, method, effective_on, "
+                    "currency, quantity_delta, value_delta, unit_cost, journal_entry_id "
+                    "FROM inv.valuation_event "
+                    "WHERE (CAST(:company AS uuid) IS NULL OR company_id = :company) "
+                    "AND (CAST(:item AS uuid) IS NULL OR item_id = :item) "
+                    "ORDER BY effective_on DESC, created_at DESC, id DESC LIMIT :limit"
+                ),
+                {"company": company_id, "item": item_id, "limit": limit},
+            )
+            .mappings()
+            .all()
+        )
+    return [InventoryValuationEventRead(**row) for row in rows]
+
+
 def _fingerprint(
     movement_type: str,
     cmd: MovementPost,
     signed_quantities: list[Decimal],
 ) -> str:
+    fingerprint_lines: list[dict[str, object]] = []
+    for line, quantity in zip(cmd.lines, signed_quantities, strict=True):
+        fingerprint_line: dict[str, object] = {
+            "item_id": str(line.item_id),
+            "warehouse_id": str(line.warehouse_id),
+            "quantity_delta": format(quantity, "f"),
+        }
+        # Preserve E46's exact fingerprint for requests without valuation inputs so retries of
+        # already-stored quantity-only movements remain idempotent after the E47 rollout.
+        if line.unit_cost is not None:
+            fingerprint_line["unit_cost"] = format(line.unit_cost, "f")
+        if line.specific_allocations:
+            fingerprint_line["specific_allocations"] = sorted(
+                (
+                    {"layer_id": str(pick.layer_id), "quantity": format(pick.quantity, "f")}
+                    for pick in line.specific_allocations
+                ),
+                key=lambda pick: pick["layer_id"],
+            )
+        fingerprint_lines.append(fingerprint_line)
     payload = {
         "movement_type": movement_type,
         "company_id": str(cmd.company_id) if cmd.company_id else None,
         "movement_on": cmd.movement_on.isoformat(),
         "reason": cmd.reason.strip() if cmd.reason else None,
         "lines": sorted(
-            (
-                {
-                    "item_id": str(line.item_id),
-                    "warehouse_id": str(line.warehouse_id),
-                    "quantity_delta": format(quantity, "f"),
-                }
-                for line, quantity in zip(cmd.lines, signed_quantities, strict=True)
-            ),
-            key=lambda line: (line["item_id"], line["warehouse_id"]),
+            fingerprint_lines,
+            key=lambda line: (str(line["item_id"]), str(line["warehouse_id"])),
         ),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -409,8 +597,10 @@ def post_movement(
                 session.execute(
                     text(
                         "INSERT INTO inv.stock_movement_line "
-                        "(id, tenant_id, company_id, movement_id, line_no, item_id, warehouse_id, quantity_delta) "
-                        "VALUES (:id, :tenant, :company, :movement, :line_no, :item, :warehouse, :quantity)"
+                        "(id, tenant_id, company_id, movement_id, line_no, item_id, warehouse_id, quantity_delta, "
+                        "unit_cost, specific_allocations) "
+                        "VALUES (:id, :tenant, :company, :movement, :line_no, :item, :warehouse, :quantity, "
+                        ":unit_cost, CAST(:specific_allocations AS jsonb))"
                     ),
                     {
                         "id": uuid7(),
@@ -421,6 +611,15 @@ def post_movement(
                         "item": line.item_id,
                         "warehouse": line.warehouse_id,
                         "quantity": quantity_delta,
+                        "unit_cost": line.unit_cost,
+                        "specific_allocations": json.dumps(
+                            [
+                                {"layer_id": str(pick.layer_id), "quantity": format(pick.quantity, "f")}
+                                for pick in line.specific_allocations
+                            ]
+                        )
+                        if line.specific_allocations
+                        else None,
                     },
                 )
             result = _movement_read(session, tenant_id, movement_id)
@@ -506,6 +705,8 @@ def post_adjustment(
             item_id=line.item_id,
             warehouse_id=line.warehouse_id,
             quantity=line.quantity,
+            unit_cost=line.unit_cost,
+            specific_allocations=line.specific_allocations,
         )
         for line in cmd.lines
     ]

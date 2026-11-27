@@ -67,7 +67,9 @@ def create_app() -> FastAPI:
             "authorisation, audit, approvals) and the accounting core: chart of accounts, "
             "posting engine, fiscal periods and the R&D dimension. Procurement is slice 1 "
             "(purchase order, goods receipt, three-way match); inventory provides quantity-ledger "
-            "masters, receipts, issues, transfers and adjustments, while valuation and sales returns remain out of scope."
+            "masters, receipts, issues, transfers and adjustments; E47 adds company/item valuation events, "
+            "automatic inventory journals, reconciliation and close guards (pending native PostgreSQL validation), "
+            "while physical sales returns remain out of scope."
         ),
         lifespan=lifespan,
         docs_url="/docs" if not settings.is_production else None,
