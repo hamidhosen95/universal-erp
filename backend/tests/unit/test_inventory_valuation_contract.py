@@ -8,6 +8,14 @@ from app.platform.db.migrate import SQL_DIR
 SQL = " ".join((SQL_DIR / "135_inventory_valuation.sql").read_text(encoding="utf-8").lower().split())
 
 
+def test_inventory_permission_backfills_target_the_role_permission_primary_key() -> None:
+    migrations = SQL_DIR.parent / "migrations" / "versions"
+    for name in ("0049_inventory_ledger.py", "0050_inventory_valuation.py"):
+        migration = (migrations / name).read_text(encoding="utf-8")
+        assert "ON CONFLICT (role_id, permission_code) DO NOTHING" in migration
+        assert "ON CONFLICT (tenant_id, role_id, permission_code)" not in migration
+
+
 def test_valuation_tables_are_forced_rls_with_read_only_runtime_access() -> None:
     for table in ("valuation_policy", "valuation_layer", "valuation_event", "valuation_allocation"):
         assert f"alter table inv.{table} enable row level security" in SQL

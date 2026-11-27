@@ -32,7 +32,7 @@ def upgrade() -> None:
                     r.code IN ('OWNER', 'ADMIN')
                     OR (r.code IN ('MEMBER', 'AI_AGENT') AND p.code = 'inventory.stock.read')
                )
-            ON CONFLICT (tenant_id, role_id, permission_code) DO NOTHING
+            ON CONFLICT (role_id, permission_code) DO NOTHING
             """
         )
     )

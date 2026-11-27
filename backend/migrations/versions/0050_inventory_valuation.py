@@ -35,7 +35,7 @@ def upgrade() -> None:
             SELECT r.tenant_id, r.id, 'inventory.valuation.manage'
               FROM platform.role r
              WHERE r.is_system AND r.code IN ('OWNER', 'ADMIN')
-            ON CONFLICT (tenant_id, role_id, permission_code) DO NOTHING
+            ON CONFLICT (role_id, permission_code) DO NOTHING
             """
         )
     )
