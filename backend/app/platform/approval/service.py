@@ -49,6 +49,7 @@ SUBJECT_TABLE: dict[str, str] = {
     ActionKind.JOURNAL_POST.value: "fin.journal_entry",
     ActionKind.PERIOD_CLOSE.value: "fin.fiscal_period",
     ActionKind.PURCHASE_ORDER.value: "prc.purchase_order",
+    ActionKind.GRIR_RELEASE.value: "prc.gr_ir_approval_proposal",
 }
 
 _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
@@ -201,6 +202,35 @@ def require_approval(
     Called inside the caller's transaction so that a refusal rolls back with the action, and so that
     an approval cannot be consumed by an action that then fails for another reason.
     """
+    if action_kind == ActionKind.GRIR_RELEASE.value:
+        # ADR-0058 is mandatory regardless of amount or policy configuration. Never use the normal
+        # "no matching policy means proceed" behavior for a company GR/IR release.
+        if company_id is None:
+            raise AppError(
+                ErrorCode.APPROVAL_REQUEST_INVALID,
+                "GR/IR release approvals require an explicit company scope",
+            )
+        request = latest_request(session, tenant_id, action_kind, subject_id, company_id=company_id)
+        if request is None:
+            raise AppError(
+                ErrorCode.APPROVAL_REQUIRED,
+                "company GR/IR release needs an approved ADR-0058 request",
+                extra={"action_kind": action_kind, "subject_id": str(subject_id)},
+            )
+        if request.status != RequestStatus.APPROVED.value:
+            raise AppError(
+                ErrorCode.APPROVAL_NOT_APPROVED,
+                f"company GR/IR release request is {request.status}",
+                extra={"request_id": str(request.id), "status": request.status},
+            )
+        if request.amount != amount or request.currency != currency:
+            raise AppError(
+                ErrorCode.APPROVAL_AMOUNT_CHANGED,
+                f"the approval covers {request.amount} {request.currency}, the action is {amount} {currency}",
+                extra={"request_id": str(request.id), "approved_amount": str(request.amount)},
+            )
+        return request
+
     policy = requires_approval(
         session,
         tenant_id=tenant_id,

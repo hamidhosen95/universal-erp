@@ -97,11 +97,15 @@ BEGIN
     IF (NEW.action_kind IN ('AP_PAYMENT', 'AP_BILL_POST') AND NEW.subject_table <> 'fin.ap_document')
        OR (NEW.action_kind = 'JOURNAL_POST' AND NEW.subject_table <> 'fin.journal_entry')
        OR (NEW.action_kind = 'PERIOD_CLOSE' AND NEW.subject_table <> 'fin.fiscal_period')
-       OR (NEW.action_kind = 'PURCHASE_ORDER' AND NEW.subject_table <> 'prc.purchase_order') THEN
+       OR (NEW.action_kind = 'PURCHASE_ORDER' AND NEW.subject_table <> 'prc.purchase_order')
+       OR (NEW.action_kind = 'GRIR_RELEASE' AND NEW.subject_table <> 'prc.gr_ir_approval_proposal') THEN
         RAISE EXCEPTION 'APPROVAL-REQUEST-INVALID: action kind and subject table do not match'
             USING ERRCODE = 'check_violation';
     END IF;
-    IF NEW.subject_table NOT IN ('fin.ap_document', 'fin.journal_entry', 'fin.fiscal_period', 'prc.purchase_order') THEN
+    IF NEW.subject_table NOT IN (
+        'fin.ap_document', 'fin.journal_entry', 'fin.fiscal_period', 'prc.purchase_order',
+        'prc.gr_ir_approval_proposal'
+    ) THEN
         RAISE EXCEPTION 'APPROVAL-REQUEST-INVALID: subject table is not supported'
             USING ERRCODE = 'check_violation';
     END IF;

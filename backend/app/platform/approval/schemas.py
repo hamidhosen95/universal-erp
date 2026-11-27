@@ -23,6 +23,7 @@ class ActionKind(StrEnum):
     JOURNAL_POST = "JOURNAL_POST"
     PERIOD_CLOSE = "PERIOD_CLOSE"
     PURCHASE_ORDER = "PURCHASE_ORDER"
+    GRIR_RELEASE = "GRIR_RELEASE"
 
 
 class RequestStatus(StrEnum):

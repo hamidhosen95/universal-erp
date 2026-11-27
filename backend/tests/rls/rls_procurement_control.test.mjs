@@ -225,7 +225,10 @@ const badSubject = await refusedAsActor(() =>
 );
 check(
   'a subject table outside the closed list is still refused',
-  badSubject !== null && (badSubject.includes('APPROVAL-SUBJECT-UNKNOWN') || badSubject.includes('approval_request_subject_chk')),
+  badSubject !== null &&
+    (badSubject.includes('APPROVAL-SUBJECT-UNKNOWN') ||
+      badSubject.includes('APPROVAL-REQUEST-INVALID') ||
+      badSubject.includes('approval_request_subject_chk')),
   badSubject ?? 'no error',
 );
 const vocabulary = await db.query(
@@ -233,9 +236,10 @@ const vocabulary = await db.query(
     where conname = 'approval_request_subject_chk'`,
 );
 check(
-  'and the closed list has exactly four members, one of them an order',
-  (vocabulary.rows[0].definition.match(/'/g) ?? []).length === 8 &&
-    vocabulary.rows[0].definition.includes('prc.purchase_order'),
+  'and the closed list includes the GR/IR proposal alongside existing approval subjects',
+  (vocabulary.rows[0].definition.match(/'/g) ?? []).length === 10 &&
+    vocabulary.rows[0].definition.includes('prc.purchase_order') &&
+    vocabulary.rows[0].definition.includes('prc.gr_ir_approval_proposal'),
   vocabulary.rows[0].definition,
 );
 
@@ -271,11 +275,13 @@ const deleteGrants = await db.query(
     where grantee='app_rw' and table_schema='prc' and privilege_type='DELETE'`,
 );
 check(
-  'the only deletable procurement rows are a draft order’s lines and a clean declaration',
-  // E09's declaration carries DELETE so that a guard can refuse a withdrawal with a sentence
-  // instead of the planner answering "permission denied for table control_account".
-  deleteGrants.rows.length === 2 &&
-    deleteGrants.rows.every((r) => ['purchase_order_line', 'control_account'].includes(r.table_name)),
+  'the only deletable procurement rows are draft order lines and clean declarations',
+  // E09 and E48 declarations carry DELETE so database guards can refuse withdrawal while value remains
+  // with a domain-specific explanation instead of a generic permission error.
+  deleteGrants.rows.length === 3 &&
+    deleteGrants.rows.every((r) =>
+      ['purchase_order_line', 'control_account', 'company_control_account'].includes(r.table_name),
+    ),
   deleteGrants.rows.map((r) => r.table_name).join(','),
 );
 

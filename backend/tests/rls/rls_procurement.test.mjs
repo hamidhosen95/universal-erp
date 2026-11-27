@@ -238,9 +238,10 @@ const tables = await db.query(
      from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname='prc' and c.relkind='r' order by c.relname`,
 );
-// E09 adds `prc.control_account`, E24 `prc.gr_ir_write_off`, E26 `prc.gr_ir_catch_up`; the loop below then
-// checks their RLS automatically — a new table in this schema cannot arrive without being isolated.
-check('eight procurement tables exist', tables.rows.length === 8, `${tables.rows.length}`);
+// E09 adds `prc.control_account`, E24 `prc.gr_ir_write_off`, E26 `prc.gr_ir_catch_up`, and E48 adds
+// company GR/IR control plus company matching and confirmation. The loop below checks RLS on every table,
+// so a new table in this schema cannot arrive without being isolated.
+check('twelve procurement tables exist', tables.rows.length === 12, `${tables.rows.length}`);
 for (const row of tables.rows) {
   check(`RLS is enabled and forced on ${row.relname}`, row.relrowsecurity === true && row.relforcerowsecurity === true);
   check(`exactly one policy on ${row.relname}`, Number(row.policies) === 1, `n=${row.policies}`);

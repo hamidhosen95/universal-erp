@@ -28,7 +28,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.platform.models_base import Base
@@ -309,6 +309,30 @@ class GrIrCatchUp(Base):
     reason: Mapped[str] = mapped_column(String)
     entry_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.journal_entry.id"))
     correlation_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        TIMESTAMP(timezone=True), server_default=FetchedValue()
+    )
+    created_by: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.app_user.id"))
+
+
+class GrIrApprovalProposal(Base):
+    """Immutable company-scoped snapshot submitted to the ADR-0058 approval kernel.
+
+    This row is a request only: the migration deliberately leaves all company release/catch-up write gates closed.
+    """
+
+    __tablename__ = "gr_ir_approval_proposal"
+    __table_args__ = {"schema": "prc"}
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("platform.tenant.id"))
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    operation_kind: Mapped[str] = mapped_column(String)
+    snapshot: Mapped[dict[str, object]] = mapped_column(JSONB)
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    currency: Mapped[str] = mapped_column(String(3))
+    effective_on: Mapped[datetime.date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime.datetime] = mapped_column(
         TIMESTAMP(timezone=True), server_default=FetchedValue()
     )
