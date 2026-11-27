@@ -1,6 +1,6 @@
 # E46 — Perpetual inventory ledger
 
-**Status: E46.1–E46.4 quantity-ledger implementation and evidence are in the working branch; E47 valuation remains.** PostgreSQL and PGlite evidence cover tenant/company isolation, idempotency, concurrent stock controls, verifier drift detection, and operator-only rebuild. The owner selected E46/E47 as prerequisites for E49 returns; valuation and return integration are not yet implemented.
+**Status: E46.1–E46.4 quantity-ledger implementation and evidence are complete; E47 company/item valuation, GL reconciliation, close protection, and native PostgreSQL 16 verification are complete in code and tests.** PostgreSQL and PGlite evidence cover E46 tenant/company isolation, idempotency, concurrent stock controls, verifier drift detection, and operator-only rebuild. E47 adds company/item cost policy, valuation events, GL journals, reconciliation, and period-close drift blocking. E49 physical returns remain blocked pending separately proven return-cost-basis behavior. Production inventory migration and opening-stock backfill remain unauthorized.
 
 ## 1. Repository findings
 

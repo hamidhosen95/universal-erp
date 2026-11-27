@@ -230,12 +230,13 @@ BEGIN
     SELECT count(*) INTO v_steps
       FROM (VALUES
           ('PERIOD_OPEN'), ('NO_DRAFT_ENTRIES'), ('ALL_BALANCES_MAPPED'), ('LEDGER_BALANCED'),
-          ('GRIR_RECONCILED'), ('AR_RECONCILED'), ('AP_RECONCILED'), ('RESULT_TRANSFERRED')
+          ('GRIR_RECONCILED'), ('AR_RECONCILED'), ('AP_RECONCILED'),
+          ('INVENTORY_VALUATION_RECONCILED'), ('RESULT_TRANSFERRED')
       ) expected(code)
       JOIN fin.close_run r ON r.tenant_id = NEW.tenant_id AND r.period_id = NEW.id AND r.status = 'CLOSED'
       JOIN fin.close_step s ON s.tenant_id = r.tenant_id AND s.run_id = r.id AND s.code = expected.code
      WHERE s.status IN ('PASSED', 'SKIPPED');
-    IF v_steps <> 8 THEN
+    IF v_steps <> 9 THEN
         RAISE EXCEPTION 'FIN-CLOSE-COMPANY-PROOF: company period % has incomplete or failed close steps', NEW.code
             USING ERRCODE = 'check_violation';
     END IF;

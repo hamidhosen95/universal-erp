@@ -8,6 +8,10 @@ actually fails the payables step — is `tests/integration/test_close_both_sides
 
 from __future__ import annotations
 
+import datetime
+import uuid
+from unittest.mock import Mock
+
 import pytest
 
 from app.finance import reporting
@@ -15,7 +19,7 @@ from app.finance.reporting import CLOSE_STEPS, DRAFT_NAMES_SHOWN, SUBLEDGER_STEP
 
 
 # ------------------------------------------------------------------ what the checklist is
-def test_the_checklist_is_eight_steps_in_a_declared_order() -> None:
+def test_the_checklist_is_nine_steps_in_a_declared_order() -> None:
     """The run asserts its results against this tuple, so the tuple is the promise."""
     assert list(CLOSE_STEPS) == [
         "PERIOD_OPEN",
@@ -25,8 +29,64 @@ def test_the_checklist_is_eight_steps_in_a_declared_order() -> None:
         "GRIR_RECONCILED",
         "AR_RECONCILED",
         "AP_RECONCILED",
+        "INVENTORY_VALUATION_RECONCILED",
         "RESULT_TRANSFERRED",
     ]
+
+
+def test_inventory_reconciliation_step_skips_legacy_and_unconfigured_scopes() -> None:
+    tenant_id, company_id = uuid.uuid4(), uuid.uuid4()
+    session = Mock()
+    assert reporting.inventory_valuation_step(
+        session, tenant_id, datetime.date(2026, 11, 30), company_id=None
+    ) == (
+        "INVENTORY_VALUATION_RECONCILED",
+        reporting.STEP_SKIPPED,
+        "legacy tenant period has no company-specific inventory valuation scope",
+    )
+    session.execute.assert_not_called()
+
+    count_result = Mock()
+    count_result.scalar_one.return_value = 0
+    session.execute.return_value = count_result
+    result = reporting.inventory_valuation_step(
+        session, tenant_id, datetime.date(2026, 11, 30), company_id=company_id
+    )
+    assert result[0:2] == ("INVENTORY_VALUATION_RECONCILED", reporting.STEP_SKIPPED)
+    assert "no company/item" in result[2]
+
+
+def test_inventory_reconciliation_step_records_clean_and_drifted_results() -> None:
+    tenant_id, company_id, account_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    count_result, clean_result = Mock(), Mock()
+    count_result.scalar_one.return_value = 1
+    clean_result.mappings.return_value.all.return_value = []
+    session = Mock()
+    session.execute.side_effect = [count_result, clean_result]
+    assert reporting.inventory_valuation_step(
+        session, tenant_id, datetime.date(2026, 11, 30), company_id=company_id
+    ) == (
+        "INVENTORY_VALUATION_RECONCILED",
+        reporting.STEP_PASSED,
+        "company/item valuation subledger agrees with mapped GL inventory accounts",
+    )
+
+    drift_result = Mock()
+    drift_result.mappings.return_value.all.return_value = [
+        {
+            "inventory_account_id": account_id,
+            "currency": "BDT",
+            "subledger_value": "25.0000",
+            "gl_value": "24.0000",
+            "drift": "1.0000",
+        }
+    ]
+    session.execute.side_effect = [count_result, drift_result]
+    status = reporting.inventory_valuation_step(
+        session, tenant_id, datetime.date(2026, 11, 30), company_id=company_id
+    )
+    assert status[0:2] == ("INVENTORY_VALUATION_RECONCILED", reporting.STEP_FAILED)
+    assert str(account_id) in status[2] and "drift 1.0000" in status[2]
 
 
 def test_both_subledgers_are_described_once() -> None:

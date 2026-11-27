@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import uuid
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -48,15 +49,89 @@ class WarehouseRead(BaseModel):
     version: int
 
 
-class MovementLineIn(BaseModel):
+class InventoryValuationPolicyCreate(BaseModel):
+    company_id: uuid.UUID
     item_id: uuid.UUID
-    warehouse_id: uuid.UUID
+    method: Literal["FIFO", "MOVING_AVERAGE", "SPECIFIC"]
+    inventory_account_id: uuid.UUID
+    receipt_offset_account_id: uuid.UUID
+    issue_account_id: uuid.UUID
+    adjustment_gain_account_id: uuid.UUID
+    adjustment_loss_account_id: uuid.UUID
+
+
+class InventoryValuationPolicyRead(InventoryValuationPolicyCreate):
+    id: uuid.UUID
+    created_at: datetime.datetime
+    created_by: uuid.UUID
+
+
+class InventoryValuationPositionRead(BaseModel):
+    company_id: uuid.UUID
+    item_id: uuid.UUID
+    method: str
+    currency: str
+    quantity_on_hand: Decimal
+    inventory_value: Decimal
+
+
+class InventoryValuationDriftRead(BaseModel):
+    company_id: uuid.UUID
+    inventory_account_id: uuid.UUID
+    currency: str | None
+    subledger_value: Decimal
+    gl_value: Decimal
+    drift: Decimal
+
+
+class InventoryValuationEventRead(BaseModel):
+    id: uuid.UUID
+    company_id: uuid.UUID
+    item_id: uuid.UUID
+    source_line_id: uuid.UUID
+    movement_type: str
+    method: str
+    effective_on: datetime.date
+    currency: str
+    quantity_delta: Decimal
+    value_delta: Decimal
+    unit_cost: Decimal | None
+    journal_entry_id: uuid.UUID | None
+
+
+class SpecificAllocationIn(BaseModel):
+    layer_id: uuid.UUID
     quantity: Decimal = Field(gt=0)
 
     @field_validator("quantity")
     @classmethod
     def _scale(cls, value: Decimal) -> Decimal:
         return _four_decimal_places(value)
+
+
+class MovementLineIn(BaseModel):
+    item_id: uuid.UUID
+    warehouse_id: uuid.UUID
+    quantity: Decimal = Field(gt=0)
+    unit_cost: Decimal | None = Field(default=None, ge=0)
+    specific_allocations: list[SpecificAllocationIn] = Field(default_factory=list, max_length=100)
+
+    @field_validator("quantity")
+    @classmethod
+    def _scale(cls, value: Decimal) -> Decimal:
+        return _four_decimal_places(value)
+
+    @field_validator("unit_cost")
+    @classmethod
+    def _cost_scale(cls, value: Decimal | None) -> Decimal | None:
+        return _four_decimal_places(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def _unique_cost_layers(self) -> MovementLineIn:
+        layer_ids = [allocation.layer_id for allocation in self.specific_allocations]
+        if len(layer_ids) != len(set(layer_ids)):
+            raise ValueError("a specific issue may name each cost layer only once")
+        return self
 
 
 class MovementPost(BaseModel):
@@ -117,11 +192,31 @@ class AdjustmentLineIn(BaseModel):
     warehouse_id: uuid.UUID
     quantity: Decimal = Field(gt=0)
     direction: str = Field(pattern="^(INCREASE|DECREASE)$")
+    unit_cost: Decimal | None = Field(default=None, ge=0)
+    specific_allocations: list[SpecificAllocationIn] = Field(default_factory=list, max_length=100)
 
     @field_validator("quantity")
     @classmethod
     def _scale(cls, value: Decimal) -> Decimal:
         return _four_decimal_places(value)
+
+    @field_validator("unit_cost")
+    @classmethod
+    def _cost_scale(cls, value: Decimal | None) -> Decimal | None:
+        return _four_decimal_places(value) if value is not None else None
+
+    @model_validator(mode="after")
+    def _cost_direction(self) -> AdjustmentLineIn:
+        if self.direction == "DECREASE" and self.unit_cost is not None:
+            raise ValueError(
+                "a decrease is valued from existing cost layers, not a caller-supplied unit cost"
+            )
+        if self.direction == "INCREASE" and self.specific_allocations:
+            raise ValueError("specific layer allocations apply only to stock decreases")
+        layer_ids = [allocation.layer_id for allocation in self.specific_allocations]
+        if len(layer_ids) != len(set(layer_ids)):
+            raise ValueError("an adjustment may name each cost layer only once")
+        return self
 
 
 class AdjustmentPost(BaseModel):

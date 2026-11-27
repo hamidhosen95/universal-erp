@@ -131,6 +131,7 @@ def _db_error(message: str) -> DBAPIError:
         ("FIN-ENTRY-UNBALANCED: currency BDT does not balance", ErrorCode.FIN_ENTRY_UNBALANCED),
         ("FIN-ENTRY-IMMUTABLE: posted entry cannot be edited", ErrorCode.FIN_ENTRY_IMMUTABLE),
         ("FIN-PERIOD-CLOSED: period 2026-10 is closed", ErrorCode.FIN_PERIOD_CLOSED),
+        ("FIN-VALUATION-DRIFT: inventory does not reconcile", ErrorCode.FIN_CLOSE_BLOCKED),
         ("FIN-ACCOUNT-NOT-POSTABLE: 1000 is a summary account", ErrorCode.FIN_ACCOUNT_NOT_POSTABLE),
         ("FIN-RD-PROJECT-CLOSED: RD-1 is closed", ErrorCode.FIN_RD_PROJECT_CLOSED),
     ],

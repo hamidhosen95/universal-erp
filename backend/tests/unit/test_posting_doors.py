@@ -13,8 +13,9 @@ This test is that look, made permanent. It reads the source with `ast` rather th
   gate or documents why it does not (`post_draft` calls `require_approval`; `post_entry` calls
   `_assert_manual_post_clears_the_gate`).
 
-A third door — a new caller, a new `status = "POSTED"` assignment, a raw SQL `UPDATE … SET status = 'POSTED'` — fails
-this test until somebody adds it to the list on purpose.
+The reviewed database-owned inventory document door is separately pinned to E47's movement trigger and the
+`INVENTORY_VALUATION` source type. Any other new caller, `status = "POSTED"` assignment, or raw SQL update fails this
+test until somebody adds it to the reviewed set on purpose.
 """
 
 from __future__ import annotations
@@ -116,12 +117,19 @@ def test_every_door_clears_a_gate() -> None:
         assert gate in _calls(bodies[door]), f"{door} no longer calls {gate}"
 
 
-def test_no_raw_sql_sets_a_journal_to_posted() -> None:
-    """A migration or a service that updates the column directly is the door nobody reviews."""
+def test_raw_sql_posting_is_limited_to_the_inventory_document_door() -> None:
+    """Only E47's governed movement trigger may auto-post a non-manual source journal in SQL."""
     offenders: list[str] = []
     for path in sorted(list(APP.rglob("*.py")) + list((APP.parent / "sql").glob("*.sql"))):
         text = path.read_text()
         lowered = " ".join(text.lower().split())
         if "update fin.journal_entry" in lowered and "status" in lowered and "posted" in lowered:
             offenders.append(str(path.relative_to(APP.parent)))
-    assert offenders == [], f"raw SQL flips a journal to POSTED: {offenders}"
+    assert offenders == [
+        "sql/135_inventory_valuation.sql"
+    ], f"raw SQL flips a journal to POSTED outside the reviewed inventory door: {offenders}"
+    valuation_sql = " ".join((APP.parent / "sql/135_inventory_valuation.sql").read_text().lower().split())
+    assert valuation_sql.count("update fin.journal_entry set status = 'posted'") == 1
+    assert "source_type, source_id, status, idempotency_key" in valuation_sql
+    assert "'inventory_valuation'" in valuation_sql
+    assert "create constraint trigger trg_stock_movement_line_valuation" in valuation_sql

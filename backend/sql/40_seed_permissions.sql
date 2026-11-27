@@ -90,7 +90,8 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('inventory.movement.issue', 'inventory', 'Post stock issues', true),
     ('inventory.movement.transfer', 'inventory', 'Transfer stock between warehouses', true),
     ('inventory.movement.adjust', 'inventory', 'Post reasoned stock adjustments', true),
-    ('inventory.balance.verify', 'inventory', 'Verify derived on-hand against the quantity ledger', true)
+    ('inventory.balance.verify', 'inventory', 'Verify derived on-hand against the quantity ledger', true),
+    ('inventory.valuation.manage', 'inventory', 'Configure company inventory valuation and account mappings', true)
 ON CONFLICT (code) DO NOTHING;
 
 -- The scheduler (epic E11). Reading the schedule and the run history is a monitoring question; deciding

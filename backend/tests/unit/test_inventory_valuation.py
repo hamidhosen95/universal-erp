@@ -214,6 +214,76 @@ def test_weighted_average_conserves_value_under_randomized_receipt_issue_sequenc
             state = result.state
 
 
+@pytest.mark.parametrize("method", ["FIFO", "MOVING_AVERAGE", "SPECIFIC"])
+def test_four_decimal_random_sequences_conserve_the_exact_book_value(method: str) -> None:
+    """Exercise adversarial quantity/cost scales and assert receipts = issues + carrying value."""
+    rng = random.Random(47_000 + sum(ord(char) for char in method))
+    state = ValuationState(method)  # type: ignore[arg-type]
+    received_value = D("0.0000")
+    issued_value = D("0.0000")
+
+    def scaled(ticks: int) -> Decimal:
+        return D(ticks).scaleb(-4)
+
+    for index in range(1, 101):
+        quantity = scaled(rng.randint(1, 5000))
+        unit_cost = scaled(rng.randint(0, 3_000_000))
+        before = state.value
+        state = receive(
+            state,
+            layer_id=uuid.UUID(int=index),
+            received_on=datetime.date(2026, 3, 1) + datetime.timedelta(days=index),
+            quantity=quantity,
+            unit_cost=unit_cost,
+        )
+        received_value += state.value - before
+
+        if state.quantity == 0 or rng.random() >= 0.6:
+            continue
+        quantity_ticks = int(state.quantity * D("10000"))
+        issue_quantity = scaled(rng.randint(1, quantity_ticks))
+        picks: tuple[SpecificAllocation, ...] = ()
+        if method == "SPECIFIC":
+            left = int(issue_quantity * D("10000"))
+            allocations: list[SpecificAllocation] = []
+            for layer in state.layers:
+                available = int(layer.quantity_remaining * D("10000"))
+                used = min(left, available)
+                if used:
+                    allocations.append(SpecificAllocation(layer.layer_id, scaled(used)))
+                    left -= used
+                if left == 0:
+                    break
+            assert left == 0
+            picks = tuple(allocations)
+
+        result = issue(state, quantity=issue_quantity, specific_allocations=picks)
+        issued_value += result.issue_value
+        state = result.state
+        assert state.quantity >= 0 and state.value >= 0
+        assert state.value == received_value - issued_value
+
+    assert state.value == received_value - issued_value
+
+
+def test_fifo_rounding_residual_is_carried_to_the_last_quantity_unit() -> None:
+    state = ValuationState("FIFO")
+    state = receive(
+        state,
+        layer_id=uuid.UUID(int=1),
+        received_on=datetime.date(2026, 1, 1),
+        quantity=D("0.0003"),
+        unit_cost=D("0.5000"),
+    )
+    first = issue(state, quantity=D("0.0001"))
+    second = issue(first.state, quantity=D("0.0001"))
+    final = issue(second.state, quantity=D("0.0001"))
+
+    assert state.value == D("0.0002")
+    assert first.issue_value + second.issue_value + final.issue_value == state.value
+    assert final.state.quantity == final.state.value == D("0.0000")
+
+
 def test_rejects_invalid_cost_and_duplicate_layer_identity() -> None:
     state = ValuationState("FIFO")
     with pytest.raises(ValueError, match="unit cost must be non-negative"):

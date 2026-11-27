@@ -95,7 +95,8 @@ jobs:
         env:
           ERP_DATABASE_ADMIN_URL: ${{ env.ERP_TEST_DATABASE_ADMIN_URL }}
         run: |
-          alembic upgrade head
+          set -o pipefail
+          alembic upgrade head 2>&1 | tee "$RUNNER_TEMP/alembic-upgrade.log"
           # The runtime role needs a password-authenticated login on this scratch database.
           python - <<'PY'
           from sqlalchemy import create_engine
@@ -103,6 +104,13 @@ jobs:
           with engine.begin() as conn:
               conn.exec_driver_sql("ALTER ROLE app_rw LOGIN PASSWORD 'app_rw'")
           PY
+      - name: Annotate migration failure
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/alembic-upgrade.log" ]; then
+            detail=$(tail -n 35 "$RUNNER_TEMP/alembic-upgrade.log" | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            echo "::error title=Alembic migration failure::$detail"
+          fi
       - name: Integration tests
         working-directory: backend
         run: python -m pytest tests/integration -v --junitxml="$RUNNER_TEMP/integration-results.xml"
@@ -176,7 +184,8 @@ jobs:
       - name: Apply migrations (Alembic over the canonical SQL)
         working-directory: backend
         run: |
-          alembic upgrade head
+          set -o pipefail
+          alembic upgrade head 2>&1 | tee "$RUNNER_TEMP/alembic-upgrade.log"
           # The runtime role needs a password-authenticated login on this scratch database.
           python - <<'PY'
           from sqlalchemy import create_engine
@@ -184,6 +193,13 @@ jobs:
           with engine.begin() as conn:
               conn.exec_driver_sql("ALTER ROLE app_rw LOGIN PASSWORD 'app_rw'")
           PY
+      - name: Annotate migration failure
+        if: failure()
+        run: |
+          if [ -f "$RUNNER_TEMP/alembic-upgrade.log" ]; then
+            detail=$(tail -n 35 "$RUNNER_TEMP/alembic-upgrade.log" | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            echo "::error title=Alembic migration failure::$detail"
+          fi
       - name: Unit + API suite with a database present
         working-directory: backend
         run: python -m pytest tests/unit tests/api -v

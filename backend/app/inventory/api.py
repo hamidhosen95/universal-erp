@@ -1,7 +1,8 @@
-"""Inventory endpoints (epic E46): master data, quantity reads, receipts and issues."""
+"""Inventory endpoints (E46 quantity ledger and E47 company/item valuation controls)."""
 
 from __future__ import annotations
 
+import datetime
 import uuid
 from typing import Annotated
 
@@ -12,6 +13,11 @@ from app.inventory.schemas import (
     AdjustmentPost,
     BalanceCheckRead,
     BalanceRebuildRead,
+    InventoryValuationDriftRead,
+    InventoryValuationEventRead,
+    InventoryValuationPolicyCreate,
+    InventoryValuationPolicyRead,
+    InventoryValuationPositionRead,
     MovementPost,
     MovementRead,
     TransferPost,
@@ -82,6 +88,87 @@ def create_warehouse(
     )
 
 
+@router.post(
+    "/inventory/valuation-policies",
+    response_model=InventoryValuationPolicyRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Configure company/item valuation method and required GL mappings",
+)
+def create_valuation_policy(
+    cmd: InventoryValuationPolicyCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.INVENTORY_VALUATION_MANAGE))],
+) -> InventoryValuationPolicyRead:
+    assert principal.tenant_id is not None
+    return service.create_valuation_policy(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.get(
+    "/inventory/valuation-policies",
+    response_model=list[InventoryValuationPolicyRead],
+    summary="List company/item valuation policies",
+)
+def list_valuation_policies(
+    principal: Annotated[Principal, Depends(require_permission(Permission.INVENTORY_READ))],
+    company_id: uuid.UUID | None = None,
+    item_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> list[InventoryValuationPolicyRead]:
+    assert principal.tenant_id is not None
+    return service.list_valuation_policies(
+        principal.tenant_id, company_id=company_id, item_id=item_id, limit=limit
+    )
+
+
+@router.get(
+    "/inventory/valuation-balances",
+    response_model=list[InventoryValuationPositionRead],
+    summary="Read company/item quantities and carrying values from the valuation event ledger",
+)
+def list_valuation_positions(
+    principal: Annotated[Principal, Depends(require_permission(Permission.INVENTORY_READ))],
+    company_id: uuid.UUID | None = None,
+    item_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> list[InventoryValuationPositionRead]:
+    assert principal.tenant_id is not None
+    return service.list_valuation_positions(
+        principal.tenant_id, company_id=company_id, item_id=item_id, limit=limit
+    )
+
+
+@router.get(
+    "/inventory/valuation-reconciliation",
+    response_model=list[InventoryValuationDriftRead],
+    summary="Compare valuation subledger totals with mapped GL inventory accounts",
+)
+def verify_valuation_gl(
+    principal: Annotated[Principal, Depends(require_permission(Permission.INVENTORY_VERIFY))],
+    through: datetime.date | None = None,
+) -> list[InventoryValuationDriftRead]:
+    assert principal.tenant_id is not None
+    return service.verify_valuation_gl(principal.tenant_id, through=through)
+
+
+@router.get(
+    "/inventory/valuation-events",
+    response_model=list[InventoryValuationEventRead],
+    summary="Read immutable company/item valuation events",
+)
+def list_valuation_events(
+    principal: Annotated[Principal, Depends(require_permission(Permission.INVENTORY_READ))],
+    company_id: uuid.UUID | None = None,
+    item_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> list[InventoryValuationEventRead]:
+    assert principal.tenant_id is not None
+    return service.list_valuation_events(
+        principal.tenant_id, company_id=company_id, item_id=item_id, limit=limit
+    )
+
+
 @router.get("/inventory/stock", response_model=list[StockBalanceRead], summary="Read derived on-hand stock")
 def list_stock(
     principal: Annotated[Principal, Depends(require_permission(Permission.INVENTORY_READ))],
@@ -148,7 +235,7 @@ def _post_movement(
     "/inventory/receipts",
     response_model=MovementRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Post a human-authorized stock receipt (quantity only; no valuation or GL entry)",
+    summary="Post a stock receipt; configured company/item valuation requires an explicit unit cost",
 )
 def post_receipt(
     cmd: MovementPost,
@@ -164,7 +251,7 @@ def post_receipt(
     "/inventory/issues",
     response_model=MovementRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Post a human-authorized stock issue; insufficient on-hand is refused",
+    summary="Post a stock issue; configured company/item valuation is costed by its method",
 )
 def post_issue(
     cmd: MovementPost,
@@ -206,7 +293,7 @@ def post_transfer(
     "/inventory/adjustments",
     response_model=MovementRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Post a reason-required, human-authorized stock adjustment",
+    summary="Post a reason-required stock adjustment; valuation increases need explicit cost",
 )
 def post_adjustment(
     cmd: AdjustmentPost,

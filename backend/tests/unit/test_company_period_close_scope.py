@@ -7,13 +7,15 @@ MIGRATION = (ROOT / "migrations" / "versions" / "0044_company_period_close.py").
 
 def test_company_period_close_is_guarded_by_a_deferred_checklist_and_approval_proof() -> None:
     assert 'revision = "0044"' in MIGRATION
-    assert 'down_revision = "0043"' in MIGRATION
+    assert 'down_revision = ("0043", "0043_numbering")' in MIGRATION
     assert "CREATE CONSTRAINT TRIGGER trg_company_period_close_proof" in SQL
     assert "DEFERRABLE INITIALLY DEFERRED" in SQL
     assert "FIN-CLOSE-COMPANY-PROOF" in SQL
     assert "FIN-CLOSE-COMPANY-APPROVAL" in SQL
     assert "('PERIOD_OPEN'), ('NO_DRAFT_ENTRIES'), ('ALL_BALANCES_MAPPED'), ('LEDGER_BALANCED')" in SQL
-    assert "('GRIR_RECONCILED'), ('AR_RECONCILED'), ('AP_RECONCILED'), ('RESULT_TRANSFERRED')" in SQL
+    assert "('GRIR_RECONCILED'), ('AR_RECONCILED'), ('AP_RECONCILED')" in SQL
+    assert "('INVENTORY_VALUATION_RECONCILED'), ('RESULT_TRANSFERRED')" in SQL
+    assert "IF v_steps <> 9 THEN" in SQL
 
 
 def test_company_closing_entries_must_match_the_period_scope_and_end_date() -> None:

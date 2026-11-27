@@ -43,7 +43,12 @@ def _create_stock_setup(tenant: uuid.UUID, actor: Principal) -> tuple[uuid.UUID,
                 "INSERT INTO inv.stock_item (id, tenant_id, sku, description, base_uom, created_by) "
                 "VALUES (:id, :tenant, :sku, 'Widget', 'EA', :actor)"
             ),
-            {"id": item_id, "tenant": tenant, "sku": f"SKU-{item_id.hex[:8].upper()}", "actor": actor.user_id},
+            {
+                "id": item_id,
+                "tenant": tenant,
+                "sku": f"SKU-{item_id.hex[:8].upper()}",
+                "actor": actor.user_id,
+            },
         )
         for warehouse_id, code in ((first_warehouse, "WH-A"), (second_warehouse, "WH-B")):
             session.execute(
@@ -170,7 +175,9 @@ def test_transfer_is_atomic_and_paired_at_commit(migrated: None, tenant: uuid.UU
     with pytest.raises(DBAPIError, match="permission denied"):
         with tenant_session(tenant, human) as session:
             session.execute(
-                text("UPDATE inv.stock_movement SET reason = 'tampered' WHERE tenant_id = :tenant AND id = :id"),
+                text(
+                    "UPDATE inv.stock_movement SET reason = 'tampered' WHERE tenant_id = :tenant AND id = :id"
+                ),
                 {"tenant": tenant, "id": transfer_id},
             )
     with pytest.raises(DBAPIError, match="permission denied"):

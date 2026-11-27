@@ -215,10 +215,10 @@ check(
 const permissionTotal = await db.query(`select count(*)::int as n from platform.permission`);
 // 34 after E07's four, 39 after E08's five procurement permissions, 41 after E09's two GR/IR ones,
 // 45 after E12's two notification ones, 46 after E24's write-off, 47 after E26's catch-up, 48 after E27's replay,
-// 49 after E29's ledger verifier, 51 after E48's two organisation permissions, and 59 after E46's eight inventory
-// permissions. The assertion is about the catalogue growing, never being replaced; it catches a seed file that
-// silently stops inserting permissions while accounting for each epic that extends the vocabulary.
-check('the permission catalogue includes E48 and E46 permissions', permissionTotal.rows[0].n === 59, `n=${permissionTotal.rows[0].n}`);
+// 49 after E29's ledger verifier, 51 after E48's two organisation permissions, 59 after E46's eight inventory
+// permissions, and 60 after E47's valuation control. The assertion is about the catalogue growing, never being
+// replaced; it catches a seed file that silently stops inserting permissions as epics extend the vocabulary.
+check('the permission catalogue includes E48, E46, and E47 permissions', permissionTotal.rows[0].n === 60, `n=${permissionTotal.rows[0].n}`);
 
 // ------------------------------------------------------ 7. the gate, not the table, compares
 await asActor(A, MAKER, async () => {

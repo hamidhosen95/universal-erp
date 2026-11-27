@@ -78,6 +78,7 @@ class Permission(StrEnum):
     INVENTORY_TRANSFER = "inventory.movement.transfer"
     INVENTORY_ADJUST = "inventory.movement.adjust"
     INVENTORY_VERIFY = "inventory.balance.verify"
+    INVENTORY_VALUATION_MANAGE = "inventory.valuation.manage"
     # --- the scheduler (epic E11) ----------------------------------------
     JOB_READ = "platform.job.read"
     JOB_MANAGE = "platform.job.manage"
@@ -146,6 +147,7 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         Permission.INVENTORY_TRANSFER,
         Permission.INVENTORY_ADJUST,
         Permission.INVENTORY_VERIFY,
+        Permission.INVENTORY_VALUATION_MANAGE,
         # ADR-0008 for the scheduler: a machine may read the schedule and the run history, and may
         # never declare that a job exists, run one now, or decide that a failure should be retried.
         Permission.JOB_MANAGE,

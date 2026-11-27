@@ -114,7 +114,7 @@ BEGIN
        AND branch_id IS NULL
     RETURNING concat(coalesce(prefix, ''), lpad((next_value - 1)::text, padding, '0')) INTO v_document_no;
     IF v_document_no IS NULL THEN
-        RAISE EXCEPTION 'FIN-NUMBERING-NOT-DECLARED: no number sequence is declared for document type % in the selected scope'
+        RAISE EXCEPTION 'FIN-NUMBERING-NOT-DECLARED: no number sequence is declared for document type % in the selected scope', p_document_type
             USING ERRCODE = 'check_violation';
     END IF;
     RETURN v_document_no;

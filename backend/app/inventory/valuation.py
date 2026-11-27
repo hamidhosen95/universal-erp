@@ -177,8 +177,14 @@ def issue(
             used = allocated.get(layer.layer_id, Decimal("0"))
             if used > layer.quantity_remaining:
                 raise ValueError("specific allocation exceeds the selected layer's remaining quantity")
-            layer_issue_value = _money(used * layer.unit_cost)
             assert layer.value_remaining is not None
+            layer_issue_value = (
+                layer.value_remaining
+                if used == layer.quantity_remaining
+                else min(
+                    layer.value_remaining, _money(layer.value_remaining * used / layer.quantity_remaining)
+                )
+            )
             issue_value += layer_issue_value
             remaining.append(
                 CostLayer(
@@ -211,8 +217,18 @@ def issue(
     ordered = sorted(state.layers, key=lambda layer: (layer.received_on, layer.layer_id.hex))
     for layer in ordered:
         used = min(layer.quantity_remaining, remaining_to_issue)
-        layer_issue_value = _money(used * layer.unit_cost) if used else Decimal("0.0000")
         assert layer.value_remaining is not None
+        layer_issue_value = (
+            (
+                layer.value_remaining
+                if used == layer.quantity_remaining
+                else min(
+                    layer.value_remaining, _money(layer.value_remaining * used / layer.quantity_remaining)
+                )
+            )
+            if used
+            else Decimal("0.0000")
+        )
         if used:
             issue_value += layer_issue_value
             remaining_to_issue -= used
