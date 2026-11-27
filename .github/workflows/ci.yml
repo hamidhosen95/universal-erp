@@ -108,7 +108,7 @@ jobs:
         if: failure()
         run: |
           if [ -f "$RUNNER_TEMP/alembic-upgrade.log" ]; then
-            detail=$(tail -n 10 "$RUNNER_TEMP/alembic-upgrade.log" | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            detail=$(tail -n 35 "$RUNNER_TEMP/alembic-upgrade.log" | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
             echo "::error title=Alembic migration failure::$detail"
           fi
       - name: Integration tests
@@ -197,7 +197,7 @@ jobs:
         if: failure()
         run: |
           if [ -f "$RUNNER_TEMP/alembic-upgrade.log" ]; then
-            detail=$(tail -n 10 "$RUNNER_TEMP/alembic-upgrade.log" | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            detail=$(tail -n 35 "$RUNNER_TEMP/alembic-upgrade.log" | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
             echo "::error title=Alembic migration failure::$detail"
           fi
       - name: Unit + API suite with a database present
