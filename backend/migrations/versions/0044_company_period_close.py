@@ -9,7 +9,7 @@ from alembic import op
 from app.platform.db.migrate import SQL_DIR, apply_sql_files
 
 revision = "0044"
-down_revision = "0043"
+down_revision = ("0043", "0043_numbering")
 branch_labels = None
 depends_on = None
 

@@ -1,6 +1,80 @@
 -- E47: company/item valuation, immutable cost events, transactional GL posting and reconciliation.
 -- This DDL does not invent opening values or backfill existing E46 movements.
 
+-- E47 updates the required company close proof from eight steps to nine.
+CREATE OR REPLACE FUNCTION fin.assert_company_period_close_proof() RETURNS trigger
+SECURITY INVOKER SET search_path = pg_catalog, fin, platform AS $$
+DECLARE
+    v_steps integer;
+    v_currency text;
+    v_threshold numeric;
+    v_request_status text;
+    v_request_amount numeric;
+    v_request_currency text;
+BEGIN
+    IF NEW.company_id IS NULL OR OLD.status = 'CLOSED' OR NEW.status <> 'CLOSED' THEN
+        RETURN NULL;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM fin.close_run r
+         WHERE r.tenant_id = NEW.tenant_id AND r.period_id = NEW.id AND r.status = 'CLOSED'
+    ) THEN
+        RAISE EXCEPTION 'FIN-CLOSE-COMPANY-PROOF: company period % needs a completed close checklist', NEW.code
+            USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT count(*) INTO v_steps
+      FROM (VALUES
+          ('PERIOD_OPEN'), ('NO_DRAFT_ENTRIES'), ('ALL_BALANCES_MAPPED'), ('LEDGER_BALANCED'),
+          ('GRIR_RECONCILED'), ('AR_RECONCILED'), ('AP_RECONCILED'),
+          ('INVENTORY_VALUATION_RECONCILED'), ('RESULT_TRANSFERRED')
+      ) expected(code)
+      JOIN fin.close_run r ON r.tenant_id = NEW.tenant_id AND r.period_id = NEW.id AND r.status = 'CLOSED'
+      JOIN fin.close_step s ON s.tenant_id = r.tenant_id AND s.run_id = r.id AND s.code = expected.code
+     WHERE s.status IN ('PASSED', 'SKIPPED');
+    IF v_steps <> 9 THEN
+        RAISE EXCEPTION 'FIN-CLOSE-COMPANY-PROOF: company period % has incomplete or failed close steps', NEW.code
+            USING ERRCODE = 'check_violation';
+    END IF;
+
+    SELECT c.functional_currency INTO v_currency
+      FROM platform.company_configuration c
+     WHERE c.tenant_id = NEW.tenant_id AND c.company_id = NEW.company_id
+       AND c.recorded_to IS NULL AND c.effective_from <= NEW.ends_on
+       AND (c.effective_to IS NULL OR NEW.ends_on < c.effective_to)
+     ORDER BY c.effective_from DESC
+     LIMIT 1;
+    IF v_currency IS NULL THEN
+        RAISE EXCEPTION 'FIN-CLOSE-COMPANY-CURRENCY: company period % has no effective functional currency', NEW.code
+            USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT p.threshold_amount INTO v_threshold
+      FROM platform.approval_policy p
+     WHERE p.tenant_id = NEW.tenant_id AND p.company_id = NEW.company_id
+       AND p.action_kind = 'PERIOD_CLOSE' AND p.currency = v_currency AND p.is_active
+       AND p.effective_from <= NEW.ends_on
+     ORDER BY p.effective_from DESC
+     LIMIT 1;
+    IF v_threshold IS NOT NULL AND v_threshold <= 0 THEN
+        SELECT a.status, a.amount, a.currency
+          INTO v_request_status, v_request_amount, v_request_currency
+          FROM platform.approval_request a
+         WHERE a.tenant_id = NEW.tenant_id AND a.company_id = NEW.company_id
+           AND a.action_kind = 'PERIOD_CLOSE' AND a.subject_table = 'fin.fiscal_period'
+           AND a.subject_id = NEW.id
+         ORDER BY a.requested_at DESC
+         LIMIT 1;
+        IF v_request_status IS DISTINCT FROM 'APPROVED'
+           OR v_request_amount IS DISTINCT FROM 0
+           OR v_request_currency IS DISTINCT FROM v_currency THEN
+            RAISE EXCEPTION 'FIN-CLOSE-COMPANY-APPROVAL: company period % requires an approved close request', NEW.code
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
 ALTER TABLE inv.stock_movement_line
     ADD COLUMN IF NOT EXISTS unit_cost numeric(20,4),
     ADD COLUMN IF NOT EXISTS specific_allocations jsonb;

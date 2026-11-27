@@ -59,6 +59,12 @@ def test_valuation_posts_balanced_idempotent_journals_and_reconciles_on_close() 
     assert "coalesce(sum(l.base_debit - l.base_credit), 0)" in SQL
 
 
+def test_e47_extends_the_database_close_proof_to_all_nine_checklist_steps() -> None:
+    assert "create or replace function fin.assert_company_period_close_proof()" in SQL
+    assert "('inventory_valuation_reconciled')" in SQL
+    assert "if v_steps <> 9 then" in SQL
+
+
 def test_value_ledger_is_append_only_and_keeps_scope_and_gl_mapping_keys() -> None:
     assert "before update or delete on inv.valuation_event" in SQL
     assert "before update or delete on inv.valuation_allocation" in SQL
