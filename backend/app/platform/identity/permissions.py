@@ -69,6 +69,15 @@ class Permission(StrEnum):
     GRIR_WRITE_OFF = "procurement.gr_ir.write_off"
     # --- accruing what was received before the declaration (epic E26) -----
     GRIR_CATCH_UP = "procurement.gr_ir.catch_up"
+    # --- inventory quantity ledger (epic E46) -----------------------------
+    INVENTORY_READ = "inventory.stock.read"
+    INVENTORY_ITEM_MANAGE = "inventory.item.manage"
+    INVENTORY_WAREHOUSE_MANAGE = "inventory.warehouse.manage"
+    INVENTORY_RECEIVE = "inventory.movement.receive"
+    INVENTORY_ISSUE = "inventory.movement.issue"
+    INVENTORY_TRANSFER = "inventory.movement.transfer"
+    INVENTORY_ADJUST = "inventory.movement.adjust"
+    INVENTORY_VERIFY = "inventory.balance.verify"
     # --- the scheduler (epic E11) ----------------------------------------
     JOB_READ = "platform.job.read"
     JOB_MANAGE = "platform.job.manage"
@@ -129,6 +138,14 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         # to, which is the balance-sheet decision of E09 taken for history. A machine may read what is stranded
         # and may never accrue it.
         Permission.GRIR_CATCH_UP,
+        # ADR-0008 for inventory: receiving, issuing, transferring, and adjusting stock change a physical asset.
+        Permission.INVENTORY_ITEM_MANAGE,
+        Permission.INVENTORY_WAREHOUSE_MANAGE,
+        Permission.INVENTORY_RECEIVE,
+        Permission.INVENTORY_ISSUE,
+        Permission.INVENTORY_TRANSFER,
+        Permission.INVENTORY_ADJUST,
+        Permission.INVENTORY_VERIFY,
         # ADR-0008 for the scheduler: a machine may read the schedule and the run history, and may
         # never declare that a job exists, run one now, or decide that a failure should be retried.
         Permission.JOB_MANAGE,
@@ -163,6 +180,7 @@ SYSTEM_ROLES: dict[str, tuple[str, frozenset[Permission]]] = {
                 Permission.ENTRY_READ,
                 Permission.PARTY_READ,
                 Permission.AR_READ,
+                Permission.INVENTORY_READ,
             }
         ),
     ),

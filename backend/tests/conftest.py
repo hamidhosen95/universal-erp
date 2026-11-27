@@ -142,6 +142,7 @@ def migrated(live_admin_url: str) -> None:
         # `prc` first: its tables reference `fin`, and a leftover one would let `IF NOT EXISTS`
         # silently keep a table whose foreign keys the cascade had already dropped.
         conn.exec_driver_sql("DROP SCHEMA IF EXISTS prc CASCADE")
+        conn.exec_driver_sql("DROP SCHEMA IF EXISTS inv CASCADE")
         conn.exec_driver_sql("DROP SCHEMA IF EXISTS fin CASCADE")
         conn.exec_driver_sql("DROP SCHEMA IF EXISTS platform CASCADE")
         apply_sql_files(conn, sql_files())
