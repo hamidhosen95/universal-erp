@@ -57,7 +57,5 @@ def downgrade() -> None:
     if has_data:
         raise RuntimeError("Downgrade 0049 is refused while inventory definitions or movement history exist.")
     conn.exec_driver_sql("DROP SCHEMA inv CASCADE")
-    conn.exec_driver_sql(
-        "DELETE FROM platform.role_permission WHERE permission_code LIKE 'inventory.%'"
-    )
+    conn.exec_driver_sql("DELETE FROM platform.role_permission WHERE permission_code LIKE 'inventory.%'")
     conn.exec_driver_sql("DELETE FROM platform.permission WHERE code LIKE 'inventory.%'")

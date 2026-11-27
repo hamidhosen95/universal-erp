@@ -287,10 +287,13 @@ def test_balance_verifier_detects_drift_and_operator_rebuild_restores_ledger_par
     )
     assert service.verify_balances(tenant, actor=human).consistent is True
     with tenant_session(uuid.uuid4()) as foreign_session:
-        assert foreign_session.execute(
-            text("SELECT count(*) FROM inv.stock_balance WHERE item_id = :item"),
-            {"item": item_id},
-        ).scalar_one() == 0
+        assert (
+            foreign_session.execute(
+                text("SELECT count(*) FROM inv.stock_balance WHERE item_id = :item"),
+                {"item": item_id},
+            ).scalar_one()
+            == 0
+        )
 
     with admin_session() as session:
         session.execute(
