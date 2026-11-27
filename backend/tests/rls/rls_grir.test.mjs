@@ -256,8 +256,8 @@ const tables = await db.query(
     where n.nspname='prc' and c.relkind='r' order by c.relname`,
 );
 check(
-  'the catch-up is the eighth procurement table',
-  tables.rows.length === 8,
+  'the catch-up, proposal and company scope tables are all present',
+  tables.rows.length === 12,
   tables.rows.map((r) => r.relname).join(','),
 );
 const control = tables.rows.find((r) => r.relname === 'control_account');
@@ -326,9 +326,9 @@ const writeOffTriggers = await db.query(
      from pg_trigger where tgrelid='prc.gr_ir_write_off'::regclass and not tgisinternal`,
 );
 check(
-  'three triggers: the guard, the deferred proof and the immutability one',
+  'release triggers include the base guards and company block/scope gates',
   writeOffTriggers.rows[0]?.names ===
-    'trg_gr_ir_write_off_guard,trg_gr_ir_write_off_immutable,trg_gr_ir_write_off_proof,trg_gr_ir_write_off_truncate',
+    'trg_company_grir_write_off_approved,trg_company_grir_write_off_block,trg_company_grir_write_off_proof,trg_company_grir_write_off_scope,trg_gr_ir_write_off_guard,trg_gr_ir_write_off_immutable,trg_gr_ir_write_off_proof,trg_gr_ir_write_off_truncate',
   writeOffTriggers.rows[0]?.names ?? '',
 );
 
@@ -406,9 +406,9 @@ const catchUpTriggers = await db.query(
      from pg_trigger where tgrelid='prc.gr_ir_catch_up'::regclass and not tgisinternal`,
 );
 check(
-  'four triggers: the guard, the deferred proof, the immutability one and the truncate one',
+  'catch-up triggers include the base guards and company block/scope gates',
   catchUpTriggers.rows[0]?.names ===
-    'trg_gr_ir_catch_up_guard,trg_gr_ir_catch_up_immutable,trg_gr_ir_catch_up_proof,trg_gr_ir_catch_up_truncate',
+    'trg_company_grir_catch_up_approved,trg_company_grir_catch_up_batch_complete,trg_company_grir_catch_up_block,trg_company_grir_catch_up_proof,trg_company_grir_catch_up_scope,trg_gr_ir_catch_up_guard,trg_gr_ir_catch_up_immutable,trg_gr_ir_catch_up_proof,trg_gr_ir_catch_up_truncate',
   catchUpTriggers.rows[0]?.names ?? '',
 );
 

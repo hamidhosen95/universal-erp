@@ -157,9 +157,9 @@ def test_an_order_carries_a_version_and_never_a_second_total() -> None:
     assert "total_amount" not in columns, "the total is summed from lines, not stored beside them"
 
 
-# ------------------------------------------------------------------ the fifth action kind
-def test_the_fifth_action_kind_is_closed_and_mapped() -> None:
-    assert len(ActionKind) == 5
+# ------------------------------------------------------------------ the sixth action kind
+def test_the_sixth_action_kind_is_closed_and_mapped() -> None:
+    assert len(ActionKind) == 6
     assert ActionKind.PURCHASE_ORDER.value == "PURCHASE_ORDER"
     assert SUBJECT_TABLE[ActionKind.PURCHASE_ORDER.value] == "prc.purchase_order"
     assert set(SUBJECT_TABLE) == {member.value for member in ActionKind}
@@ -219,8 +219,8 @@ def test_the_seed_file_declares_the_same_five_codes() -> None:
 # ------------------------------------------------------------------ the codes a client sees
 def test_every_procurement_code_has_an_http_status() -> None:
     codes = [code for code in ErrorCode if str(code).startswith("PROC-")]
-    # 16 through E09, plus E24's three write-off, E25's two restore and E26's three catch-up refusals.
-    assert len(codes) == 24
+    # E09 through E26, plus ADR-0058's proposal validation refusal.
+    assert len(codes) == 25
     for code in codes:
         assert code in _STATUS_BY_CODE, f"{code} has no status, so it would answer 500"
     assert _STATUS_BY_CODE[ErrorCode.PROC_ORDER_UNKNOWN] == 404
@@ -293,6 +293,10 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         # E48 — company declaration ownership and company-unit validation.
         "ORG-ACCOUNT-COMPANY-CONFLICT",
         "ORG-COMPANY-CONFIG-INVALID",
+        "ORG-COMPANY-CONFIG-INCOMPLETE",
+        "ORG-COMPANY-UNCONFIRMED",
+        "PROC-GRIR-APPROVAL-INVALID",
+        "APPROVAL-NOT-APPROVED",
     }
     sql_all = (
         _sql("96_procurement.sql")
@@ -300,8 +304,11 @@ def test_the_service_translates_every_code_it_can_receive() -> None:
         + _sql("103_gr_ir_write_off.sql")
         + _sql("104_gr_ir_write_off_restore.sql")
         + _sql("105_gr_ir_catch_up.sql")
+        + _sql("114_company_configuration.sql")
         + _sql("122_company_grir_control.sql")
         + _sql("124_company_grir_posting_gate.sql")
+        + _sql("131_company_grir_approval_proposals.sql")
+        + _sql("132_company_grir_approval_execution.sql")
     )
     for marker, code in grir._DB_ERROR_CODES:  # noqa: SLF001
         assert marker == str(code), f"{marker} does not match its code {code}"

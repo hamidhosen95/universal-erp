@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS platform.approval_policy (
     version             integer     NOT NULL DEFAULT 1,
     CONSTRAINT approval_policy_action_chk CHECK (
         action_kind IN ('AP_PAYMENT', 'AP_BILL_POST', 'JOURNAL_POST', 'PERIOD_CLOSE',
-                        'PURCHASE_ORDER')
+                        'PURCHASE_ORDER', 'GRIR_RELEASE')
     ),
     CONSTRAINT approval_policy_threshold_chk CHECK (threshold_amount >= 0),
     CONSTRAINT approval_policy_currency_chk CHECK (currency ~ '^[A-Z]{3}$')
@@ -80,11 +80,11 @@ CREATE TABLE IF NOT EXISTS platform.approval_request (
     version         integer     NOT NULL DEFAULT 1,
     CONSTRAINT approval_request_action_chk CHECK (
         action_kind IN ('AP_PAYMENT', 'AP_BILL_POST', 'JOURNAL_POST', 'PERIOD_CLOSE',
-                        'PURCHASE_ORDER')
+                        'PURCHASE_ORDER', 'GRIR_RELEASE')
     ),
     CONSTRAINT approval_request_subject_chk CHECK (
         subject_table IN ('fin.ap_document', 'fin.journal_entry', 'fin.fiscal_period',
-                          'prc.purchase_order')
+                          'prc.purchase_order', 'prc.gr_ir_approval_proposal')
     ),
     CONSTRAINT approval_request_status_chk CHECK (
         status IN ('REQUESTED', 'APPROVED', 'REJECTED', 'CANCELLED')

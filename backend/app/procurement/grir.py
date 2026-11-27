@@ -41,13 +41,20 @@ from sqlalchemy.orm import Session
 
 from app.finance import service as ledger
 from app.finance.models import Account, JournalEntry, JournalLine
+from app.platform.approval import service as approval_service
+from app.platform.approval.schemas import ActionKind, RequestCreate
 from app.platform.audit import service as audit
 from app.platform.clock import tenant_business_date
 from app.platform.db.tenancy import tenant_session
 from app.platform.errors import AppError, ErrorCode
 from app.platform.identity.principal import Principal
 from app.platform.ids import uuid7
-from app.procurement.models import CompanyControlAccount, ControlAccount
+from app.procurement.models import (
+    CompanyControlAccount,
+    ControlAccount,
+    GrIrApprovalProposal,
+)
+from app.procurement.schemas import GrirApprovalExecutionRead, GrirApprovalProposalRead
 
 ZERO = Decimal("0")
 #: The widest difference between a ledger balance and the valued schedule that still counts as
@@ -74,7 +81,12 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
     ("PROC-GRIR-ACCOUNT-INVALID", ErrorCode.PROC_GRIR_ACCOUNT_INVALID),
     ("ORG-ACCOUNT-COMPANY-CONFLICT", ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT),
     ("ORG-COMPANY-CONFIG-INVALID", ErrorCode.ORG_COMPANY_CONFIG_INVALID),
+    ("ORG-COMPANY-CONFIG-INCOMPLETE", ErrorCode.ORG_COMPANY_CONFIG_INCOMPLETE),
+    ("ORG-COMPANY-UNCONFIRMED", ErrorCode.ORG_COMPANY_UNCONFIRMED),
     ("PROC-GRIR-LEG-INVALID", ErrorCode.PROC_GRIR_LEG_INVALID),
+    ("PROC-GRIR-APPROVAL-INVALID", ErrorCode.PROC_GRIR_APPROVAL_INVALID),
+    ("APPROVAL-NOT-APPROVED", ErrorCode.APPROVAL_NOT_APPROVED),
+    ("ORG-ACCOUNT-COMPANY-CONFLICT", ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT),
 )
 
 
@@ -1498,6 +1510,644 @@ def _choose_lines(
             )
         chosen.append((line, quantity))
     return chosen
+
+
+def create_company_approval_proposal(
+    tenant_id: uuid.UUID,
+    *,
+    company_id: uuid.UUID,
+    operation_kind: str,
+    effective_on: datetime.date,
+    reason: str,
+    actor: Principal,
+    order_no: str | None = None,
+    line_no: int | None = None,
+    quantity: Decimal | None = None,
+    write_off_id: uuid.UUID | None = None,
+    lines: Sequence[CatchUpRequest] = (),
+    correlation_id: str | None = None,
+) -> GrirApprovalProposalRead:
+    """Freeze a server-calculated company GR/IR proposal and its request in one transaction.
+
+    This endpoint only submits an immutable ask. Execution is a separate operation that requires the
+    exact independent approval and creates release rows and journals atomically.
+    """
+    if operation_kind not in {"WRITE_OFF", "RESTORE", "CATCH_UP"}:
+        raise AppError(ErrorCode.APPROVAL_REQUEST_INVALID, "unsupported GR/IR proposal operation")
+    reason = _released_reason(
+        reason,
+        ErrorCode.PROC_GRIR_CATCH_UP_INVALID
+        if operation_kind == "CATCH_UP"
+        else ErrorCode.PROC_GRIR_WRITE_OFF_INVALID,
+        "catch-up" if operation_kind == "CATCH_UP" else "write-off",
+    )
+    if operation_kind == "CATCH_UP":
+        reason = _catch_up_reason(reason)
+
+    with tenant_session(tenant_id, actor) as session:
+        _assert_company_scope(session, tenant_id, company_id)
+        try:
+            session.execute(
+                text("SELECT platform.assert_company_posting_ready(:tenant, :company, :on_date)"),
+                {"tenant": str(tenant_id), "company": str(company_id), "on_date": effective_on},
+            )
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        ledger._find_period(session, tenant_id, effective_on, company_id=company_id)  # noqa: SLF001
+
+        settings = _company_settings_in_session(session, tenant_id, company_id)
+        if not settings.declared or settings.account_id is None:
+            raise AppError(
+                ErrorCode.PROC_GRIR_NOT_DECLARED,
+                "this company has no GR/IR account; configure it before requesting a release or catch-up",
+            )
+        currency = _functional_currency(session, tenant_id, company_id=company_id, on_date=effective_on)
+        proposal_lines: list[dict[str, str]] = []
+        proposal_extras: dict[str, object] = {}
+
+        if operation_kind == "WRITE_OFF":
+            if not order_no or line_no is None or quantity is None:
+                raise AppError(
+                    ErrorCode.PROC_GRIR_WRITE_OFF_INVALID,
+                    "a write-off proposal needs an order line and quantity",
+                )
+            qty = _released_quantity(quantity, ErrorCode.PROC_GRIR_WRITE_OFF_INVALID, "write-off")
+            row = session.execute(
+                text(
+                    """
+                    SELECT l.id AS line_id, l.line_no, l.unit_price, l.billed_quantity,
+                           a.company_id AS account_company_id,
+                           round(coalesce((
+                               SELECT sum(g.quantity)
+                                 FROM prc.goods_receipt_line g
+                                 JOIN prc.goods_receipt r ON r.tenant_id = g.tenant_id AND r.id = g.receipt_id
+                                WHERE g.tenant_id = l.tenant_id AND g.order_line_id = l.id
+                                  AND g.company_id = :company AND r.company_id = :company
+                                  AND r.received_on <= :on_date
+                           ), 0), 4) AS received,
+                           prc.gr_ir_written_off_scoped(l.id, :company, :on_date) AS released
+                      FROM prc.purchase_order_line l
+                      JOIN prc.purchase_order o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
+                      JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                     WHERE l.tenant_id = :tenant AND o.company_id = :company
+                       AND o.order_no = :order_no AND l.line_no = :line_no
+                     FOR UPDATE OF l
+                    """
+                ),
+                {
+                    "tenant": str(tenant_id),
+                    "company": str(company_id),
+                    "on_date": effective_on,
+                    "order_no": order_no,
+                    "line_no": line_no,
+                },
+            ).first()
+            if row is None:
+                raise AppError(
+                    ErrorCode.PROC_ORDER_UNKNOWN, f"company order {order_no} has no line {line_no}"
+                )
+            if row.account_company_id != company_id:
+                raise AppError(
+                    ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT,
+                    "the order line account is not owned by this company",
+                )
+            room = round(
+                Decimal(str(row.received)) - Decimal(str(row.billed_quantity)) - Decimal(str(row.released)), 4
+            )
+            if qty > room:
+                raise AppError(
+                    ErrorCode.PROC_GRIR_WRITE_OFF_OVER,
+                    f"only {room} remains outstanding on this company order line",
+                )
+            unit_price = Decimal(str(row.unit_price))
+            proposal_lines.append(
+                {
+                    "order_line_id": str(row.line_id),
+                    "order_no": order_no,
+                    "line_no": str(line_no),
+                    "quantity": str(qty),
+                    "unit_price": str(unit_price),
+                    "amount": str(round(qty * unit_price, 4)),
+                }
+            )
+
+        elif operation_kind == "RESTORE":
+            if write_off_id is None or quantity is None:
+                raise AppError(
+                    ErrorCode.PROC_GRIR_RESTORE_INVALID, "a restore proposal needs a write-off and quantity"
+                )
+            qty = _released_quantity(quantity, ErrorCode.PROC_GRIR_RESTORE_INVALID, "restore")
+            row = session.execute(
+                text(
+                    """
+                    SELECT w.id AS write_off_id, w.order_line_id, w.kind, w.quantity AS released_quantity,
+                           w.written_off_on, l.line_no, l.unit_price, o.order_no, o.company_id,
+                           coalesce((SELECT sum(r.quantity) FROM prc.gr_ir_write_off r
+                                      WHERE r.tenant_id = w.tenant_id AND r.restores_id = w.id
+                                        AND r.company_id = :company), 0) AS restored_quantity
+                      FROM prc.gr_ir_write_off w
+                      JOIN prc.purchase_order_line l ON l.tenant_id = w.tenant_id AND l.id = w.order_line_id
+                      JOIN prc.purchase_order o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
+                     WHERE w.tenant_id = :tenant AND w.id = :write_off_id
+                       AND w.company_id = :company AND o.company_id = :company
+                     FOR UPDATE OF w, l
+                    """
+                ),
+                {"tenant": str(tenant_id), "company": str(company_id), "write_off_id": str(write_off_id)},
+            ).first()
+            if row is None or row.kind != "WRITE_OFF":
+                raise AppError(
+                    ErrorCode.PROC_GRIR_RESTORE_INVALID, "the named company write-off does not exist"
+                )
+            if row.written_off_on > effective_on:
+                raise AppError(ErrorCode.PROC_GRIR_RESTORE_INVALID, "a restore cannot predate its write-off")
+            room = round(Decimal(str(row.released_quantity)) - Decimal(str(row.restored_quantity)), 4)
+            if qty > room:
+                raise AppError(ErrorCode.PROC_GRIR_RESTORE_OVER, f"only {room} remains restorable")
+            unit_price = Decimal(str(row.unit_price))
+            proposal_lines.append(
+                {
+                    "order_line_id": str(row.order_line_id),
+                    "order_no": str(row.order_no),
+                    "line_no": str(row.line_no),
+                    "quantity": str(qty),
+                    "unit_price": str(unit_price),
+                    "amount": str(round(qty * unit_price, 4)),
+                }
+            )
+            proposal_extras["restores_id"] = str(write_off_id)
+
+        else:
+            rows = session.execute(
+                text(
+                    """
+                    SELECT l.id AS line_id, l.account_id, o.order_no, l.line_no, l.unit_price,
+                           a.code AS account_code,
+                           round(coalesce((SELECT sum(g.quantity)
+                               FROM prc.goods_receipt_line g
+                               JOIN prc.goods_receipt r ON r.tenant_id = g.tenant_id AND r.id = g.receipt_id
+                              WHERE g.tenant_id = l.tenant_id AND g.order_line_id = l.id
+                                AND g.company_id = :company AND r.company_id = :company AND r.entry_id IS NULL), 0), 4) AS stranded,
+                           prc.gr_ir_caught_up_scoped(l.id, :company) AS caught_up
+                      FROM prc.purchase_order_line l
+                      JOIN prc.purchase_order o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
+                      JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                     WHERE l.tenant_id = :tenant AND o.company_id = :company AND a.company_id = :company
+                     ORDER BY o.order_no, l.line_no
+                     FOR UPDATE OF l
+                    """
+                ),
+                {"tenant": str(tenant_id), "company": str(company_id)},
+            ).all()
+            stranded = {
+                (str(row.order_no), int(row.line_no)): StrandedLine(
+                    line_id=row.line_id,
+                    account_id=row.account_id,
+                    order_no=str(row.order_no),
+                    line_no=int(row.line_no),
+                    account_code=str(row.account_code),
+                    stranded=Decimal(str(row.stranded)),
+                    caught_up=Decimal(str(row.caught_up)),
+                    unit_price=Decimal(str(row.unit_price)),
+                    company_id=company_id,
+                )
+                for row in rows
+                if Decimal(str(row.stranded)) - Decimal(str(row.caught_up)) > 0
+            }
+            chosen = _choose_lines(lines, stranded)
+            if len(chosen) > 200:
+                raise AppError(
+                    ErrorCode.PROC_GRIR_CATCH_UP_INVALID, "a catch-up proposal may include at most 200 lines"
+                )
+            for line, qty in chosen:
+                proposal_lines.append(
+                    {
+                        "order_line_id": str(line.line_id),
+                        "order_no": line.order_no,
+                        "line_no": str(line.line_no),
+                        "quantity": str(qty),
+                        "unit_price": str(line.unit_price),
+                        "amount": str(round(qty * line.unit_price, 4)),
+                    }
+                )
+
+        total = round(sum((Decimal(item["amount"]) for item in proposal_lines), ZERO), 4)
+        if total <= 0:
+            raise AppError(
+                ErrorCode.PROC_GRIR_CATCH_UP_INVALID, "a GR/IR approval proposal must have a positive amount"
+            )
+        snapshot: dict[str, object] = {
+            "operation_kind": operation_kind,
+            "company_id": str(company_id),
+            "effective_on": effective_on.isoformat(),
+            "reason": reason,
+            "lines": proposal_lines,
+            **proposal_extras,
+        }
+        proposal = GrIrApprovalProposal(
+            id=uuid7(),
+            tenant_id=tenant_id,
+            company_id=company_id,
+            operation_kind=operation_kind,
+            snapshot=snapshot,
+            amount=total,
+            currency=currency,
+            effective_on=effective_on,
+            reason=reason,
+            created_by=actor.user_id,
+        )
+        session.add(proposal)
+        try:
+            session.flush()
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        approval_request = approval_service.request_in_session(
+            session,
+            tenant_id,
+            RequestCreate(
+                action_kind=ActionKind.GRIR_RELEASE,
+                company_id=company_id,
+                subject_id=proposal.id,
+                amount=total,
+                currency=currency,
+            ),
+            actor=actor,
+            correlation_id=correlation_id,
+        )
+        session.refresh(proposal)
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.gr_ir.approval_proposal",
+            entity_type="prc.gr_ir_approval_proposal",
+            entity_id=proposal.id,
+            correlation_id=correlation_id,
+            detail={
+                "operation_kind": operation_kind,
+                "company_id": str(company_id),
+                "amount": str(total),
+                "approval_request_id": str(approval_request.id),
+            },
+        )
+        return GrirApprovalProposalRead(
+            id=proposal.id,
+            company_id=proposal.company_id,
+            operation_kind=proposal.operation_kind,
+            amount=proposal.amount,
+            currency=proposal.currency,
+            effective_on=proposal.effective_on,
+            reason=proposal.reason,
+            snapshot=proposal.snapshot,
+            created_at=proposal.created_at,
+            created_by=proposal.created_by,
+            approval_request_id=approval_request.id,
+            approval_status=approval_request.status,
+        )
+
+
+def execute_company_approval_proposal(
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    proposal_id: uuid.UUID,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> GrirApprovalExecutionRead:
+    """Atomically consume an approved proposal into company release rows and balanced journals."""
+    if actor.is_ai or actor.actor_type != "HUMAN":
+        raise AppError(ErrorCode.AUTH_AI_DENIED, "company GR/IR execution requires an acting human")
+    actor_id = actor.user_id
+    if actor_id is None:
+        raise AppError(ErrorCode.AUTH_FORBIDDEN, "company GR/IR execution requires a user identity")
+    with tenant_session(tenant_id, actor) as session:
+        row = session.execute(
+            text(
+                """
+                SELECT p.id, p.company_id, p.operation_kind, p.snapshot, p.amount, p.currency,
+                       p.effective_on, p.reason, p.created_by,
+                       r.id AS approval_request_id, r.status AS approval_status,
+                       r.requested_by, r.decided_by
+                  FROM prc.gr_ir_approval_proposal p
+                  JOIN platform.approval_request r
+                    ON r.tenant_id = p.tenant_id AND r.company_id = p.company_id
+                   AND r.action_kind = 'GRIR_RELEASE'
+                   AND r.subject_table = 'prc.gr_ir_approval_proposal' AND r.subject_id = p.id
+                 WHERE p.tenant_id = :tenant AND p.company_id = :company AND p.id = :proposal
+                 FOR UPDATE OF p, r
+                """
+            ),
+            {"tenant": str(tenant_id), "company": str(company_id), "proposal": str(proposal_id)},
+        ).first()
+        if row is None:
+            raise AppError(ErrorCode.APPROVAL_SUBJECT_UNKNOWN, "no such GR/IR proposal in this company")
+        permission = (
+            "procurement.gr_ir.catch_up"
+            if row.operation_kind == "CATCH_UP"
+            else "procurement.gr_ir.write_off"
+        )
+        if not actor.has(permission):
+            raise AppError(ErrorCode.AUTH_FORBIDDEN, f"execution requires {permission}")
+        if row.approval_status != "APPROVED" or row.requested_by != row.created_by:
+            raise AppError(ErrorCode.APPROVAL_NOT_APPROVED, "the company GR/IR proposal is not approved")
+        if row.decided_by is None or row.decided_by == row.requested_by:
+            raise AppError(
+                ErrorCode.APPROVAL_SELF_DENIED, "the maker cannot execute a self-approved proposal"
+            )
+        if row.snapshot.get("operation_kind") != row.operation_kind or row.snapshot.get("company_id") != str(
+            company_id
+        ):
+            raise AppError(
+                ErrorCode.PROC_GRIR_APPROVAL_INVALID, "proposal metadata differs from its frozen snapshot"
+            )
+
+        action_request = approval_service.require_approval(
+            session,
+            tenant_id=tenant_id,
+            action_kind=ActionKind.GRIR_RELEASE.value,
+            subject_id=proposal_id,
+            amount=Decimal(str(row.amount)),
+            currency=str(row.currency),
+            on_date=row.effective_on,
+            company_id=company_id,
+        )
+        if action_request is None:  # defensive: GRIR_RELEASE never falls through the mandatory gate
+            raise AppError(ErrorCode.APPROVAL_REQUIRED, "company GR/IR release requires an approved request")
+
+        if row.operation_kind in {"WRITE_OFF", "RESTORE"}:
+            if session.execute(
+                text("SELECT 1 FROM prc.gr_ir_write_off WHERE tenant_id=:tenant AND id=:proposal"),
+                {"tenant": str(tenant_id), "proposal": str(proposal_id)},
+            ).first():
+                raise AppError(ErrorCode.CONFLICT, "this approved proposal has already been executed")
+        elif session.execute(
+            text("SELECT 1 FROM prc.gr_ir_catch_up WHERE tenant_id=:tenant AND batch_id=:proposal LIMIT 1"),
+            {"tenant": str(tenant_id), "proposal": str(proposal_id)},
+        ).first():
+            raise AppError(ErrorCode.CONFLICT, "this approved catch-up proposal has already been executed")
+
+        _assert_company_scope(session, tenant_id, company_id)
+        try:
+            session.execute(
+                text("SELECT platform.assert_company_posting_ready(:tenant, :company, :on_date)"),
+                {"tenant": str(tenant_id), "company": str(company_id), "on_date": row.effective_on},
+            )
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        period = ledger._find_period(session, tenant_id, row.effective_on, company_id=company_id)  # noqa: SLF001
+        settings = _company_settings_in_session(session, tenant_id, company_id)
+        if not settings.declared or settings.account_id is None:
+            raise AppError(ErrorCode.PROC_GRIR_NOT_DECLARED, "this company has no GR/IR account")
+        snapshot_lines = row.snapshot.get("lines")
+        if not isinstance(snapshot_lines, list) or not snapshot_lines:
+            raise AppError(
+                ErrorCode.PROC_GRIR_APPROVAL_INVALID, "approved proposal has no immutable line snapshot"
+            )
+        if row.operation_kind != "CATCH_UP" and len(snapshot_lines) != 1:
+            raise AppError(
+                ErrorCode.PROC_GRIR_APPROVAL_INVALID, "single-line proposal has an invalid line count"
+            )
+        if row.operation_kind == "CATCH_UP" and len(snapshot_lines) > 200:
+            raise AppError(
+                ErrorCode.PROC_GRIR_APPROVAL_INVALID, "catch-up proposal exceeds the supported batch size"
+            )
+
+        session.execute(
+            text("SELECT set_config('app.grir_approval_proposal_id', :proposal, true)"),
+            {"proposal": str(proposal_id)},
+        )
+        entry_ids: list[uuid.UUID] = []
+        for item in snapshot_lines:
+            if not isinstance(item, dict):
+                raise AppError(ErrorCode.PROC_GRIR_APPROVAL_INVALID, "proposal line snapshot is malformed")
+            try:
+                line_id = uuid.UUID(str(item["order_line_id"]))
+                quantity = _released_quantity(
+                    Decimal(str(item["quantity"])),
+                    ErrorCode.PROC_GRIR_APPROVAL_INVALID,
+                    "approved GR/IR operation",
+                )
+                amount = round(Decimal(str(item["amount"])), 4)
+                unit_price = round(Decimal(str(item["unit_price"])), 4)
+            except (KeyError, TypeError, ValueError) as exc:
+                raise AppError(
+                    ErrorCode.PROC_GRIR_APPROVAL_INVALID, "proposal line snapshot is malformed"
+                ) from exc
+            line = session.execute(
+                text(
+                    """
+                    SELECT l.id AS line_id, l.account_id, l.unit_price, l.line_no,
+                           o.order_no, o.company_id, a.company_id AS account_company_id
+                      FROM prc.purchase_order_line l
+                      JOIN prc.purchase_order o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
+                      JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
+                     WHERE l.tenant_id = :tenant AND l.id = :line AND o.company_id = :company
+                     FOR UPDATE OF l
+                    """
+                ),
+                {"tenant": str(tenant_id), "line": str(line_id), "company": str(company_id)},
+            ).first()
+            if line is None or line.account_company_id != company_id:
+                raise AppError(
+                    ErrorCode.ORG_ACCOUNT_COMPANY_CONFLICT,
+                    "approved line is no longer in the exact company scope",
+                )
+            if (
+                Decimal(str(line.unit_price)) != unit_price
+                or str(line.order_no) != item.get("order_no")
+                or int(line.line_no) != int(item.get("line_no", 0))
+                or amount != round(quantity * unit_price, 4)
+            ):
+                raise AppError(
+                    ErrorCode.PROC_GRIR_APPROVAL_INVALID, "approved proposal no longer matches the order line"
+                )
+            releasing = row.operation_kind == "WRITE_OFF"
+            restoring = row.operation_kind == "RESTORE"
+            catch_up = row.operation_kind == "CATCH_UP"
+            if not (releasing or restoring or catch_up):
+                raise AppError(ErrorCode.PROC_GRIR_APPROVAL_INVALID, "unknown operation in approved proposal")
+            source_id = uuid7() if catch_up else proposal_id
+            entry = JournalEntry(
+                id=uuid7(),
+                tenant_id=tenant_id,
+                company_id=company_id,
+                entry_no=ledger._next_entry_no(session, tenant_id),  # noqa: SLF001
+                entry_date=row.effective_on,
+                period_id=period.id,
+                currency=str(row.currency),
+                fx_rate=Decimal("1"),
+                description=(f"GR/IR {row.operation_kind.lower()} — {line.order_no} line {line.line_no}"),
+                source_type="PRC_GRIR_CATCH_UP" if catch_up else "PRC_GRIR_WRITE_OFF",
+                source_id=str(source_id),
+                status="DRAFT",
+                correlation_id=correlation_id,
+                created_by=actor_id,
+            )
+            session.add(entry)
+            session.flush()
+            if releasing:
+                legs = ((settings.account_id, amount, ZERO), (line.account_id, ZERO, amount))
+            else:
+                legs = ((line.account_id, amount, ZERO), (settings.account_id, ZERO, amount))
+            for leg_no, (account_id, debit, credit) in enumerate(legs, start=1):
+                session.add(
+                    JournalLine(
+                        id=uuid7(),
+                        tenant_id=tenant_id,
+                        entry_id=entry.id,
+                        line_no=leg_no,
+                        account_id=line.account_id if account_id is None else account_id,
+                        debit=debit,
+                        credit=credit,
+                        currency=entry.currency,
+                        fx_rate=Decimal("1"),
+                        memo=f"approved {row.operation_kind.lower()} of {line.order_no} line {line.line_no}",
+                    )
+                )
+            session.flush()
+            if catch_up:
+                session.execute(
+                    text(
+                        """
+                        INSERT INTO prc.gr_ir_catch_up
+                            (id, tenant_id, company_id, batch_id, order_line_id, quantity, unit_price,
+                             amount, accrued_on, reason, entry_id, correlation_id, created_by)
+                        VALUES (:id, :tenant, :company, :batch, :line, :quantity, :unit_price,
+                                :amount, :effective_on, :reason, :entry, :correlation, :actor)
+                        """
+                    ),
+                    {
+                        "id": str(source_id),
+                        "tenant": str(tenant_id),
+                        "company": str(company_id),
+                        "batch": str(proposal_id),
+                        "line": str(line_id),
+                        "quantity": quantity,
+                        "unit_price": unit_price,
+                        "amount": amount,
+                        "effective_on": row.effective_on,
+                        "reason": row.reason,
+                        "entry": str(entry.id),
+                        "correlation": correlation_id,
+                        "actor": str(actor_id),
+                    },
+                )
+            else:
+                restores_id = uuid.UUID(str(row.snapshot["restores_id"])) if restoring else None
+                session.execute(
+                    text(
+                        """
+                        INSERT INTO prc.gr_ir_write_off
+                            (id, tenant_id, company_id, order_line_id, kind, restores_id, quantity,
+                             unit_price, amount, written_off_on, reason, entry_id, correlation_id, created_by)
+                        VALUES (:id, :tenant, :company, :line, :kind, :restores, :quantity,
+                                :unit_price, :amount, :effective_on, :reason, :entry, :correlation, :actor)
+                        """
+                    ),
+                    {
+                        "id": str(proposal_id),
+                        "tenant": str(tenant_id),
+                        "company": str(company_id),
+                        "line": str(line_id),
+                        "kind": "RESTORE" if restoring else "WRITE_OFF",
+                        "restores": str(restores_id) if restores_id else None,
+                        "quantity": quantity,
+                        "unit_price": unit_price,
+                        "amount": amount,
+                        "effective_on": row.effective_on,
+                        "reason": row.reason,
+                        "entry": str(entry.id),
+                        "correlation": correlation_id,
+                        "actor": str(actor_id),
+                    },
+                )
+            entry_ids.append(entry.id)
+            post_accrual(session, entry, actor)
+            audit.record(
+                session,
+                tenant_id=tenant_id,
+                principal=actor,
+                action=f"procurement.gr_ir.{row.operation_kind.lower()}",
+                entity_type="fin.journal_entry",
+                entity_id=entry.id,
+                correlation_id=correlation_id,
+                detail={
+                    "proposal_id": str(proposal_id),
+                    "order_no": str(line.order_no),
+                    "line_no": int(line.line_no),
+                    "quantity": str(quantity),
+                    "amount": str(amount),
+                },
+            )
+        try:
+            session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+        except DBAPIError as exc:
+            raise _translate(exc) from exc
+        audit.record(
+            session,
+            tenant_id=tenant_id,
+            principal=actor,
+            action="procurement.gr_ir.approval_proposal_execute",
+            entity_type="prc.gr_ir_approval_proposal",
+            entity_id=proposal_id,
+            correlation_id=correlation_id,
+            detail={
+                "operation_kind": row.operation_kind,
+                "company_id": str(company_id),
+                "amount": str(row.amount),
+                "entry_ids": [str(item) for item in entry_ids],
+            },
+        )
+        return GrirApprovalExecutionRead(
+            proposal_id=proposal_id,
+            company_id=company_id,
+            operation_kind=str(row.operation_kind),
+            amount=Decimal(str(row.amount)),
+            currency=str(row.currency),
+            completed_at=datetime.datetime.now(datetime.UTC),
+            completed_by=actor_id,
+            entry_ids=entry_ids,
+        )
+
+
+def get_company_approval_proposal(
+    tenant_id: uuid.UUID, company_id: uuid.UUID, proposal_id: uuid.UUID
+) -> GrirApprovalProposalRead:
+    """Expose the frozen lines and reason to a permitted approval reader/checker."""
+    with tenant_session(tenant_id) as session:
+        row = session.execute(
+            text(
+                """
+                SELECT p.id, p.company_id, p.operation_kind, p.amount, p.currency,
+                       p.effective_on, p.reason, p.snapshot, p.created_at, p.created_by,
+                       r.id AS approval_request_id, r.status AS approval_status
+                  FROM prc.gr_ir_approval_proposal p
+                  JOIN platform.approval_request r
+                    ON r.tenant_id = p.tenant_id AND r.company_id = p.company_id
+                   AND r.action_kind = 'GRIR_RELEASE'
+                   AND r.subject_table = 'prc.gr_ir_approval_proposal'
+                   AND r.subject_id = p.id
+                 WHERE p.tenant_id = :tenant AND p.company_id = :company AND p.id = :proposal
+                """
+            ),
+            {"tenant": str(tenant_id), "company": str(company_id), "proposal": str(proposal_id)},
+        ).first()
+    if row is None:
+        raise AppError(ErrorCode.APPROVAL_SUBJECT_UNKNOWN, "no such GR/IR proposal in this company")
+    return GrirApprovalProposalRead(
+        id=row.id,
+        company_id=row.company_id,
+        operation_kind=str(row.operation_kind),
+        amount=Decimal(str(row.amount)),
+        currency=str(row.currency),
+        effective_on=row.effective_on,
+        reason=str(row.reason),
+        snapshot=row.snapshot,
+        created_at=row.created_at,
+        created_by=row.created_by,
+        approval_request_id=row.approval_request_id,
+        approval_status=str(row.approval_status),
+    )
 
 
 def _record_catch_up_in_session(  # noqa: PLR0913 — one act, five facts, and the batch that names it

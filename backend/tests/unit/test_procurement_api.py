@@ -1,6 +1,6 @@
 """The procurement surface, without a database (epic E08).
 
-Twenty-two routes, and each one is asserted here for the three things a route can get wrong on its own:
+Thirty-two routes, and each one is asserted here for the three things a route can get wrong on its own:
 the **permission** it demands, the **status code** it answers with, and the **code** it reports
 when the service refuses. The service is substituted at the seam, so nothing below touches
 PostgreSQL — the behaviour of the guards themselves is in `tests/rls` and `tests/integration`.
@@ -140,6 +140,11 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/companies/{company_id}/gr-ir", "PUT"),
         ("/api/v1/procurement/companies/{company_id}/gr-ir/open", "GET"),
         ("/api/v1/procurement/companies/{company_id}/gr-ir/reconciliation", "GET"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/write-offs", "POST"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/restores", "POST"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/catch-ups", "POST"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/{proposal_id}", "GET"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/{proposal_id}/execute", "POST"),
         ("/api/v1/procurement/gr-ir/open", "GET"),
         ("/api/v1/procurement/gr-ir/reconciliation", "GET"),
         # E24 — releasing an accrual that will never be invoiced (D-60)
@@ -152,7 +157,7 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir/catch-ups", "GET"),
         ("/api/v1/procurement/gr-ir/catch-ups", "POST"),
     }
-    assert len(operations) == 29
+    assert len(operations) == 34
 
 
 def test_every_route_declares_a_permission_and_a_tag() -> None:
@@ -477,6 +482,111 @@ def test_company_grir_reports_are_exact_scope_and_remain_disabled(api: TestClien
     assert opened.json()["lines"] == []
     assert reconciled.json()["agrees"] is True
     assert called == {"open_company": company_id, "reconcile_company": company_id}
+
+
+def test_company_grir_proposal_routes_require_approval_authority_and_create_only_asks(
+    api: TestClient, as_principal, monkeypatch
+) -> None:  # type: ignore[no-untyped-def]
+    company_id = uuid.uuid4()
+    proposal_id = uuid.uuid4()
+    request_id = uuid.uuid4()
+    calls: list[dict[str, Any]] = []
+
+    def create(tenant_id, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append({"tenant_id": tenant_id, **kwargs})
+        return {
+            "id": proposal_id,
+            "company_id": kwargs["company_id"],
+            "operation_kind": kwargs["operation_kind"],
+            "amount": D("12"),
+            "currency": "BDT",
+            "effective_on": kwargs["effective_on"],
+            "reason": kwargs["reason"],
+            "snapshot": {"operation_kind": kwargs["operation_kind"], "lines": []},
+            "created_at": datetime.datetime(2026, 11, 14, tzinfo=datetime.UTC),
+            "created_by": USER,
+            "approval_request_id": request_id,
+            "approval_status": "REQUESTED",
+        }
+
+    monkeypatch.setattr(grir, "create_company_approval_proposal", create)
+    requests = [
+        (
+            "/write-offs",
+            {
+                "order_no": "CO-1",
+                "line_no": 1,
+                "quantity": "1",
+                "written_off_on": str(TODAY),
+                "reason": "damaged goods",
+            },
+            "WRITE_OFF",
+        ),
+        (
+            "/restores",
+            {
+                "write_off_id": str(uuid.uuid4()),
+                "quantity": "1",
+                "restored_on": str(TODAY),
+                "reason": "invoice arrived",
+            },
+            "RESTORE",
+        ),
+        (
+            "/catch-ups",
+            {
+                "lines": [{"order_no": "CO-1", "line_no": 1, "quantity": "1"}],
+                "accrued_on": str(TODAY),
+                "reason": "late accrual",
+            },
+            "CATCH_UP",
+        ),
+    ]
+    for suffix, body, kind in requests:
+        response = api.post(
+            f"/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals{suffix}",
+            json=body,
+        )
+        assert response.status_code == 201
+        assert response.json()["operation_kind"] == kind
+        assert response.json()["approval_status"] == "REQUESTED"
+    assert [call["operation_kind"] for call in calls] == [kind for _, _, kind in requests]
+    assert all(call["company_id"] == company_id for call in calls)
+
+    as_principal(principal(tenant_id=TENANT, permissions={Permission.GRIR_WRITE_OFF}))
+    response = api.post(
+        f"/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/write-offs",
+        json={"order_no": "CO-1", "line_no": 1, "quantity": "1", "reason": "damaged goods"},
+    )
+    assert response.status_code == 403
+    assert response.json()["code"] == ErrorCode.AUTH_FORBIDDEN.value
+
+
+def test_company_grir_proposal_reader_gets_the_frozen_snapshot(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    company_id = uuid.uuid4()
+    proposal_id = uuid.uuid4()
+    snapshot = {"operation_kind": "WRITE_OFF", "company_id": str(company_id), "lines": [{"quantity": "1"}]}
+    monkeypatch.setattr(
+        grir,
+        "get_company_approval_proposal",
+        lambda *_args: {
+            "id": proposal_id,
+            "company_id": company_id,
+            "operation_kind": "WRITE_OFF",
+            "amount": D("12"),
+            "currency": "BDT",
+            "effective_on": TODAY,
+            "reason": "damaged goods",
+            "snapshot": snapshot,
+            "created_at": datetime.datetime(2026, 11, 14, tzinfo=datetime.UTC),
+            "created_by": USER,
+            "approval_request_id": uuid.uuid4(),
+            "approval_status": "REQUESTED",
+        },
+    )
+    response = api.get(f"/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/{proposal_id}")
+    assert response.status_code == 200
+    assert response.json()["snapshot"] == snapshot
 
 
 def test_company_grir_write_requires_settings_manage(api: TestClient, as_principal) -> None:  # type: ignore[no-untyped-def]
