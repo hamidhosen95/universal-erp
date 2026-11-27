@@ -7,7 +7,7 @@ It deliberately does not turn tenant name, slug, or region into legal identity, 
 claim the result proves live migration safety; the output is an input to the reviewed migration.
 The tenant inventory remains one statement in the companion SQL file to preserve a consistent snapshot.
 
-Usage (from ``backend/`` after migration 0045 or a later numeric revision):
+Usage (from ``backend/`` after migration 0048 or a later numeric revision):
 
     python tools/company_scope_preflight.py
     python tools/company_scope_preflight.py --out /secure/path/company-scope-preflight.json
@@ -37,11 +37,11 @@ if str(_BACKEND) not in sys.path:
     sys.path.insert(0, str(_BACKEND))
 
 _CURRENCY = re.compile(r"^[A-Z]{3}$")
-_MINIMUM_SCHEMA_REVISION = 45
+_MINIMUM_SCHEMA_REVISION = 48
 _MINIMUM_SCHEMA_REVISION_LABEL = f"{_MINIMUM_SCHEMA_REVISION:04d}"
 _SCHEMA_REQUIREMENT = (
     f"numeric Alembic revision {_MINIMUM_SCHEMA_REVISION_LABEL} or later "
-    "with enabled company PO approval block trigger"
+    "with company PO approval and receipt-accrual guards enabled"
 )
 _FACTS_QUERY_PATH = Path(__file__).with_suffix(".sql")
 
@@ -199,7 +199,7 @@ class TenantFacts:
     legacy_approval_policy_count: int
     company_approval_policy_company_type_mismatch_count: int
     approval_policy_invalid_permission_count: int
-    company_approval_policy_blocked_purchase_order_count: int
+    company_approval_purchase_order_policy_count: int
     approval_request_count: int
     company_approval_request_count: int
     legacy_approval_request_count: int
@@ -356,7 +356,7 @@ def _count_report(facts: TenantFacts) -> dict[str, int]:
         "legacy_tenant_approval_policies": facts.legacy_approval_policy_count,
         "company_approval_policies_with_non_company_target": facts.company_approval_policy_company_type_mismatch_count,
         "approval_policies_with_missing_or_non_human_permission": facts.approval_policy_invalid_permission_count,
-        "company_approval_policies_with_blocked_purchase_order_action": facts.company_approval_policy_blocked_purchase_order_count,
+        "company_approval_policies_for_purchase_orders": facts.company_approval_purchase_order_policy_count,
         "approval_requests": facts.approval_request_count,
         "company_scoped_approval_requests": facts.company_approval_request_count,
         "legacy_tenant_approval_requests": facts.legacy_approval_request_count,
@@ -446,11 +446,11 @@ def _assert_schema_revision(conn: Any) -> None:
             "before running company-scope preflight."
         ) from exc
     _validate_schema_revisions(revisions)
-    _assert_company_po_approval_block_enabled(conn)
+    _assert_company_procurement_guards_enabled(conn)
 
 
-def _assert_company_po_approval_block_enabled(conn: Any) -> None:
-    """Refuse preflight unless migration 0045's direct-write safety trigger is enabled."""
+def _assert_company_procurement_guards_enabled(conn: Any) -> None:
+    """Require the current direct PO-approval and receipt-accrual guards before inventory."""
     try:
         guard_enabled = conn.execute(
             text(
@@ -464,9 +464,23 @@ def _assert_company_po_approval_block_enabled(conn: Any) -> None:
                       JOIN pg_namespace fns ON fns.oid = fn.pronamespace
                      WHERE ns.nspname = 'prc'
                        AND tbl.relname = 'purchase_order'
-                       AND tr.tgname = 'trg_company_purchase_order_approval_block'
+                       AND tr.tgname = 'trg_company_purchase_order_approval_actor'
                        AND fns.nspname = 'prc'
-                       AND fn.proname = 'block_company_purchase_order_approval'
+                       AND fn.proname = 'assert_company_purchase_order_approval_actor'
+                       AND NOT tr.tgisinternal
+                       AND tr.tgenabled IN ('O', 'A')
+                ) AND EXISTS (
+                    SELECT 1
+                      FROM pg_trigger tr
+                      JOIN pg_class tbl ON tbl.oid = tr.tgrelid
+                      JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+                      JOIN pg_proc fn ON fn.oid = tr.tgfoid
+                      JOIN pg_namespace fns ON fns.oid = fn.pronamespace
+                     WHERE ns.nspname = 'prc'
+                       AND tbl.relname = 'goods_receipt'
+                       AND tr.tgname = 'trg_goods_receipt_accrued'
+                       AND fns.nspname = 'prc'
+                       AND fn.proname = 'assert_receipt_accrued'
                        AND NOT tr.tgisinternal
                        AND tr.tgenabled IN ('O', 'A')
                 )
@@ -474,10 +488,10 @@ def _assert_company_po_approval_block_enabled(conn: Any) -> None:
             )
         ).scalar_one()
     except SQLAlchemyError as exc:
-        raise RuntimeError("Cannot verify the company purchase-order approval block trigger.") from exc
+        raise RuntimeError("Cannot verify the company procurement approval/accrual guards.") from exc
     if not guard_enabled:
         raise RuntimeError(
-            "Company-scope preflight requires the enabled company purchase-order approval block trigger."
+            "Company-scope preflight requires enabled company PO-approval and receipt-accrual guards."
         )
 
 

@@ -432,7 +432,7 @@ def test_an_unknown_status_filter_is_a_422(api: TestClient, monkeypatch) -> None
     assert api.get("/api/v1/procurement/orders", params={"status": "APPROVED"}).status_code == 200
 
 
-def test_company_grir_setup_is_never_reported_as_receipt_enabled(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_company_grir_setup_reports_the_company_receipt_path_enabled(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     company_id = uuid.uuid4()
     snapshot = grir.GrirSettings(
         declared=True,
@@ -449,14 +449,14 @@ def test_company_grir_setup_is_never_reported_as_receipt_enabled(api: TestClient
     assert read.status_code == 200
     assert read.json()["company_id"] == str(company_id)
     assert read.json()["declared"] is True
-    assert read.json()["receipts_enabled"] is False
+    assert read.json()["receipts_enabled"] is True
 
     changed = api.put(f"/api/v1/procurement/companies/{company_id}/gr-ir", json={"account_code": "2300"})
     assert changed.status_code == 200
-    assert changed.json()["receipts_enabled"] is False
+    assert changed.json()["receipts_enabled"] is True
 
 
-def test_company_grir_reports_are_exact_scope_and_remain_disabled(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_company_grir_reports_are_exact_scope_and_receipts_enabled(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     company_id = uuid.uuid4()
     settings = grir.GrirSettings(True, uuid.uuid4(), "2300", "Company GR/IR", None, USER)
     called: dict[str, uuid.UUID | None] = {}
@@ -478,7 +478,7 @@ def test_company_grir_reports_are_exact_scope_and_remain_disabled(api: TestClien
     reconciled = api.get(f"/api/v1/procurement/companies/{company_id}/gr-ir/reconciliation")
     assert opened.status_code == reconciled.status_code == 200
     assert opened.json()["company_id"] == reconciled.json()["company_id"] == str(company_id)
-    assert opened.json()["receipts_enabled"] is reconciled.json()["receipts_enabled"] is False
+    assert opened.json()["receipts_enabled"] is reconciled.json()["receipts_enabled"] is True
     assert opened.json()["lines"] == []
     assert reconciled.json()["agrees"] is True
     assert called == {"open_company": company_id, "reconcile_company": company_id}

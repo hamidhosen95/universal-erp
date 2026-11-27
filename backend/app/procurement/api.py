@@ -377,7 +377,7 @@ def declare_gr_ir(
 @router.get(
     "/procurement/companies/{company_id}/gr-ir",
     response_model=CompanyGrirSettingsRead,
-    summary="Read explicit company GR/IR setup (company receipts remain disabled)",
+    summary="Read explicit company GR/IR setup (company receipt accrual is automatic when the company declares GR/IR)",
 )
 def read_company_gr_ir(
     company_id: uuid.UUID,
@@ -387,7 +387,7 @@ def read_company_gr_ir(
     settings = grir.read_company_settings(principal.tenant_id, company_id)
     return CompanyGrirSettingsRead(
         company_id=company_id,
-        receipts_enabled=False,
+        receipts_enabled=True,
         declared=settings.declared,
         account_code=settings.account_code,
         account_name=settings.account_name,
@@ -399,7 +399,7 @@ def read_company_gr_ir(
 @router.put(
     "/procurement/companies/{company_id}/gr-ir",
     response_model=CompanyGrirSettingsRead,
-    summary="Configure a company's GR/IR account; this does not enable company receipts",
+    summary="Configure a company's GR/IR account; company receipts are accepted and accrued when GR/IR is declared",
 )
 def declare_company_gr_ir(
     company_id: uuid.UUID,
@@ -417,7 +417,7 @@ def declare_company_gr_ir(
     )
     return CompanyGrirSettingsRead(
         company_id=company_id,
-        receipts_enabled=False,
+        receipts_enabled=True,
         declared=settings.declared,
         account_code=settings.account_code,
         account_name=settings.account_name,
@@ -464,7 +464,7 @@ def gr_ir_open(
 @router.get(
     "/procurement/companies/{company_id}/gr-ir/open",
     response_model=CompanyGrirOpenRead,
-    summary="Read the exact-company GR/IR schedule (company receipts remain disabled)",
+    summary="Read the exact-company GR/IR schedule (company receipt accrual is automatic when the company declares GR/IR)",
 )
 def company_gr_ir_open(
     company_id: uuid.UUID,
@@ -477,7 +477,7 @@ def company_gr_ir_open(
     lines, total = grir.open_schedule(principal.tenant_id, as_of=cutoff, company_id=company_id)
     return CompanyGrirOpenRead(
         company_id=company_id,
-        receipts_enabled=False,
+        receipts_enabled=True,
         declared=settings.declared,
         as_of=cutoff,
         total_value=total,
@@ -855,7 +855,7 @@ def gr_ir_reconciliation(
 @router.get(
     "/procurement/companies/{company_id}/gr-ir/reconciliation",
     response_model=CompanyGrirReconciliationRead,
-    summary="Reconcile one company's GR/IR ledger scope (company receipts remain disabled)",
+    summary="Reconcile one company's GR/IR ledger scope (company receipt accrual is automatic when the company declares GR/IR)",
 )
 def company_gr_ir_reconciliation(
     company_id: uuid.UUID,
@@ -876,7 +876,7 @@ def company_gr_ir_reconciliation(
         )
     return CompanyGrirReconciliationRead(
         company_id=company_id,
-        receipts_enabled=False,
+        receipts_enabled=True,
         declared=recon.declared,
         account_code=recon.account_code,
         as_of=recon.as_of,

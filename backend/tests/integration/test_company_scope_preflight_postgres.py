@@ -24,7 +24,7 @@ def test_preflight_reads_current_schema_in_a_database_enforced_read_only_transac
                 conn.exec_driver_sql(
                     "CREATE TEMP TABLE alembic_version (version_num varchar(32) PRIMARY KEY)"
                 )
-                conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('0045')")
+                conn.exec_driver_sql("INSERT INTO alembic_version VALUES ('0048')")
 
             with conn.begin():
                 conn.exec_driver_sql("SET TRANSACTION READ ONLY")
@@ -36,6 +36,6 @@ def test_preflight_reads_current_schema_in_a_database_enforced_read_only_transac
                         conn.exec_driver_sql("UPDATE platform.tenant SET name = name WHERE false")
 
             assert report["read_only"] is True
-            assert report["schema_requirement"].startswith("numeric Alembic revision 0045")
+            assert report["schema_requirement"].startswith("numeric Alembic revision 0048")
     finally:
         engine.dispose()

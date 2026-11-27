@@ -5,7 +5,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[2]
 
 
-def test_company_procurement_migration_is_optional_tenant_owned_and_grir_blocked() -> None:
+def test_company_procurement_migration_is_optional_tenant_owned_with_legacy_intake_block() -> None:
     sql = (BACKEND / "sql" / "121_company_procurement_orders.sql").read_text()
     migration = (BACKEND / "migrations" / "versions" / "0036_company_procurement_orders.py").read_text()
 
@@ -25,16 +25,17 @@ def test_company_procurement_migration_is_optional_tenant_owned_and_grir_blocked
     assert "company PO approval policies or requests exist" in migration
 
 
-def test_company_purchase_order_approval_fails_closed_at_service_and_database() -> None:
+def test_company_purchase_order_approval_is_exact_scope_and_human_enforced() -> None:
     service = (BACKEND / "app" / "procurement" / "service.py").read_text()
-    sql = (BACKEND / "sql" / "130_company_po_approval_block.sql").read_text()
-    migration = (BACKEND / "migrations" / "versions" / "0045_company_po_approval_block.py").read_text()
-
-    assert "if order.company_id is not None:" in service
-    assert "company-scoped purchase-order approval is blocked" in service
-    assert "OLD.company_id IS NOT NULL" in sql
-    assert "OLD.status = 'DRAFT'" in sql
-    assert "NEW.status = 'APPROVED'" in sql
-    assert "BEFORE UPDATE OF status ON prc.purchase_order" in sql
-    assert 'revision = "0045"' in migration
-    assert 'down_revision = "0044"' in migration
+    upgrade_sql = (BACKEND / "sql" / "133_company_procurement_receipt_accrual.sql").read_text()
+    upgrade_migration = (
+        BACKEND / "migrations" / "versions" / "0048_company_procurement_receipt_accrual.py"
+    ).read_text()
+    assert "approval.require_approval(" in service
+    assert "company_id=order.company_id" in service
+    assert "procurement.order.approve" in upgrade_sql
+    assert "APPROVAL-REQUIRED" in upgrade_sql
+    assert "NEW.company_id IS DISTINCT FROM v_subject_company" in upgrade_sql
+    assert "DROP TRIGGER IF EXISTS trg_company_purchase_order_approval_block" in upgrade_sql
+    assert 'revision = "0048"' in upgrade_migration
+    assert 'down_revision = "0047"' in upgrade_migration

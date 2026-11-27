@@ -561,11 +561,6 @@ def approve_order(
                 ErrorCode.PROC_ORDER_INVALID,
                 f"order {order.order_no} is already {order.status.lower()}",
             )
-        if order.company_id is not None:
-            raise AppError(
-                ErrorCode.PROC_ORDER_INVALID,
-                "company-scoped purchase-order approval is blocked until all approval consumers are scoped",
-            )
         total = _order_total(session, order.id)
         approval.require_approval(
             session,
@@ -737,14 +732,31 @@ def record_receipt(
     company_id: uuid.UUID | None = None,
     correlation_id: str | None = None,
 ) -> ReceiptRead:
-    """Record a receipt in exactly one company scope (company path currently fail-closed)."""
+    """Record a receipt in exactly one company scope, accruing it when that scope declares GR/IR."""
     with tenant_session(tenant_id, actor) as session:
         order = _order(session, tenant_id, order_no, company_id=company_id)
         if order.company_id is not None:
-            raise AppError(
-                ErrorCode.PROC_RECEIPT_INVALID,
-                "company receipts are blocked until GR/IR accrual, release, and reconciliation paths are company-scoped and verified",
+            company_grir_declared = session.scalar(
+                text(
+                    """SELECT EXISTS (
+                           SELECT 1 FROM prc.company_control_account
+                            WHERE tenant_id = :tenant AND company_id = :company AND kind = 'GR_IR'
+                       )"""
+                ),
+                {"tenant": str(tenant_id), "company": str(order.company_id)},
             )
+            if company_grir_declared:
+                try:
+                    session.execute(
+                        text("SELECT platform.assert_company_posting_ready(:tenant, :company, :on_date)"),
+                        {
+                            "tenant": str(tenant_id),
+                            "company": str(order.company_id),
+                            "on_date": cmd.received_on,
+                        },
+                    )
+                except DBAPIError as exc:
+                    raise grir._translate(exc) from exc  # noqa: SLF001
         lines = {line.line_no: line for line in _lines_of(session, order.id)}
         corrects = None
         if cmd.corrects_receipt_no:

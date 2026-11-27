@@ -1,6 +1,6 @@
 /**
- * ADR-0058 proposal and execution contract: immutable maker-checker approval, exact database-backed
- * write-off/restore/catch-up materialization, journal proofs, and refusal of bypass paths.
+ * Company procurement contract: exact-scope PO policy/request approval, receipt accrual, and the
+ * ADR-0058 immutable maker-checker GR/IR release, catch-up and journal-proof paths.
  */
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -87,6 +87,8 @@ await db.query(
 await db.query(
   `insert into platform.role_permission (tenant_id,role_id,permission_code)
    values ($1,'0192f0dd-0000-7000-8000-000000000101','platform.organisation.manage'),
+          ($1,'0192f0dd-0000-7000-8000-000000000101','platform.approval.manage'),
+          ($1,'0192f0dd-0000-7000-8000-000000000101','procurement.order.approve'),
           ($1,'0192f0dd-0000-7000-8000-000000000101','procurement.gr_ir.write_off'),
           ($1,'0192f0dd-0000-7000-8000-000000000101','procurement.gr_ir.catch_up'),
           ($1,'0192f0dd-0000-7000-8000-000000000102','platform.approval.decide')`,
@@ -247,8 +249,8 @@ const gates = await db.query(
 check('existing direct company release/catch-up blocks remain installed', gates.rows.length === 2,
   gates.rows.map((row) => row.tgname).join(','));
 
-// Exercise successful database materialization. The product's existing company PO/receipt gates are
-// disabled only while loading fixture history; approval, scope, posting, and proof guards stay enabled.
+// Exercise live company PO approval and receipt accrual alongside the existing approved GR/IR
+// materialization. No company approval or receipt trigger is disabled while loading these fixtures.
 await asActor(maker);
 await db.query(
   `insert into fin.account (id,tenant_id,code,name,account_type,normal_side,is_postable,is_active,company_id,created_by)
@@ -279,73 +281,111 @@ await db.query(
   [tenant, company, maker],
 );
 await db.query(
-  `insert into prc.company_control_account (tenant_id,company_id,kind,account_id,declared_by)
-   values ($1,$2,'GR_IR',$3,$4)`,
-  [tenant, company, grirAccount, maker],
-);
-const ready = await db.query(`select platform.assert_company_posting_ready($1,$2,'2026-11-14') as id`, [tenant, company]);
-check('company configuration confirmation is enforced by the posting readiness gate',
-  ready.rows[0].id === '0192f0dd-0000-7000-8000-000000000068', String(ready.rows[0].id));
-await db.query(
   `insert into fin.party (id,tenant_id,code,name,party_type,is_active,created_by)
-   values ($1,$2,'SUP-1','Test Supplier','SUPPLIER',true,$3)`, [supplierId, tenant, maker]);
+   values ($1,$2,'SUP-1','Test Supplier','SUPPLIER',true,$3)`, [supplierId,tenant,maker]);
 await db.query(
   `insert into prc.purchase_order (id,tenant_id,order_no,party_id,currency,order_date,status,company_id,created_by)
    values ($1,$2,'PO-GRIR-1',$3,'BDT','2026-01-01','DRAFT',$4,$5)`,
-  [orderId, tenant, supplierId, company, maker],
-);
+  [orderId,tenant,supplierId,company,maker]);
 await db.query(
   `insert into prc.purchase_order_line (id,tenant_id,order_id,line_no,description,account_id,quantity,unit_price)
-   values ($1,$2,$3,1,'Test line',$4,4,12.5)`, [lineId, tenant, orderId, expenseAccount]);
-await db.exec('alter table prc.purchase_order disable trigger trg_company_purchase_order_approval_block');
-await db.query(`update prc.purchase_order set status='APPROVED',approved_at=now(),approved_by=$2 where id=$1`, [orderId, maker]);
-await db.exec('alter table prc.purchase_order enable trigger trg_company_purchase_order_approval_block');
+   values ($1,$2,$3,1,'Test line',$4,4,12.5)`, [lineId,tenant,orderId,expenseAccount]);
+await db.query(
+  `insert into platform.approval_policy
+     (id,tenant_id,company_id,action_kind,threshold_amount,currency,approver_permission,effective_from,created_by)
+   values ('0192f0dd-0000-7000-8000-000000000091',$1,$2,'PURCHASE_ORDER',0,'BDT',
+      'platform.approval.decide','2026-01-01',$3)`, [tenant,company,maker]);
 await db.query(
   `insert into prc.purchase_order (id,tenant_id,order_no,party_id,currency,order_date,status,company_id,created_by)
-   values ($1,$2,'PO-GRIR-BLOCKED',$3,'BDT','2026-01-01','DRAFT',$4,$5)`,
+   values ($1,$2,'PO-GRIR-BYPASS',$3,'BDT','2026-01-01','DRAFT',$4,$5)`,
   [blockedOrderId,tenant,supplierId,company,maker]);
-const poApprovalGate=await rejected(()=>db.query(
+await db.query(
+  `insert into prc.purchase_order_line (id,tenant_id,order_id,line_no,description,account_id,quantity,unit_price)
+   values ('0192f0dd-0000-7000-8000-000000000093',$1,$2,1,'Bypass line',$3,4,12.5)`,
+  [tenant,blockedOrderId,expenseAccount]);
+const missingPOApproval=await rejected(()=>db.query(
   `update prc.purchase_order set status='APPROVED',approved_at=now(),approved_by=$2 where id=$1`,
   [blockedOrderId,maker]));
-check('company purchase-order approval remains closed outside this execution fixture',
-  poApprovalGate.includes('company-scoped purchase-order approval is blocked'),poApprovalGate);
+check('database requires exact-company approval request when company policy threshold applies',
+  missingPOApproval.includes('APPROVAL-REQUIRED'),missingPOApproval);
+const wrongScopePOApproval=await rejected(()=>db.query(
+  `insert into platform.approval_request
+     (id,tenant_id,action_kind,subject_table,subject_id,amount,currency,requested_by)
+   values ('0192f0dd-0000-7000-8000-000000000094',$1,'PURCHASE_ORDER','prc.purchase_order',$2,50,'BDT',$3)`,
+  [tenant,orderId,maker]));
+check('company PO approval request cannot omit its subject company scope',
+  wrongScopePOApproval.includes('request company must exactly match the subject company'),wrongScopePOApproval);
+await db.query(
+  `insert into platform.approval_request
+     (id,tenant_id,company_id,action_kind,subject_table,subject_id,amount,currency,requested_by)
+   values ('0192f0dd-0000-7000-8000-000000000095',$1,$2,'PURCHASE_ORDER','prc.purchase_order',$3,50,'BDT',$4)`,
+  [tenant,company,blockedOrderId,maker]);
+const pendingPOApproval=await rejected(()=>db.query(
+  `update prc.purchase_order set status='APPROVED',approved_at=now(),approved_by=$2 where id=$1`,
+  [blockedOrderId,maker]));
+check('database rejects a company PO with a pending approval request',
+  pendingPOApproval.includes('APPROVAL-NOT-APPROVED'),pendingPOApproval);
+await db.query(
+  `insert into platform.approval_request
+     (id,tenant_id,company_id,action_kind,subject_table,subject_id,amount,currency,requested_by)
+   values ('0192f0dd-0000-7000-8000-000000000092',$1,$2,'PURCHASE_ORDER','prc.purchase_order',$3,50,'BDT',$4)`,
+  [tenant,company,orderId,maker]);
+await asActor(checker);
+await db.query(
+  `update platform.approval_request set status='APPROVED',decided_by=$1,decided_at=now(),version=version+1
+    where id='0192f0dd-0000-7000-8000-000000000092'`, [checker]);
+await asActor(maker);
+await db.query(
+  `update prc.purchase_order set status='APPROVED',approved_at=now(),approved_by=$2 where id=$1`, [orderId,maker]);
+check('company PO approval request is exact-scope and checker-approved before release',true);
 
-// Build a posted company receipt accrual, then a second receipt that remains stranded for catch-up.
-await db.exec('alter table prc.goods_receipt disable trigger trg_company_receipt_grir_block');
-await db.exec('alter table prc.goods_receipt disable trigger trg_goods_receipt_accrued');
+// Company receipt facts recorded before this company declares GR/IR remain unaccrued, and no tenant
+// control account is inherited. Once declared, new receipts must be accrued and posted.
+await db.query(
+  `insert into prc.goods_receipt (id,tenant_id,order_id,receipt_no,received_on,received_by,company_id,created_by)
+   values ($1,$2,$3,'GRN-STRANDED','2026-11-14',$4,$5,$4)`,
+  [strandedReceiptId,tenant,orderId,maker,company]);
+await db.query(
+  `insert into prc.goods_receipt_line (id,tenant_id,receipt_id,order_line_id,quantity,company_id)
+   values ('0192f0dd-0000-7000-8000-000000000081',$1,$2,$3,2,$4)`,
+  [tenant,strandedReceiptId,lineId,company]);
+await db.query(
+  `insert into prc.company_control_account (tenant_id,company_id,kind,account_id,declared_by)
+   values ($1,$2,'GR_IR',$3,$4)`, [tenant,company,grirAccount,maker]);
+const ready=await db.query(`select platform.assert_company_posting_ready($1,$2,'2026-11-14') as id`,[tenant,company]);
+check('company confirmation and account fingerprint pass the posting readiness gate',
+  ready.rows[0].id==='0192f0dd-0000-7000-8000-000000000068',String(ready.rows[0].id));
+
 await db.query(
   `insert into fin.journal_entry
      (id,tenant_id,company_id,entry_no,entry_date,period_id,currency,fx_rate,description,source_type,source_id,status,created_by)
    values ($1,$2,$3,9001,'2026-11-14',$4,'BDT',1,'Receipt accrual','PRC_RECEIPT',$5,'DRAFT',$6)`,
-  [receiptEntryId, tenant, company, periodId, receiptId, maker]);
+  [receiptEntryId,tenant,company,periodId,receiptId,maker]);
 await db.query(
   `insert into prc.goods_receipt (id,tenant_id,order_id,receipt_no,received_on,received_by,entry_id,company_id,created_by)
-   values ($1,$2,$3,'GRN-APPROVED','2026-11-14',$4,$5,$6,$4)`,
-  [receiptId, tenant, orderId, maker, receiptEntryId, company]);
+   values ($1,$2,$3,'GRN-ACCRUED','2026-11-14',$4,$5,$6,$4)`,
+  [receiptId,tenant,orderId,maker,receiptEntryId,company]);
 await db.query(
   `insert into prc.goods_receipt_line (id,tenant_id,receipt_id,order_line_id,quantity,company_id)
-   values ('0192f0dd-0000-7000-8000-000000000078',$1,$2,$3,2,$4)`, [tenant, receiptId, lineId, company]);
+   values ('0192f0dd-0000-7000-8000-000000000078',$1,$2,$3,2,$4)`,
+  [tenant,receiptId,lineId,company]);
 await db.query(
   `insert into fin.journal_line (id,tenant_id,entry_id,line_no,account_id,debit,credit,currency,fx_rate,memo)
    values ('0192f0dd-0000-7000-8000-000000000079',$1,$2,1,$3,25,0,'BDT',1,'receipt expense'),
           ('0192f0dd-0000-7000-8000-000000000080',$1,$2,2,$4,0,25,'BDT',1,'receipt GR/IR')`,
-  [tenant, receiptEntryId, expenseAccount, grirAccount]);
-await db.query(`update fin.journal_entry set status='POSTED',posted_at=now(),posted_by=$2 where id=$1`, [receiptEntryId, maker]);
-await db.query(
-  `insert into prc.goods_receipt (id,tenant_id,order_id,receipt_no,received_on,received_by,company_id,created_by)
-   values ($1,$2,$3,'GRN-STRANDED','2026-11-14',$4,$5,$4)`, [strandedReceiptId, tenant, orderId, maker, company]);
-await db.query(
-  `insert into prc.goods_receipt_line (id,tenant_id,receipt_id,order_line_id,quantity,company_id)
-   values ('0192f0dd-0000-7000-8000-000000000081',$1,$2,$3,2,$4)`, [tenant, strandedReceiptId, lineId, company]);
-await db.exec('alter table prc.goods_receipt enable trigger trg_goods_receipt_accrued');
-await db.exec('alter table prc.goods_receipt enable trigger trg_company_receipt_grir_block');
-check('fixture receipt posting passes the company GR/IR journal proof', true);
+  [tenant,receiptEntryId,expenseAccount,grirAccount]);
+await db.query(`update fin.journal_entry set status='POSTED',posted_at=now(),posted_by=$2 where id=$1`,[receiptEntryId,maker]);
+const receiptCounts=await db.query(
+  `select count(*) as receipts,count(*) filter (where entry_id is null) as stranded
+     from prc.goods_receipt where tenant_id=$1 and company_id=$2`,[tenant,company]);
+check('company receipt intake allows unaccrued pre-declaration history and accrues after declaration',
+  receiptCounts.rows[0].receipts===2 && receiptCounts.rows[0].stranded===1,JSON.stringify(receiptCounts.rows[0]));
 const closedReceiptGate=await rejected(()=>db.query(
   `insert into prc.goods_receipt (id,tenant_id,order_id,receipt_no,received_on,received_by,company_id,created_by)
    values (gen_random_uuid(),$1,$2,'GRN-BLOCKED','2026-11-14',$3,$4,$3)`,
   [tenant,orderId,maker,company]));
-check('company receipt intake remains closed outside this historical-data fixture',
-  closedReceiptGate.includes('company receipts are blocked'),closedReceiptGate);
+check('declared company receipt without exact accrual journal is rejected',
+  closedReceiptGate.includes('not accrued after its GR/IR account was declared'),closedReceiptGate);
 
 const approveProposal = async (id, requestId, kind, amount, snap, reason) => {
   await asActor(maker);

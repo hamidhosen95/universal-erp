@@ -417,19 +417,15 @@ def build_receipt_accrual(
     leg can only be proven once the receipt's lines exist. So the entry is drafted, the receipt and
     its lines are written, and `post_accrual()` flips it at the end of the same transaction.
 
-    Returns `None` for an undeclared tenant legacy scope, preserving its existing behavior. A company
-    accrual requires its own declaration and never inherits the tenant account. Company receipt posting
-    remains blocked at service and database layers while the other accounting consumers are incomplete.
+    Returns `None` for an undeclared receipt scope, preserving it as an explicitly unaccrued fact for a
+    later catch-up. A company accrual requires its own declaration and never inherits the tenant account.
     """
     if company_id is not None:
         _assert_company_scope(session, tenant_id, company_id)
     account_id = gr_ir_account_id(session, tenant_id, company_id=company_id)
     if account_id is None:
-        if company_id is not None:
-            raise AppError(
-                ErrorCode.PROC_GRIR_NOT_DECLARED,
-                "this company has no GR/IR declaration; company receipts cannot inherit tenant settings",
-            )
+        # Company receipts may predate declaration, just like tenant receipts. They remain unaccrued
+        # and visible to the company catch-up proposal path; no tenant account is inherited.
         return None
 
     if company_id is not None:

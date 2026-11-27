@@ -72,7 +72,7 @@ def test_company_request_lookup_does_not_return_tenant_or_sibling_requests() -> 
     assert session.statement.compile().params["company_id_1"] == COMPANY_ID
 
 
-def test_approval_company_scope_is_database_enforced_and_company_purchase_orders_stay_blocked() -> None:
+def test_approval_company_scope_is_database_enforced_and_company_purchase_orders_are_supported() -> None:
     sql = (BACKEND / "sql" / "119_company_approval_scope.sql").read_text()
 
     assert "FOREIGN KEY (tenant_id, company_id)" in sql
@@ -80,7 +80,10 @@ def test_approval_company_scope_is_database_enforced_and_company_purchase_orders
     assert "NEW.company_id IS DISTINCT FROM v_subject_company" in sql
     assert "p.company_id IS NOT DISTINCT FROM OLD.company_id" in sql
     assert "company-scoped purchase-order approval is blocked until procurement scope is implemented" in sql
-    assert "APPROVAL-POLICY-INVALID: policy ownership is immutable" in sql
+    upgrade_sql = (BACKEND / "sql" / "133_company_procurement_receipt_accrual.sql").read_text()
+    assert "company-scoped purchase-order approval is blocked" not in upgrade_sql
+    assert "NEW.company_id IS DISTINCT FROM v_subject_company" in upgrade_sql
+    assert "APPROVAL-POLICY-INVALID: policy ownership is immutable" in upgrade_sql
 
 
 def test_approval_scope_orm_mappings_carry_nullable_company_owner() -> None:

@@ -252,10 +252,10 @@ class GrirSettingsRead(BaseModel):
 
 
 class CompanyGrirSettingsRead(GrirSettingsRead):
-    """Company GR/IR setup status; `receipts_enabled` stays false until all consumers are scoped."""
+    """Company GR/IR setup status; receipts are accepted, and declared scopes accrue them."""
 
     company_id: uuid.UUID
-    receipts_enabled: bool = False
+    receipts_enabled: bool = True
 
 
 class CompanyGrirDeclareIn(BaseModel):
@@ -310,17 +310,17 @@ class GrirReconciliationRead(BaseModel):
 
 
 class CompanyGrirOpenRead(GrirOpenRead):
-    """Exact-company schedule while receipt posting is still explicitly disabled."""
+    """Exact-company schedule; receipt posting follows the declared company GR/IR setup."""
 
     company_id: uuid.UUID
-    receipts_enabled: bool = False
+    receipts_enabled: bool = True
 
 
 class CompanyGrirReconciliationRead(GrirReconciliationRead):
-    """Exact-company ledger comparison while receipt posting is still explicitly disabled."""
+    """Exact-company ledger comparison; receipt posting follows the declared company GR/IR setup."""
 
     company_id: uuid.UUID
-    receipts_enabled: bool = False
+    receipts_enabled: bool = True
 
 
 class GrirWriteOffCreate(BaseModel):
