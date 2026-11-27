@@ -442,8 +442,8 @@ BEGIN
           AND l.entry_id = NEW.id AND l.account_id = v_account
     ) THEN RETURN NEW; END IF;
     IF NEW.source_type IN ('PRC_RECEIPT', 'AP_DOCUMENT') THEN
-        -- Existing company receipt and invoice accruals remain available; their exact amounts
-        -- are independently proven by prc.assert_grir_leg().
+        -- Permit only the existing source classes; this guard does not open blocked receipt intake.
+        -- Their exact company amounts are independently proven by prc.assert_grir_leg().
         v_admitted := true;
     ELSIF NEW.source_type = 'PRC_GRIR_WRITE_OFF' THEN
         SELECT EXISTS (SELECT 1 FROM prc.gr_ir_write_off w
