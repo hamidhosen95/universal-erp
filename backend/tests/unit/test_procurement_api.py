@@ -144,6 +144,7 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/restores", "POST"),
         ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/catch-ups", "POST"),
         ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/{proposal_id}", "GET"),
+        ("/api/v1/procurement/companies/{company_id}/gr-ir/approval-proposals/{proposal_id}/execute", "POST"),
         ("/api/v1/procurement/gr-ir/open", "GET"),
         ("/api/v1/procurement/gr-ir/reconciliation", "GET"),
         # E24 — releasing an accrual that will never be invoiced (D-60)
@@ -156,7 +157,7 @@ def test_the_surface_is_the_twenty_two_routes_the_plan_named() -> None:
         ("/api/v1/procurement/gr-ir/catch-ups", "GET"),
         ("/api/v1/procurement/gr-ir/catch-ups", "POST"),
     }
-    assert len(operations) == 33
+    assert len(operations) == 34
 
 
 def test_every_route_declares_a_permission_and_a_tag() -> None:

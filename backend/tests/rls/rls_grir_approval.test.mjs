@@ -172,6 +172,40 @@ await db.query(
 );
 check('an independent authorized human can approve the exact proposal', true);
 
+await asActor(maker);
+const noExecutionContext = await rejected(() =>
+  db.query(
+    `select prc.assert_company_grir_approval
+       ($1,$2,'WRITE_OFF',$3,'0192f0dd-0000-7000-8000-000000000051',2,25,
+        '2026-11-14','approved release proposal',null)`,
+    [tenant, proposal, company],
+  ),
+);
+check('a valid approval cannot be executed without the transaction-bound proposal context',
+  noExecutionContext.includes('active approval proposal'), noExecutionContext);
+await db.query("select set_config('app.grir_approval_proposal_id',$1,false)", [proposal]);
+const approvedExecution = await rejected(() =>
+  db.query(
+    `select prc.assert_company_grir_approval
+       ($1,$2,'WRITE_OFF',$3,'0192f0dd-0000-7000-8000-000000000051',2,25,
+        '2026-11-14','approved release proposal',null)`,
+    [tenant, proposal, company],
+  ),
+);
+check('the exact approved snapshot passes the database execution gate',
+  approvedExecution === 'no error raised', approvedExecution);
+const alteredExecution = await rejected(() =>
+  db.query(
+    `select prc.assert_company_grir_approval
+       ($1,$2,'WRITE_OFF',$3,'0192f0dd-0000-7000-8000-000000000051',2,26,
+        '2026-11-14','approved release proposal',null)`,
+    [tenant, proposal, company],
+  ),
+);
+check('a changed amount fails the database execution gate',
+  alteredExecution.includes('not in the approved snapshot'), alteredExecution);
+await db.query("select set_config('app.grir_approval_proposal_id','',false)");
+
 const noPosting = await db.query(
   `select (select count(*) from prc.gr_ir_write_off) as releases,
           (select count(*) from prc.gr_ir_catch_up) as catch_ups,

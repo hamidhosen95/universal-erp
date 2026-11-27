@@ -466,6 +466,17 @@ class GrirApprovalProposalRead(BaseModel):
     approval_status: str
 
 
+class GrirApprovalExecutionRead(BaseModel):
+    proposal_id: uuid.UUID
+    company_id: uuid.UUID
+    operation_kind: str
+    amount: Decimal
+    currency: str
+    completed_at: datetime.datetime
+    completed_by: uuid.UUID
+    entry_ids: list[uuid.UUID]
+
+
 class GrirCatchUpEntryRead(BaseModel):
     """One line's late accrual, with the journal that carries it."""
 

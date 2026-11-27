@@ -318,7 +318,8 @@ class GrIrCatchUp(Base):
 class GrIrApprovalProposal(Base):
     """Immutable company-scoped snapshot submitted to the ADR-0058 approval kernel.
 
-    This row is a request only: the migration deliberately leaves all company release/catch-up write gates closed.
+    This row is a request only. The approval-backed executor consumes it in one transaction; callers
+    cannot turn the proposal itself into a release or catch-up.
     """
 
     __tablename__ = "gr_ir_approval_proposal"

@@ -328,7 +328,7 @@ const writeOffTriggers = await db.query(
 check(
   'release triggers include the base guards and company block/scope gates',
   writeOffTriggers.rows[0]?.names ===
-    'trg_company_grir_write_off_block,trg_company_grir_write_off_scope,trg_gr_ir_write_off_guard,trg_gr_ir_write_off_immutable,trg_gr_ir_write_off_proof,trg_gr_ir_write_off_truncate',
+    'trg_company_grir_write_off_approved,trg_company_grir_write_off_block,trg_company_grir_write_off_proof,trg_company_grir_write_off_scope,trg_gr_ir_write_off_guard,trg_gr_ir_write_off_immutable,trg_gr_ir_write_off_proof,trg_gr_ir_write_off_truncate',
   writeOffTriggers.rows[0]?.names ?? '',
 );
 
@@ -408,7 +408,7 @@ const catchUpTriggers = await db.query(
 check(
   'catch-up triggers include the base guards and company block/scope gates',
   catchUpTriggers.rows[0]?.names ===
-    'trg_company_grir_catch_up_block,trg_company_grir_catch_up_scope,trg_gr_ir_catch_up_guard,trg_gr_ir_catch_up_immutable,trg_gr_ir_catch_up_proof,trg_gr_ir_catch_up_truncate',
+    'trg_company_grir_catch_up_approved,trg_company_grir_catch_up_batch_complete,trg_company_grir_catch_up_block,trg_company_grir_catch_up_proof,trg_company_grir_catch_up_scope,trg_gr_ir_catch_up_guard,trg_gr_ir_catch_up_immutable,trg_gr_ir_catch_up_proof,trg_gr_ir_catch_up_truncate',
   catchUpTriggers.rows[0]?.names ?? '',
 );
 

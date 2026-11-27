@@ -30,6 +30,7 @@ from app.procurement.schemas import (
     GrirCatchUpCreate,
     GrirCatchUpEntryRead,
     GrirCatchUpRead,
+    GrirApprovalExecutionRead,
     GrirApprovalProposalRead,
     GrirDeclareIn,
     GrirStrandedLineRead,
@@ -577,6 +578,28 @@ def propose_company_gr_ir_catch_up(
         effective_on=effective_on,
         reason=cmd.reason,
         lines=[grir.CatchUpRequest(line.order_no, line.line_no, line.quantity) for line in cmd.lines],
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+
+
+@router.post(
+    "/procurement/companies/{company_id}/gr-ir/approval-proposals/{proposal_id}/execute",
+    response_model=GrirApprovalExecutionRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Execute one approved company GR/IR proposal atomically",
+)
+def execute_company_gr_ir_proposal(
+    company_id: uuid.UUID,
+    proposal_id: uuid.UUID,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.APPROVAL_READ))],
+) -> GrirApprovalExecutionRead:
+    assert principal.tenant_id is not None
+    return grir.execute_company_approval_proposal(
+        principal.tenant_id,
+        company_id,
+        proposal_id,
         actor=principal,
         correlation_id=correlation_of(request),
     )
