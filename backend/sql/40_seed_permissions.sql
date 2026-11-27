@@ -81,6 +81,18 @@ INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('procurement.gr_ir.catch_up',   'procurement', 'Accrue receipts recorded before the GR/IR declaration', true)
 ON CONFLICT (code) DO NOTHING;
 
+-- Inventory quantity ledger (epic E46). Posting a physical movement is human-only; read is not.
+INSERT INTO platform.permission (code, domain, description, human_only) VALUES
+    ('inventory.stock.read', 'inventory', 'Read stock items, warehouses, on-hand balances, and movements', false),
+    ('inventory.item.manage', 'inventory', 'Create, amend, and retire stock items', true),
+    ('inventory.warehouse.manage', 'inventory', 'Create, amend, and retire warehouses', true),
+    ('inventory.movement.receive', 'inventory', 'Post stock receipts', true),
+    ('inventory.movement.issue', 'inventory', 'Post stock issues', true),
+    ('inventory.movement.transfer', 'inventory', 'Transfer stock between warehouses', true),
+    ('inventory.movement.adjust', 'inventory', 'Post reasoned stock adjustments', true),
+    ('inventory.balance.verify', 'inventory', 'Verify derived on-hand against the quantity ledger', true)
+ON CONFLICT (code) DO NOTHING;
+
 -- The scheduler (epic E11). Reading the schedule and the run history is a monitoring question; deciding
 -- that a job exists, running one now, or deciding that a dead letter deserves another attempt are
 -- human-only, because a machine that can schedule its own work can schedule its own mistake away.

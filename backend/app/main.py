@@ -11,6 +11,7 @@ from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app import __version__
 from app.finance.api import router as finance_router
+from app.inventory.api import router as inventory_router
 from app.procurement.api import router as procurement_router
 from app.platform.api.health import router as health_router
 from app.platform.approval.api import router as approval_router
@@ -65,8 +66,8 @@ def create_app() -> FastAPI:
             "Accounting-first ERP platform. Platform foundation (tenancy, identity, "
             "authorisation, audit, approvals) and the accounting core: chart of accounts, "
             "posting engine, fiscal periods and the R&D dimension. Procurement is slice 1 "
-            "(purchase order, goods receipt, three-way match); sales and inventory are not "
-            "implemented yet."
+            "(purchase order, goods receipt, three-way match); inventory provides quantity-ledger "
+            "masters, receipts, issues, transfers and adjustments, while valuation and sales returns remain out of scope."
         ),
         lifespan=lifespan,
         docs_url="/docs" if not settings.is_production else None,
@@ -104,6 +105,7 @@ def create_app() -> FastAPI:
     app.include_router(supervision_router, prefix=settings.api_prefix)
     app.include_router(procurement_router, prefix=settings.api_prefix)
     app.include_router(finance_router, prefix=settings.api_prefix)
+    app.include_router(inventory_router, prefix=settings.api_prefix)
     return app
 
 
