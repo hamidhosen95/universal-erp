@@ -20,13 +20,17 @@ from app.platform.identity.permissions import Permission
 from app.platform.identity.principal import Principal
 from app.procurement import grir, service
 from app.procurement.schemas import (
+    CompanyGrirCatchUpProposalCreate,
     CompanyGrirDeclareIn,
     CompanyGrirOpenRead,
+    CompanyGrirRestoreProposalCreate,
+    CompanyGrirWriteOffProposalCreate,
     CompanyGrirReconciliationRead,
     CompanyGrirSettingsRead,
     GrirCatchUpCreate,
     GrirCatchUpEntryRead,
     GrirCatchUpRead,
+    GrirApprovalProposalRead,
     GrirDeclareIn,
     GrirStrandedLineRead,
     GrirStrandedRead,
@@ -492,6 +496,104 @@ def company_gr_ir_open(
             for line in lines
         ],
     )
+
+
+@router.post(
+    "/procurement/companies/{company_id}/gr-ir/approval-proposals/write-offs",
+    response_model=GrirApprovalProposalRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit an immutable, company-scoped GR/IR write-off proposal for human approval",
+    dependencies=[Depends(require_permission(Permission.APPROVAL_REQUEST))],
+)
+def propose_company_gr_ir_write_off(
+    company_id: uuid.UUID,
+    cmd: CompanyGrirWriteOffProposalCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.GRIR_WRITE_OFF))],
+) -> GrirApprovalProposalRead:
+    assert principal.tenant_id is not None
+    effective_on = cmd.written_off_on or grir.cutoff_for(principal.tenant_id)
+    return grir.create_company_approval_proposal(
+        principal.tenant_id,
+        company_id=company_id,
+        operation_kind="WRITE_OFF",
+        effective_on=effective_on,
+        reason=cmd.reason,
+        order_no=cmd.order_no,
+        line_no=cmd.line_no,
+        quantity=cmd.quantity,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+
+
+@router.post(
+    "/procurement/companies/{company_id}/gr-ir/approval-proposals/restores",
+    response_model=GrirApprovalProposalRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a company GR/IR restore proposal for human approval",
+    dependencies=[Depends(require_permission(Permission.APPROVAL_REQUEST))],
+)
+def propose_company_gr_ir_restore(
+    company_id: uuid.UUID,
+    cmd: CompanyGrirRestoreProposalCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.GRIR_WRITE_OFF))],
+) -> GrirApprovalProposalRead:
+    assert principal.tenant_id is not None
+    effective_on = cmd.restored_on or grir.cutoff_for(principal.tenant_id)
+    return grir.create_company_approval_proposal(
+        principal.tenant_id,
+        company_id=company_id,
+        operation_kind="RESTORE",
+        effective_on=effective_on,
+        reason=cmd.reason,
+        write_off_id=cmd.write_off_id,
+        quantity=cmd.quantity,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+
+
+@router.post(
+    "/procurement/companies/{company_id}/gr-ir/approval-proposals/catch-ups",
+    response_model=GrirApprovalProposalRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit a company GR/IR catch-up proposal for human approval",
+    dependencies=[Depends(require_permission(Permission.APPROVAL_REQUEST))],
+)
+def propose_company_gr_ir_catch_up(
+    company_id: uuid.UUID,
+    cmd: CompanyGrirCatchUpProposalCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.GRIR_CATCH_UP))],
+) -> GrirApprovalProposalRead:
+    assert principal.tenant_id is not None
+    effective_on = cmd.accrued_on or grir.cutoff_for(principal.tenant_id)
+    return grir.create_company_approval_proposal(
+        principal.tenant_id,
+        company_id=company_id,
+        operation_kind="CATCH_UP",
+        effective_on=effective_on,
+        reason=cmd.reason,
+        lines=[grir.CatchUpRequest(line.order_no, line.line_no, line.quantity) for line in cmd.lines],
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+
+
+@router.get(
+    "/procurement/companies/{company_id}/gr-ir/approval-proposals/{proposal_id}",
+    response_model=GrirApprovalProposalRead,
+    summary="Read a frozen company GR/IR proposal for approval review",
+)
+def get_company_gr_ir_proposal(
+    company_id: uuid.UUID,
+    proposal_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_permission(Permission.APPROVAL_READ))],
+) -> GrirApprovalProposalRead:
+    assert principal.tenant_id is not None
+    return grir.get_company_approval_proposal(principal.tenant_id, company_id, proposal_id)
 
 
 @router.post(

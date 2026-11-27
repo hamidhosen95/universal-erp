@@ -399,62 +399,74 @@ def request(
 ) -> RequestRead:
     """Ask. The subject and the amount are frozen here; a later change needs a later ask."""
     with tenant_session(tenant_id, actor) as session:
-        open_row = session.scalars(
-            select(ApprovalRequest).where(
-                ApprovalRequest.tenant_id == tenant_id,
-                ApprovalRequest.action_kind == cmd.action_kind.value,
-                ApprovalRequest.subject_id == cmd.subject_id,
-                ApprovalRequest.company_id.is_not_distinct_from(cmd.company_id),
-                ApprovalRequest.status == RequestStatus.REQUESTED.value,
-            )
-        ).first()
-        if open_row is not None:
-            raise AppError(
-                ErrorCode.APPROVAL_REQUEST_EXISTS,
-                "this subject already has an open request",
-                extra={"request_id": str(open_row.id)},
-            )
-        row = ApprovalRequest(
-            id=uuid7(),
-            tenant_id=tenant_id,
-            company_id=cmd.company_id,
-            action_kind=cmd.action_kind.value,
-            subject_table=SUBJECT_TABLE[cmd.action_kind.value],
-            subject_id=cmd.subject_id,
-            amount=cmd.amount,
-            currency=cmd.currency,
-            requested_by=actor.user_id,
-            status=RequestStatus.REQUESTED.value,
-            version=1,
+        return request_in_session(session, tenant_id, cmd, actor=actor, correlation_id=correlation_id)
+
+
+def request_in_session(
+    session: Session,
+    tenant_id: uuid.UUID,
+    cmd: RequestCreate,
+    *,
+    actor: Principal,
+    correlation_id: str | None = None,
+) -> RequestRead:
+    """Create an approval ask in an existing transaction, for atomic proposal-and-request creation."""
+    open_row = session.scalars(
+        select(ApprovalRequest).where(
+            ApprovalRequest.tenant_id == tenant_id,
+            ApprovalRequest.action_kind == cmd.action_kind.value,
+            ApprovalRequest.subject_id == cmd.subject_id,
+            ApprovalRequest.company_id.is_not_distinct_from(cmd.company_id),
+            ApprovalRequest.status == RequestStatus.REQUESTED.value,
         )
-        session.add(row)
-        try:
-            session.flush()
-        except DBAPIError as exc:
-            if _is_open_request_clash(exc):
-                raise AppError(
-                    ErrorCode.APPROVAL_REQUEST_EXISTS, "this subject already has an open request"
-                ) from exc
-            raise _translate(exc) from exc
-        audit.record(
-            session,
-            tenant_id=tenant_id,
-            principal=actor,
-            action="platform.approval.request",
-            entity_type="platform.approval_request",
-            entity_id=row.id,
-            correlation_id=correlation_id,
-            detail={
-                "action_kind": row.action_kind,
-                "subject_id": str(row.subject_id),
-                "company_id": str(row.company_id) if row.company_id else None,
-                "amount": str(row.amount),
-            },
+    ).first()
+    if open_row is not None:
+        raise AppError(
+            ErrorCode.APPROVAL_REQUEST_EXISTS,
+            "this subject already has an open request",
+            extra={"request_id": str(open_row.id)},
         )
+    row = ApprovalRequest(
+        id=uuid7(),
+        tenant_id=tenant_id,
+        company_id=cmd.company_id,
+        action_kind=cmd.action_kind.value,
+        subject_table=SUBJECT_TABLE[cmd.action_kind.value],
+        subject_id=cmd.subject_id,
+        amount=cmd.amount,
+        currency=cmd.currency,
+        requested_by=actor.user_id,
+        status=RequestStatus.REQUESTED.value,
+        version=1,
+    )
+    session.add(row)
+    try:
         session.flush()
-        result = RequestRead.model_validate(row, from_attributes=True)
-        session.expunge(row)
-        return result
+    except DBAPIError as exc:
+        if _is_open_request_clash(exc):
+            raise AppError(
+                ErrorCode.APPROVAL_REQUEST_EXISTS, "this subject already has an open request"
+            ) from exc
+        raise _translate(exc) from exc
+    audit.record(
+        session,
+        tenant_id=tenant_id,
+        principal=actor,
+        action="platform.approval.request",
+        entity_type="platform.approval_request",
+        entity_id=row.id,
+        correlation_id=correlation_id,
+        detail={
+            "action_kind": row.action_kind,
+            "subject_id": str(row.subject_id),
+            "company_id": str(row.company_id) if row.company_id else None,
+            "amount": str(row.amount),
+        },
+    )
+    session.flush()
+    result = RequestRead.model_validate(row, from_attributes=True)
+    session.expunge(row)
+    return result
 
 
 def _decide(

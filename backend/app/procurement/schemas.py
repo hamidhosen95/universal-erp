@@ -430,6 +430,42 @@ class GrirCatchUpCreate(BaseModel):
     )
 
 
+class CompanyGrirWriteOffProposalCreate(BaseModel):
+    order_no: str = Field(min_length=1, max_length=40)
+    line_no: int = Field(ge=1)
+    quantity: Decimal = Field(gt=0, decimal_places=4)
+    written_off_on: datetime.date | None = None
+    reason: str = Field(min_length=8, max_length=500)
+
+
+class CompanyGrirRestoreProposalCreate(BaseModel):
+    write_off_id: uuid.UUID
+    quantity: Decimal = Field(gt=0, decimal_places=4)
+    restored_on: datetime.date | None = None
+    reason: str = Field(min_length=8, max_length=500)
+
+
+class CompanyGrirCatchUpProposalCreate(BaseModel):
+    lines: list[GrirCatchUpLineIn] = Field(default_factory=list, max_length=200)
+    accrued_on: datetime.date | None = None
+    reason: str = Field(min_length=8, max_length=500)
+
+
+class GrirApprovalProposalRead(BaseModel):
+    id: uuid.UUID
+    company_id: uuid.UUID
+    operation_kind: str
+    amount: Decimal
+    currency: str
+    effective_on: datetime.date
+    reason: str
+    snapshot: dict[str, object]
+    created_at: datetime.datetime
+    created_by: uuid.UUID
+    approval_request_id: uuid.UUID
+    approval_status: str
+
+
 class GrirCatchUpEntryRead(BaseModel):
     """One line's late accrual, with the journal that carries it."""
 
