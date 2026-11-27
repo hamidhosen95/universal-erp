@@ -189,7 +189,7 @@ class ControlAccount(Base):
 
 
 class CompanyControlAccount(Base):
-    """Explicit company-owned GR/IR declaration; not yet used to enable company receipts."""
+    """Explicit company-owned GR/IR declaration; company receipts accrue against it without tenant fallback."""
 
     __tablename__ = "company_control_account"
     __table_args__ = {"schema": "prc"}

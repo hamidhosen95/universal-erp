@@ -59,9 +59,10 @@ def test_company_matching_database_scope_is_tenant_owned_and_fails_closed() -> N
     assert "matching_required is retained only for unscoped legacy AP documents" in sql
     assert "bill and purchase order must have the same company scope" in sql
     assert (
-        "company receipts are blocked until GR/IR accrual, releases, and reconciliation are company-scoped and verified"
-        in sql
-    )
+        "company receipts are blocked until GR/IR accrual" in sql
+    )  # historical migration remains fail-closed
+    upgrade_sql = (BACKEND / "sql" / "133_company_procurement_receipt_accrual.sql").read_text()
+    assert "DROP TRIGGER IF EXISTS trg_company_receipt_grir_block" in upgrade_sql
     assert "ORG-ACCOUNT-COMPANY-CONFLICT:" in sql
 
 

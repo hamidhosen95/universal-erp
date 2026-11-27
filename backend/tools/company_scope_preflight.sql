@@ -666,7 +666,7 @@ SELECT t.id AS tenant_id, t.slug, t.name AS tenant_name,
        (SELECT count(*) FROM platform.approval_policy p
          WHERE p.tenant_id = t.id AND p.company_id IS NOT NULL
            AND p.action_kind = 'PURCHASE_ORDER')
-           AS company_approval_policy_blocked_purchase_order_count,
+           AS company_approval_purchase_order_policy_count,
        (SELECT count(*) FROM platform.approval_request r WHERE r.tenant_id = t.id)
            AS approval_request_count,
        (SELECT count(*) FROM platform.approval_request r

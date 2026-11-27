@@ -95,22 +95,25 @@ leak into the unscoped result. The projection has verifier/rebuild functions; it
 
 Company purchase-order ownership and company matching settings are explicit. Company matching has no tenant fallback
 and requires human confirmation of the exact matching-policy version. Company PO line accounts must belong to the
-same company. **Company-scoped PO approval remains explicitly blocked**: migration `0044` blocks company PO policy/request
-creation, while migration `0045` blocks the approval service and direct database transitions from `DRAFT` to `APPROVED`.
-This remains blocked until all procurement approval consumers are scoped; it is not an approval workflow consumers should
-work around.
+same company. Migration `0048` enables company PO approval only through the exact-company approval policy/request path:
+service and database checks require active human `procurement.order.approve`, and any effective company threshold requires
+an approved, amount/currency-matching request with an independent human checker. Requests and policies cannot fall back
+to tenant or sibling-company scope. The prior fail-closed behavior remains in earlier migrations for safe rollback.
 
-Company GR/IR configuration is company-specific and does not inherit the tenant declaration. The company setup/open /
-reconciliation routes are:
+Company GR/IR configuration is company-specific and does not inherit the tenant declaration. Receipts before a company
+GR/IR declaration are recorded as unaccrued facts and can be handled by the approved company catch-up flow. After
+declaration, each new receipt must carry an exact-company draft accrual journal that posts only after its source legs are
+proven; readiness, period, control-account and reconciliation checks remain active. Company write-off, restore and
+catch-up actions retain mandatory ADR-0058 maker-checker approval. The company setup/open/reconciliation routes are:
 
 - `GET|PUT /api/v1/procurement/companies/{company_id}/gr-ir`
 - `GET /api/v1/procurement/companies/{company_id}/gr-ir/open`
 - `GET /api/v1/procurement/companies/{company_id}/gr-ir/reconciliation`
 
-Responses explicitly report `receipts_enabled: false`. Company receipts, direct company GR/IR journal posting,
-company write-off/restore, and catch-up writes remain blocked until their accounting, reconciliation and (where
-applicable) ADR-0058 maker-checker consumers are implemented and verified. Exact-company reads do not imply write
-readiness.
+Responses report `receipts_enabled: true`; when the company has no GR/IR declaration, a receipt is explicitly
+unaccrued rather than inheriting tenant controls. Once declared, service and database guards require exact-company
+accrual and posting proof. Direct company GR/IR journal posting remains blocked; write-off/restore and catch-up execute
+only via the approved ADR-0058 workflow. Exact company scope and reconciliation checks remain mandatory.
 
 ## 6. Period close and approvals
 
@@ -121,19 +124,18 @@ applicable company approval proof before a company period closes. The legacy dir
 fail-closed for company periods; consumers must use the recorded close-run workflow.
 
 Approval records keep tenant/company scope exact. Company requests must match their subject's company; a tenant policy
-is not a company fallback. Company period-close approval is supported after the `0044` close-consumer work. Company PO
-approval remains blocked as described above.
+is not a company fallback. Company period-close approval is supported after the `0044` close-consumer work. Company PO approval now follows the exact-company policy/request workflow described above.
 
 ## 7. Migration and rollout boundary
 
-The current schema chain is `0028`–`0045`, including company configuration and finance ownership, controls, periods,
-matching/PO ownership, company GR/IR declarations and read paths, company-keyed reporting, company period close, and
-the explicit company PO-approval block.
+The current schema chain is `0028`–`0048`, including company configuration and finance ownership, controls, periods,
+matching/PO ownership, company GR/IR declarations, company-keyed reporting, company period close, exact-company PO
+approvals, and company receipt accrual/source proof.
 No provisional-company creation, historical ownership assignment, or finance backfill has been run on the production
 branch data.
 
 `backend/tools/company_scope_preflight.py` inventories counts without changing data; its tenant inventory is kept in the companion `backend/tools/company_scope_preflight.sql` and executed as one statement to preserve a consistent PostgreSQL snapshot. It refuses numeric Alembic revisions
-below `0045`, verifies the company PO approval-block trigger is enabled, and sets the PostgreSQL transaction read-only. The report includes companies with incomplete effective configurations, missing current company hierarchy versions, invalid company-to-legal-entity parents, non-company configuration targets, confirmation-to-configuration scope mismatches, company confirmations attributed to missing, cross-tenant, or non-human actors, or stale company account-set confirmation fingerprints, explicit/legacy account counts, company accounts with invalid owners and accounts with cross-company parent-scope mismatches, company-owned accounts with ledger history, company account-rollup drift, journal lines with missing tenant-matched entries or accounts and line/account company-scope mismatches in either direction (company or legacy entries), explicit/legacy journal-entry counts, journal entries with missing tenant-matched periods or period-scope mismatches, and non-company journal/document owners, explicit/legacy AR/AP document counts, lines with missing tenant-matched documents or accounts, and line-account scope mismatches in either direction, AR/AP documents with missing tenant-matched journals and document-to-journal or control/tax-account scope mismatches, company/legacy AR/AP allocation counts, allocations with missing target documents, credit-note sources or journals, and parent-scope mismatches, AP withholding-account scope mismatches in either direction, company/legacy approval policy and request counts, including policies with missing/non-human approver permissions or company PO actions that remain blocked and requests targeting non-company units, requesters missing from or outside the tenant, and approved/rejected requests without a same-tenant human decider or that violate the effective policy's second-human rule, requests with invalid decision evidence, and cancelled requests not cancelled by their requester, company matching policy/confirmation readiness, stale confirmations, and confirmations attributed to missing, cross-tenant, or non-human actors, company aging-config counts and missing-company counts, invalid company-period owners, close runs or checklist steps with missing tenant-matched parents, and closed company periods missing completed close runs, checklist steps, or required approval evidence, and approval request-to-subject scope mismatches, supported-subject requests with missing tenant-matched parents, requests with null or unrecognized subject types, and requests whose action kind does not match its required subject type. It also reports explicit-versus-legacy PO counts and company POs already approved and already closed as separate counts,
+below `0048`, verifies the exact-scope PO-approval and receipt-accrual triggers are enabled, and sets the PostgreSQL transaction read-only. The report includes companies with incomplete effective configurations, missing current company hierarchy versions, invalid company-to-legal-entity parents, non-company configuration targets, confirmation-to-configuration scope mismatches, company confirmations attributed to missing, cross-tenant, or non-human actors, or stale company account-set confirmation fingerprints, explicit/legacy account counts, company accounts with invalid owners and accounts with cross-company parent-scope mismatches, company-owned accounts with ledger history, company account-rollup drift, journal lines with missing tenant-matched entries or accounts and line/account company-scope mismatches in either direction (company or legacy entries), explicit/legacy journal-entry counts, journal entries with missing tenant-matched periods or period-scope mismatches, and non-company journal/document owners, explicit/legacy AR/AP document counts, lines with missing tenant-matched documents or accounts, and line-account scope mismatches in either direction, AR/AP documents with missing tenant-matched journals and document-to-journal or control/tax-account scope mismatches, company/legacy AR/AP allocation counts, allocations with missing target documents, credit-note sources or journals, and parent-scope mismatches, AP withholding-account scope mismatches in either direction, company/legacy approval policy and request counts, including policies with missing/non-human approver permissions or company PO approval policy counts and requests targeting non-company units, requesters missing from or outside the tenant, and approved/rejected requests without a same-tenant human decider or that violate the effective policy's second-human rule, requests with invalid decision evidence, and cancelled requests not cancelled by their requester, company matching policy/confirmation readiness, stale confirmations, and confirmations attributed to missing, cross-tenant, or non-human actors, company aging-config counts and missing-company counts, invalid company-period owners, close runs or checklist steps with missing tenant-matched parents, and closed company periods missing completed close runs, checklist steps, or required approval evidence, and approval request-to-subject scope mismatches, supported-subject requests with missing tenant-matched parents, requests with null or unrecognized subject types, and requests whose action kind does not match its required subject type. It also reports explicit-versus-legacy PO counts and company POs already approved and already closed as separate counts,
 receipt/order and receipt-line parent checks for missing tenant-matched rows, plus procurement rows with non-company owners, company/legacy invoice matches, missing tenant-matched invoice-match parent counts, and parent-scope mismatches (including missing referenced rows), GR/IR write-off and restore rows separately (plus their combined total), catch-up rows, PO-line account-scope mismatches (including missing orders/accounts), separate missing-tenant-parent counts for GR/IR releases and catch-ups, release-to-order scope mismatches (including missing order parents), separate missing-tenant-target counts for GR/IR restores, restore-to-write-off parent mismatches (including missing targets), tenant-level GR/IR and AR/AP controls split between company-owned, legacy-owned, and missing tenant-matched accounts, company GR/IR declarations with account-ownership mismatches or a non-company target unit, and company AR/AP controls with mismatched account or company scope.
 These inventory values do not infer ownership or authorize writes/backfills. The optional `--out` path creates a new
 0600 file exclusively and refuses to overwrite prior evidence. CI run `45592490301` passed PostgreSQL 16 integration

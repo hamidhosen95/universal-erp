@@ -28,11 +28,12 @@ BEGIN
         RAISE EXCEPTION 'PROC-GRIR-APPROVAL-INVALID: release does not name the active approval proposal'
             USING ERRCODE = 'insufficient_privilege';
     END IF;
+    -- Serialize executions of this immutable proposal without requiring UPDATE privilege on its row.
+    PERFORM pg_advisory_xact_lock(hashtext(p_tenant::text), hashtext(p_proposal::text));
     SELECT id, tenant_id, company_id, operation_kind, snapshot, amount, currency, effective_on, reason, created_by
       INTO v_proposal
       FROM prc.gr_ir_approval_proposal
-     WHERE tenant_id = p_tenant AND id = p_proposal
-     FOR UPDATE;
+     WHERE tenant_id = p_tenant AND id = p_proposal;
     IF NOT FOUND OR v_proposal.company_id IS DISTINCT FROM p_company
        OR v_proposal.operation_kind IS DISTINCT FROM p_operation
        OR v_proposal.effective_on IS DISTINCT FROM p_effective_on
@@ -76,8 +77,7 @@ BEGIN
      WHERE tenant_id = p_tenant AND company_id = p_company
        AND action_kind = 'GRIR_RELEASE'
        AND subject_table = 'prc.gr_ir_approval_proposal'
-       AND subject_id = p_proposal
-     FOR UPDATE;
+       AND subject_id = p_proposal;
     IF NOT FOUND OR v_request.status IS DISTINCT FROM 'APPROVED'
        OR v_request.requested_by IS DISTINCT FROM v_proposal.created_by
        OR v_request.decided_by IS NULL OR v_request.decided_by = v_request.requested_by
@@ -107,13 +107,14 @@ DECLARE
     v_sign numeric(20,4);
     v_mode text := coalesce(TG_ARGV[0], 'immediate');
 BEGIN
+    -- Serialize line-level GR/IR operations without UPDATE privilege on immutable order lines.
+    PERFORM pg_advisory_xact_lock(hashtext(NEW.tenant_id::text), hashtext(NEW.order_line_id::text));
     SELECT o.company_id, l.account_id, l.unit_price, a.company_id
       INTO v_order_company, v_line_account, v_unit_price, v_account_company
       FROM prc.purchase_order_line l
       JOIN prc.purchase_order o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
       JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
-     WHERE l.tenant_id = NEW.tenant_id AND l.id = NEW.order_line_id
-     FOR UPDATE OF l;
+     WHERE l.tenant_id = NEW.tenant_id AND l.id = NEW.order_line_id;
     IF NOT FOUND OR v_order_company IS DISTINCT FROM NEW.company_id
        OR v_account_company IS DISTINCT FROM NEW.company_id THEN
         RAISE EXCEPTION 'ORG-ACCOUNT-COMPANY-CONFLICT: GR/IR release line and account must match its company'
@@ -213,13 +214,14 @@ DECLARE
     v_line_move numeric(20,4);
     v_mode text := coalesce(TG_ARGV[0], 'immediate');
 BEGIN
+    -- Serialize line-level GR/IR operations without UPDATE privilege on immutable order lines.
+    PERFORM pg_advisory_xact_lock(hashtext(NEW.tenant_id::text), hashtext(NEW.order_line_id::text));
     SELECT o.company_id, l.account_id, l.unit_price, a.company_id
       INTO v_order_company, v_line_account, v_unit_price, v_account_company
       FROM prc.purchase_order_line l
       JOIN prc.purchase_order o ON o.tenant_id = l.tenant_id AND o.id = l.order_id
       JOIN fin.account a ON a.tenant_id = l.tenant_id AND a.id = l.account_id
-     WHERE l.tenant_id = NEW.tenant_id AND l.id = NEW.order_line_id
-     FOR UPDATE OF l;
+     WHERE l.tenant_id = NEW.tenant_id AND l.id = NEW.order_line_id;
     IF NOT FOUND OR v_order_company IS DISTINCT FROM NEW.company_id
        OR v_account_company IS DISTINCT FROM NEW.company_id THEN
         RAISE EXCEPTION 'ORG-ACCOUNT-COMPANY-CONFLICT: catch-up line and account must match its company'

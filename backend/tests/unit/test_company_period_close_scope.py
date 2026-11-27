@@ -23,4 +23,6 @@ def test_company_closing_entries_must_match_the_period_scope_and_end_date() -> N
     assert "NEW.entry_date = v_end" in SQL
     assert "company-period close approvals are blocked" not in SQL
     assert "company-scoped purchase-order approval remains blocked" in SQL
-    assert "company-scoped purchase-order approval is blocked" in SQL
+    upgrade_sql = (ROOT / "sql" / "133_company_procurement_receipt_accrual.sql").read_text()
+    assert "company-scoped purchase-order approval remains blocked" not in upgrade_sql
+    assert "company-scoped purchase-order approval is blocked" not in upgrade_sql

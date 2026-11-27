@@ -152,7 +152,7 @@ def facts(**overrides: object) -> TenantFacts:
         "legacy_approval_policy_count": 2,
         "company_approval_policy_company_type_mismatch_count": 1,
         "approval_policy_invalid_permission_count": 1,
-        "company_approval_policy_blocked_purchase_order_count": 1,
+        "company_approval_purchase_order_policy_count": 1,
         "approval_request_count": 3,
         "company_approval_request_count": 1,
         "legacy_approval_request_count": 2,
@@ -235,27 +235,25 @@ def test_preflight_marks_partial_or_existing_ownership_for_review() -> None:
 def test_preflight_requires_current_scope_migrations() -> None:
     with pytest.raises(RuntimeError, match="contains no active revision"):
         _validate_schema_revisions([])
-    with pytest.raises(RuntimeError, match="requires numeric revision 0045"):
+    with pytest.raises(RuntimeError, match="requires numeric revision 0048"):
         _validate_schema_revisions(["0043"])
-    with pytest.raises(RuntimeError, match="requires numeric revision 0045"):
+    with pytest.raises(RuntimeError, match="requires numeric revision 0048"):
         _validate_schema_revisions(["0044"])
     with pytest.raises(RuntimeError, match="revision IDs are not numeric"):
         _validate_schema_revisions(["unknown-head"])
 
-    _validate_schema_revisions(["0045"])
+    _validate_schema_revisions(["0048"])
 
 
-def test_preflight_requires_enabled_company_po_approval_block_trigger() -> None:
+def test_preflight_requires_company_po_approval_and_receipt_accrual_guards() -> None:
     revision_result = Mock()
-    revision_result.scalars.return_value.all.return_value = ["0045"]
+    revision_result.scalars.return_value.all.return_value = ["0048"]
     trigger_result = Mock()
     trigger_result.scalar_one.return_value = False
     missing_trigger_conn = Mock()
     missing_trigger_conn.execute.side_effect = [revision_result, trigger_result]
 
-    with pytest.raises(
-        RuntimeError, match="requires the enabled company purchase-order approval block trigger"
-    ):
+    with pytest.raises(RuntimeError, match="requires enabled company PO-approval and receipt-accrual guards"):
         _assert_schema_revision(missing_trigger_conn)
 
     trigger_result.scalar_one.return_value = True
@@ -270,7 +268,7 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     assert report["read_only"] is True
     assert (
         report["schema_requirement"]
-        == "numeric Alembic revision 0045 or later with enabled company PO approval block trigger"
+        == "numeric Alembic revision 0048 or later with company PO approval and receipt-accrual guards enabled"
     )
     assert report["tenant_count"] == 1
     assert report["tenants"][0]["writes_performed"] is False
@@ -331,7 +329,7 @@ def test_report_is_explicitly_read_only_and_carries_limitations() -> None:
     )
     assert counts["company_approval_policies_with_non_company_target"] == 1
     assert counts["approval_policies_with_missing_or_non_human_permission"] == 1
-    assert counts["company_approval_policies_with_blocked_purchase_order_action"] == 1
+    assert counts["company_approval_policies_for_purchase_orders"] == 1
     assert counts["approval_requests"] == 3
     assert counts["company_scoped_approval_requests"] == 1
     assert counts["legacy_tenant_approval_requests"] == 2
