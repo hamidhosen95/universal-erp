@@ -10,7 +10,7 @@ import datetime
 import uuid
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -73,6 +73,8 @@ class NotificationDelivery(Base):
     channel: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'PENDING'"))
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    replays: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    permanent: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     not_before: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), nullable=False
     )

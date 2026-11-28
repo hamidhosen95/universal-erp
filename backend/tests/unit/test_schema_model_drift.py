@@ -11,6 +11,7 @@ import re
 
 import pytest
 
+from app.platform.approval.models import ApprovalPolicy, ApprovalRequest
 from app.platform.audit.models import AuditEvent
 from app.platform.db.migrate import SQL_DIR, sql_files
 from app.platform.identity.models import (
@@ -21,6 +22,13 @@ from app.platform.identity.models import (
     RolePermission,
     UserRole,
 )
+from app.platform.jobs.models import Job, JobRun
+from app.platform.notifications.models import (
+    Notification,
+    NotificationDelivery,
+    NotificationTemplate,
+)
+from app.platform.supervision.models import Runner
 from app.finance.models import (
     Account,
     ApAllocation,
@@ -34,6 +42,9 @@ from app.finance.models import (
     AccountMapping,
     CloseRun,
     CloseStep,
+    CompanyArAging,
+    CompanyArControl,
+    EntrySequence,
     FiscalPeriod,
     ImportBatch,
     ImportRow,
@@ -41,17 +52,24 @@ from app.finance.models import (
     JournalLine,
     Note,
     NoteSection,
+    NumberingSequence,
     Party,
     RdProject,
     StatementSection,
 )
 from app.platform.tenancy.models import Tenant, TenantSetting
-from app.platform.organisation.models import OrganisationUnit, OrganisationUnitVersion
+from app.platform.organisation.models import (
+    CompanyConfigurationVersion,
+    CompanyConfirmation,
+    OrganisationUnit,
+    OrganisationUnitVersion,
+)
 from app.procurement.models import (
     CompanyControlAccount,
     CompanyMatching,
     CompanyMatchingConfirmation,
     ControlAccount,
+    GrIrApprovalProposal,
     GrIrCatchUp,
     GrIrWriteOff,
     GoodsReceipt,
@@ -68,11 +86,15 @@ def test_sql_files_are_ordered_by_the_number_in_their_prefix() -> None:
     """The prefix is a number, not a string (defect D-71).
 
     Lexical order worked for `00`–`99` and broke at the sixteenth file: `100_supervision.sql` sorts
-    *before* `10_platform_tenancy.sql`, so a fresh database would apply the last file second. The
-    ordering is asserted here because it is invisible in a database that already has the schema.
+    *before* `10_platform_tenancy.sql`, so a fresh database would apply the last file second. Parallel
+    revisions that land between two consecutive integers use a dotted sub-step (`128.5_numbering.sql`
+    between `128_*` and `129_*`) so `sql_files()`, Alembic, and PGlite's numeric filename sort agree.
     """
     files = sql_files()
-    prefixes = [int(p.name.partition("_")[0]) for p in files]
+    prefixes: list[tuple[int, int]] = []
+    for p in files:
+        major, dot, minor = p.name.partition("_")[0].partition(".")
+        prefixes.append((int(major), int(minor) if dot else 0))
 
     assert prefixes == sorted(prefixes), [p.name for p in files]
     assert len(set(prefixes)) == len(prefixes), "two files share a prefix"
@@ -80,27 +102,33 @@ def test_sql_files_are_ordered_by_the_number_in_their_prefix() -> None:
 
     names = [p.name for p in files]
     assert names.index("99_notifications.sql") < names.index("100_supervision.sql")
+    assert (
+        names.index("128_company_account_rollup.sql")
+        < names.index("128.5_numbering.sql")
+        < names.index("129_company_period_close.sql")
+    )
 
 
 NORMALISED = re.sub(r"\s+", " ", DDL)
 TABLE_BLOCK = re.compile(
-    r"CREATE TABLE IF NOT EXISTS (?P<schema>platform|fin|prc)\.(?P<table>\w+)\s*\((?P<body>.*?)\n\);",
+    r"CREATE TABLE IF NOT EXISTS (?P<schema>platform|fin|prc|inv)\.(?P<table>\w+)\s*\((?P<body>.*?)\n\);",
     re.DOTALL,
 )
 #: ("schema", "table") -> body of the CREATE TABLE
 BLOCKS = {(m.group("schema"), m.group("table")): m.group("body") for m in TABLE_BLOCK.finditer(DDL)}
 #: A later epic may add a column to an earlier epic's table (E09 adds `prc.goods_receipt.entry_id`).
 #: Read those too, or the guard would pass by not looking — the one failure mode it exists to catch.
-ADD_COLUMN = re.compile(
-    r"ALTER TABLE (?:IF EXISTS )?(?P<schema>platform|fin|prc)\.(?P<table>\w+)\s+"
-    r"ADD COLUMN IF NOT EXISTS (?P<column>\w+)",
+ALTER_TABLE_BLOCK = re.compile(
+    r"ALTER TABLE (?:IF EXISTS )?(?P<schema>platform|fin|prc|inv)\.(?P<table>\w+)\s+(?P<ops>[^;]+);",
     re.IGNORECASE,
 )
+ADD_COLUMN = re.compile(r"ADD COLUMN IF NOT EXISTS (?P<column>\w+)", re.IGNORECASE)
 ADDED_COLUMNS: dict[tuple[str, str], set[str]] = {}
-for _match in ADD_COLUMN.finditer(DDL):
-    ADDED_COLUMNS.setdefault((_match.group("schema"), _match.group("table")), set()).add(
-        _match.group("column")
-    )
+for _alter in ALTER_TABLE_BLOCK.finditer(DDL):
+    for _col in ADD_COLUMN.finditer(_alter.group("ops")):
+        ADDED_COLUMNS.setdefault((_alter.group("schema"), _alter.group("table")), set()).add(
+            _col.group("column")
+        )
 CONSTRAINT_LINE = re.compile(r"^\s*(CONSTRAINT|PRIMARY KEY|UNIQUE|CHECK|FOREIGN KEY)\b", re.IGNORECASE)
 
 
@@ -144,6 +172,10 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("platform", TenantSetting),
         ("platform", OrganisationUnit),
         ("platform", OrganisationUnitVersion),
+        ("platform", CompanyConfigurationVersion),
+        ("platform", CompanyConfirmation),
+        ("platform", ApprovalPolicy),
+        ("platform", ApprovalRequest),
         ("platform", PermissionRecord),
         ("platform", Role),
         ("platform", RolePermission),
@@ -151,9 +183,16 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("platform", UserRole),
         ("platform", RefreshToken),
         ("platform", AuditEvent),
+        ("platform", Job),
+        ("platform", JobRun),
+        ("platform", NotificationTemplate),
+        ("platform", Notification),
+        ("platform", NotificationDelivery),
+        ("platform", Runner),
         ("fin", Account),
         ("fin", FiscalPeriod),
         ("fin", RdProject),
+        ("fin", EntrySequence),
         ("fin", JournalEntry),
         ("fin", JournalLine),
         ("fin", StatementSection),
@@ -164,9 +203,12 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("fin", ImportRow),
         ("fin", Note),
         ("fin", NoteSection),
+        ("fin", NumberingSequence),
         ("fin", Party),
         ("fin", ArControl),
+        ("fin", CompanyArControl),
         ("fin", ArAging),
+        ("fin", CompanyArAging),
         ("fin", ArDocument),
         ("fin", ArLine),
         ("fin", ArAllocation),
@@ -184,6 +226,7 @@ def _sql_columns(schema: str, table: str) -> set[str]:
         ("prc", CompanyMatchingConfirmation),
         ("prc", GrIrWriteOff),
         ("prc", GrIrCatchUp),
+        ("prc", GrIrApprovalProposal),
     ],
 )
 def test_orm_matches_sql(schema: str, model: type) -> None:
@@ -200,6 +243,19 @@ def test_every_tenant_table_is_protected_by_rls() -> None:
     """Deny-by-default rule: a new tenant table without ENABLE + FORCE + policy is a defect."""
     tables = sorted(BLOCKS)
     assert tables, "no platform tables found in backend/sql"
+    # E46 (`134_inventory_ledger.sql`) enables + forces RLS and creates `<t>_tenant_scope` in one
+    # FOREACH loop over an explicit table array; read that array alongside literal DDL statements.
+    foreach_rls: set[tuple[str, str]] = set()
+    for loop_match in re.finditer(
+        r"FOREACH \w+ IN ARRAY ARRAY\[(?P<items>[^\]]+)\] LOOP\s+"
+        r"EXECUTE format\('ALTER TABLE (?P<schema>\w+)\.%I ENABLE ROW LEVEL SECURITY', \w+\);\s+"
+        r"EXECUTE format\('ALTER TABLE (?P=schema)\.%I FORCE ROW LEVEL SECURITY', \w+\);\s+"
+        r"(?:EXECUTE format\('DROP POLICY IF EXISTS[^;]+;\s+)?"
+        r"EXECUTE format\(\s*'CREATE POLICY %I ON (?P=schema)\.%I\b",
+        NORMALISED,
+    ):
+        for name in re.findall(r"'(\w+)'", loop_match.group("items")):
+            foreach_rls.add((loop_match.group("schema"), name))
     # Three tables are not tenant data, for two different reasons.
     #
     # `platform.permission` and `platform.notification_template` are **reference data**: shipped by this
@@ -216,9 +272,11 @@ def test_every_tenant_table_is_protected_by_rls() -> None:
     for schema, table in tables:
         if (schema, table) in unscoped:
             continue
-        assert f"ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY;" in NORMALISED, table
-        assert f"ALTER TABLE {schema}.{table} FORCE ROW LEVEL SECURITY;" in NORMALISED, table
-        assert re.search(rf"CREATE POLICY \w+ ON {schema}\.{table}\b", NORMALISED), table
+        if (schema, table) in foreach_rls:
+            continue
+        assert f"ALTER TABLE {schema}.{table} ENABLE ROW LEVEL SECURITY;" in NORMALISED, f"{schema}.{table}"
+        assert f"ALTER TABLE {schema}.{table} FORCE ROW LEVEL SECURITY;" in NORMALISED, f"{schema}.{table}"
+        assert re.search(rf"CREATE POLICY \w+ ON {schema}\.{table}\b", NORMALISED), f"{schema}.{table}"
 
 
 def test_the_ledger_carries_no_delete_privilege() -> None:
