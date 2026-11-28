@@ -10,13 +10,16 @@ Cloud SaaS · on-premise · hybrid · Bangladesh first localisation · 187 funct
 > goods received and not yet invoiced on the balance sheet, in the period they arrived, and a
 > procure-to-pay month proved end to end, from the purchase order to a closed period and a cleared
 > accrual, against figures computed by hand) · E48 (ORG-01) in progress — the organisation model is
-> in service, and company scope has reached finance (accounts, controls, periods, AR/AP, journals)
-> and procurement (explicit company matching settings confirmed by a human against the exact policy
-> version, company-owned purchase orders whose line accounts must belong to the same company,
-> exact-company PO approval policies and requests, and company-owned GR/IR declarations — while a
-> company still cannot receive goods: company receipts are refused in both service and database
-> until the accrual, release and reconciliation paths are company-scoped and verified).**
-> **No ERP business function exists yet and no module is production-ready** (0 of 187). The
+> in service, and company scope has reached finance (accounts, controls, periods, reporting rollup,
+> 9-step close, AR/AP, journals) and procurement (explicit company matching settings confirmed by a
+> human against the exact policy version, company-owned purchase orders and exact-company PO
+> approval policies/requests, company GR/IR declarations, ADR-0058 maker-checker GR/IR
+> write-off/restore/catch-up proposals and execution, and company receipt accrual) · E46/E47
+> inventory ledger and valuation implemented (stock items, warehouses, append-only quantity
+> movements, FIFO / moving-average / specific-identification valuation, atomic GL journals, and GL
+> drift verification) · E49.1 per-document-type company numbering core in schema (`0043_numbering`),
+> while E49 physical returns remain design-gated.**
+> **No ERP business function is complete end-to-end and no module is production-ready** (0 of 187). The
 > repository holds the complete Phase 0 design package, the machine-readable module catalogue
 > with its validator, the source specification, and working platform software that provisions
 > tenants, isolates their data, authenticates people and *refuses machine authority over human
@@ -69,15 +72,17 @@ the GR/IR accrual (E09), the end-to-end flows (E10, E14), platform services (E11
 provenance (E15), a year of closes (E16–E18), the client package (E18), concurrency (E19),
 localization of the business day (E20–E23), the GR/IR write-off and restore (E24–E26),
 the mailbox (E27), performance (E28–E32, E35, E39–E42, E43), authority (E34, E44),
-the measured balance sheet (E45), the unified suite (E46), capacity evidence (E47),
-and company scope (E48 — organisation model, finance scope, and company-scoped
-procurement foundations; company receipts remain blocked)
+the measured balance sheet (E45), the unified suite & capacity evidence (E46–E47 platform),
+company scope (E48 — organisation model, company finance/close scope, and company-scoped
+procurement PO approvals, ADR-0058 GR/IR proposals/execution & receipt accrual),
+inventory ledger & valuation (backlog E46–E47), and numbering core (E49.1)
   backend/README.md                how to run it, how authorisation works, what is proven
   backend/app/platform/            config · ids · errors · db · tenancy · identity · audit · approval · organisation
-  backend/app/finance/             chart of accounts · posting engine · statements · equity/cash flow · notes · close · imports · parties, receivables & payables
-  backend/app/procurement/         purchase orders · goods receipts · the exact three-way match · the GR/IR accrual · company matching settings · company GR/IR declarations
-  backend/sql/                     canonical schema (platform + fin + prc), roles, RLS policies, triggers, seeds
-  backend/migrations/              Alembic revisions applying that SQL (now through 0040)
+  backend/app/finance/             chart of accounts · posting engine · statements · equity/cash flow · notes · close · imports · parties, receivables & payables · numbering sequence model
+  backend/app/procurement/         purchase orders · goods receipts · the exact three-way match · the GR/IR accrual · company matching, approvals, GR/IR proposals & receipt accruals
+  backend/app/inventory/           stock items · warehouses · quantity ledger · FIFO / moving-average / specific valuation · GL journals & reconciliation
+  backend/sql/                     canonical schema (platform + fin + prc + inv), roles, RLS policies, triggers, seeds
+  backend/migrations/              Alembic revisions applying that SQL (now through 0050)
   backend/tests/                   unit · API · live-PostgreSQL integration · security/ledger/reporting/analytics/notes/receivables/payables/approval/procurement/GR-IR/company-scope harnesses
   evidence/platform/               actual Phase 1 test output
   evidence/finance/                actual accounting test output and negative controls

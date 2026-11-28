@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from app import __version__
@@ -68,7 +69,7 @@ def create_app() -> FastAPI:
             "posting engine, fiscal periods and the R&D dimension. Procurement is slice 1 "
             "(purchase order, goods receipt, three-way match); inventory provides quantity-ledger "
             "masters, receipts, issues, transfers and adjustments; E47 adds company/item valuation events, "
-            "automatic inventory journals, reconciliation and close guards (pending native PostgreSQL validation), "
+            "automatic inventory journals, reconciliation and close guards, "
             "while physical sales returns remain out of scope."
         ),
         lifespan=lifespan,
@@ -95,6 +96,12 @@ def create_app() -> FastAPI:
     app.add_exception_handler(PoolTimeoutError, pool_timeout_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)  # type: ignore[arg-type]
     app.add_exception_handler(Exception, unhandled_error_handler)
+    if not settings.is_production:
+
+        @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+        def _root_docs_redirect() -> RedirectResponse:
+            return RedirectResponse(url="/docs")
+
     app.include_router(health_router)
     app.include_router(supervision_health_router)
     app.include_router(tenancy_router, prefix=settings.api_prefix)

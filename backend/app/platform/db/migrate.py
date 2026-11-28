@@ -16,18 +16,21 @@ from sqlalchemy import Connection, text
 SQL_DIR = pathlib.Path(__file__).resolve().parents[3] / "sql"
 
 
-def _order(path: pathlib.Path) -> tuple[int, str]:
-    """Application order: the numeric prefix as a **number**, then the name.
+def _order(path: pathlib.Path) -> tuple[int, int, str]:
+    """Application order: the numeric prefix (with optional `.sub` step) as numbers, then the name.
 
     Lexical order was enough until E13: `100_supervision.sql` sorts *before* `10_platform_tenancy.sql`
     because `'0' < '_'`, so the sixteenth file of the schema would have been applied second and failed
-    on a schema that did not exist yet. The prefix is a number, so it is read as one.
+    on a schema that did not exist yet. Parallel branches that merge between two consecutive numbers
+    use a dotted step (`128.5_numbering.sql` between `128_*` and `129_*`) so `sql_files()`, Alembic,
+    and Node's `localeCompare(..., { numeric: true })` agree on the exact same order.
     """
     prefix, _, _rest = path.name.partition("_")
+    major, dot, minor = prefix.partition(".")
     try:
-        return (int(prefix), path.name)
+        return (int(major), int(minor) if dot else 0, path.name)
     except ValueError:  # pragma: no cover - a file without a numeric prefix sorts last
-        return (sys.maxsize, path.name)
+        return (sys.maxsize, 0, path.name)
 
 
 def sql_files() -> list[pathlib.Path]:
