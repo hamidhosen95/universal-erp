@@ -124,6 +124,29 @@ Candidate operations: create/read/list return cases; receive/inspect and approve
 - **Qualified review:** Bangladesh accounting/legal reviewer signs off on any jurisdiction-specific statutory/tax golden files before a tax-treatment claim or production use.
 - **Operational gate:** production inventory migration/backfill and E48 ownership mapping remain separately authorized activities; this design does not authorize either.
 
-## 7. Immediate next step
+## 7. Open decision guide (options only; no further choices inferred)
 
-The historical source-cost basis, FIFO return-layer age, disposition scope/accounting direction, reason-code catalogue, mandatory independent-human approval, dedicated approval permission, and supplier variance-account approach are recorded design decisions. Financial-only return credits, credit-value caps, exact variance-account structure, jurisdiction-specific tax treatment, and the moving-average receipt-provenance decrement rule are deferred. Supplier returns under moving-average policy must remain blocked until that provenance rule is decided and proven. Technical gaps confirmed in the existing schema (no quarantine availability state, no moving-average receipt-quantity provenance/issue allocation, no return source links, no E49 approval actions, and no supplier-variance/write-off account mappings) must be addressed. Until remaining decisions, accounting mappings, and acceptance evidence are complete, E49 physical returns remain blocked and this document remains a design proposal—not an implementation authorization.
+### Moving-average supplier-return provenance
+
+The selected basis is original receipt cost, but the policy for assigning ordinary issues to receipt-origin quantities is still deferred. Candidate options:
+
+| Option | Rule | Trade-off |
+|---|---|---|
+| FIFO provenance | Consume the oldest open receipt-origin quantity first, ordered by receipt date and immutable receipt-line ID. This is a memo eligibility ledger only; it does not change weighted-average valuation and does not prove physical lot identity. | Deterministic and simple; can misrepresent actual physical origin if goods are fungible and not lot-tracked. |
+| Pro-rata provenance | Decrement each open receipt-origin balance in proportion to its share of the pool; assign four-decimal residual deterministically. | Better reflects a pooled quantity model; more complex residual and concurrency proofs. |
+| Explicit source picks | Require every ordinary issue to identify receipt-origin quantities. | Strongest source trace; significant workflow burden and approaches lot tracking, which E47 does not provide. |
+
+Until one policy is approved and proven, moving-average supplier returns must fail closed. No selected option is implied by the historical-cost decision.
+
+### Supplier variance account shape
+
+For the net-of-tax principal only, let `R` be the stock carrying-cost reduction at the original receipt basis and `S` the approved supplier credit amount. The AP reduction is a debit of `S`; inventory is credited by `R`; the balancing variance is `S - R`. If `S > R`, the variance is a credit; if `S < R`, it is a debit. The owner/accounting reviewer must choose one signed P&L account or separate favorable/unfavorable accounts, then approve account types, company mappings, and both-direction journal tests. Tax is outside this illustration and remains deferred.
+
+### Credit caps and approval roles
+
+- Physical quantity caps against the source issue/receipt are proposed independently of financial caps. The cumulative credit-value cap (including how it interacts with prior standalone/return-linked credits and tax) remains undecided; do not post return-linked credit notes until approved.
+- The design requires a dedicated human-only `inventory.return.approve` permission and maker ≠ checker on every physical return. Assignment to users authorized to approve for the relevant company is a configuration decision; do not assume a company-scoped RBAC role model, default role, threshold bypass, or grant.
+
+## 8. Immediate next step
+
+Resolve the remaining owner/accounting decisions in sections 2 and 7: moving-average source-quantity attribution; credit-value cap; supplier variance account structure; exact role grants; and tax/financial-only credit scope. Separately validate the approved restock/quarantine/scrap accounting and controls, implement the source-linked return ledger and approval/database guards, then complete the acceptance evidence in section 6. Until those decisions and proofs are complete, E49 physical returns remain blocked; this document remains a design proposal, not implementation authorization. Production inventory migration and opening-stock backfill remain unauthorized.
