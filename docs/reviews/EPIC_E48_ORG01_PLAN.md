@@ -32,6 +32,7 @@ FR-ORG-001 and FR-ORG-002:
   and RLS ensure a company from another tenant cannot be used.
 - Approval policy, procurement matching, and GR/IR account consumers move to company scope in the same programme;
   an organisation tree without these consumers is not closure of their defects.
+- **Downstream authority dependency (E49, design only):** physical-return approval requires company-specific human authority in addition to tenant-level role permission. ORG-01 must define a reusable company membership/authority primitive and its active/revoked lifecycle; E49 will consume it and evaluate authority at decision time. A grant before decision may authorize a pending request; revocation before decision blocks it; revocation after a completed decision does not rewrite that decision. Exact membership administration and role grants remain undecided. No company-user relation or E49 return implementation is authorized by this dependency note.
 
 Party, product, UoM, currency-rate, analytic-dimension, pricing, DOA-engine and intercompany accounting modules are
 not delivered merely by creating the organisation tree. `intercompany` flags are metadata only; no elimination or
