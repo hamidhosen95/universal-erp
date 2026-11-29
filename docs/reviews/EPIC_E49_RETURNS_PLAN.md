@@ -153,6 +153,8 @@ Moving-average supplier returns must continue to fail closed until the selected 
 | `SCRAP` | Current-period, source-linked debit to approved write-off expense / credit inventory at historical carrying value; prefer E47 `adjustment_loss_account_id`. | Account type and company mapping, reuse of E47 mapping, journal proof, and disposition/source guards. |
 | Supplier return variance | Debit AP by net supplier credit `S`, credit inventory by source carrying cost `R`; when `S > R`, credit dedicated favorable other-income account by `S − R`; when `S < R`, debit dedicated unfavorable expense account by `R − S`. | Dedicated account pair per company/item valuation policy, account types, both-sign journal proofs, rounding, and reconciliation. |
 
+**Net-of-tax supplier-variance journal vectors (test fixtures only):** for `R = 100.0000`, `S = 110.0000`, debit AP `110.0000`, credit inventory `100.0000`, and credit favorable other income `10.0000`; for `R = 100.0000`, `S = 90.0000`, debit AP `90.0000`, debit unfavorable expense `10.0000`, and credit inventory `100.0000`. Each vector balances; both remain subject to accounting approval.
+
 Across all rows, confirm tenant/company consistency, open-period behavior, balanced journals, immutable source links, and subledger-to-GL reconciliation. Tax treatment and cumulative credit caps remain deferred. This checklist records proposed directions only; it is not accounting approval or implementation authorization.
 
 ### Quarantine inspection, release, and scrap approval
