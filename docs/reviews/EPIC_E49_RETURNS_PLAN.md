@@ -157,6 +157,8 @@ Moving-average supplier returns must continue to fail closed until the selected 
 
 **Net-of-tax journal vectors (test fixtures only):** for customer `RESTOCK` at historical issue cost `R = 42.5000`, debit inventory `42.5000` and credit COGS `42.5000`; for `SCRAP` at carrying value `R = 42.5000`, debit approved write-off expense `42.5000` and credit inventory `42.5000`; for `QUARANTINE` hold/release, no GL lines, only an availability-bucket change in the same asset account. For supplier variance, if `R = 100.0000`, `S = 110.0000`, debit AP `110.0000`, credit inventory `100.0000`, and credit favorable other income `10.0000`; if `R = 100.0000`, `S = 90.0000`, debit AP `90.0000`, debit unfavorable expense `10.0000`, and credit inventory `100.0000`. These examples balance and reflect the user-reported direction-level approval; mapped-account proof remains pending.
 
+**Variance mapping record template (repeat for each company/item valuation policy; not yet populated):** company ID and item/policy ID; dedicated favorable account ID/name/type; dedicated unfavorable account ID/name/type; accounting approver and approval date; evidence reference; positive/negative journal proof and reconciliation status. No exact account IDs/types have been supplied in this design review.
+
 Across all rows, confirm tenant/company consistency, open-period behavior, balanced journals, immutable source links, and subledger-to-GL reconciliation. Tax treatment and cumulative credit caps remain deferred. This checklist records the reported approval scope, not account-mapping approval or implementation authorization.
 
 ### Quarantine inspection, release, and scrap approval
