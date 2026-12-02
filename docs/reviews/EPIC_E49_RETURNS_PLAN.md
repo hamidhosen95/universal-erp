@@ -130,7 +130,19 @@ Candidate operations: create/read/list return cases; receive/inspect and approve
 
 ### Moving-average supplier-return provenance
 
-The selected basis is original receipt cost. **Recorded decisions:** assign ordinary issues to receipt-origin quantities pro rata in a separate eligibility ledger without altering weighted-average issue valuation; represent quantity as integer `0.0001` units, allocate each origin's proportional share down to whole units, then distribute leftover units by largest fractional remainder with ties broken by receipt timestamp and immutable receipt-line ID ascending; and serialize issues/provenance updates in one transaction under the same tenant/company/item lock. **Recorded correction contract:** use an immutable, idempotent compensating provenance event linked to the original issue and restore exactly its persisted per-origin quantities; do not edit or recalculate historical attribution. Replacement issues allocate from then-current balances. PostgreSQL evidence remains outstanding; moving-average supplier returns stay blocked until the complete contract is proven. Alternatives considered (not selected):
+The selected basis is original receipt cost. **Recorded decisions:** assign ordinary issues to receipt-origin quantities pro rata in a separate eligibility ledger without altering weighted-average issue valuation; represent quantity as integer `0.0001` units, allocate each origin's proportional share down to whole units, then distribute leftover units by largest fractional remainder with ties broken by receipt timestamp and immutable receipt-line ID ascending; and serialize issues/provenance updates in one transaction under the same tenant/company/item lock. **Recorded correction contract:** use an immutable, idempotent compensating provenance event linked to the original issue and restore exactly its persisted per-origin quantities; do not edit or recalculate historical attribution. Replacement issues allocate from then-current balances. PostgreSQL evidence remains outstanding; moving-average supplier returns stay blocked until the complete contract is proven.
+
+**Deterministic allocation examples (test fixtures; not implementation evidence):**
+
+| Case | Open origin balances before issue | Issue | Expected attribution |
+|---|---|---:|---|
+| Unequal shares | Receipt A `1.0000`; receipt B `2.0000` | `1.0000` | A `0.3333`; B `0.6667` (exact proportional quotas are floored to `0.0001`, leftover quantum goes to B's larger remainder). |
+| Equal remainder tie | Earlier receipt A `1.0000`; later receipt B `1.0000` | `0.0001` | A `0.0001`; B `0.0000` (equal fractional remainders, so earlier receipt timestamp/line ID wins). |
+| Exact correction | Apply unequal-share issue above, then reverse it | — | An immutable compensating event restores A `0.3333` and B `0.6667` exactly once, linked to the original issue; a duplicate reversal retry resolves to the same compensating event/result and never restores quantities twice. Later issue allocations are not recalculated. |
+
+For each case assert the allocation sums exactly to issue quantity, no origin becomes negative, remaining provenance balances reconcile, and E47 moving-average issue valuation is unchanged by this eligibility ledger. PostgreSQL concurrency tests must prove stable outcomes for competing issues/reversals under the shared tenant/company/item lock.
+
+Alternatives considered (not selected):
 
 | Option | Rule | Trade-off |
 |---|---|---|
