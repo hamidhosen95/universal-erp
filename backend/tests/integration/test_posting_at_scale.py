@@ -231,7 +231,10 @@ def test_a_posted_draft_also_hands_back_the_stored_row(tenant, books) -> None:
 def test_a_reversal_hands_back_the_stored_row(tenant, books) -> None:
     """The reversal writes two rows (the mirror and the original); both must be what the database now holds."""
     original = fin.post_entry(tenant, _entry(), actor=books)
-    reversal = fin.reverse_entry(tenant, original.id, reason="cost probe", actor=books)
+    # Keep this structural row round-trip test independent of the CI runner's tenant business date.
+    reversal = fin.reverse_entry(
+        tenant, original.id, reason="cost probe", actor=books, reversal_date=TODAY
+    )
     _assert_matches_row(tenant, reversal)
     stored = _row(tenant, original.id)
     assert stored["reversed_by_id"] == reversal.id
