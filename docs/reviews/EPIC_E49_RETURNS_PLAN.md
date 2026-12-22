@@ -160,6 +160,26 @@ Do not treat this checklist as legal/tax advice or as evidence that a qualified 
 
 **Evidence register template (one row per applicable gate and scope):** maintain it in a restricted owner-controlled review repository outside ERP; record gate ID, tenant/company/item, valuation policy/flow/currency, evidence artifact reference/digest where permitted, test-suite commit/environment, reviewer identity and outcome, review timestamp, and unresolved blocker. Keep underlying tax/quality/accounting evidence in its approved restricted repository; do not copy credential/package contents into ERP or exceed the explicitly selected ERP evidence fields for each control. Do not mark `PASS` without native PostgreSQL results where the gate calls for them.
 
+### Owner evidence collection form (external completion required; blank)
+
+Use this as a request/checklist in the restricted owner-controlled repository, not as a new approval workflow and not as an ERP record. Create a separate completed record per tenant/company/item/valuation-policy version and applicable currency/flow. All values below are `Pending` until supplied by the authorized owner and independently validated where the gate requires it. Do not invent account IDs, tolerance values, company scopes, reviewer identities, or evidence references. Do not copy tax opinions or credential contents into ERP; capture only ERP fields explicitly authorized by the applicable custody decision.
+
+| Requested input | Owner-supplied value/evidence reference | Validation/status |
+|---|---|---|
+| Scope | Tenant, company, item, valuation-policy ID/version, currency, customer/supplier flow, enabled disposition(s), and intended effective period. | Pending |
+| Favorable variance mapping | Account ID/code/name, company ownership, account type/normal balance, active status, and mapping version. | Pending |
+| Unfavorable variance mapping | Account ID/code/name, company ownership, account type/normal balance, active status, and mapping version. | Pending |
+| SCRAP mapping | Exact company/item E47 `adjustment_loss_account_id`, account type/normal balance, active/same-company validation; confirm reuse rather than a substitute mapping. | Pending |
+| Signed accounting mapping approval | Immutable signed mapping record reference/digest in owner repository; authorized requester/approver identities, roles, decision, scope, and effective timestamp. | Pending |
+| Reconciliation tolerance | Per company/item/currency approved absolute cap and percentage; denominator basis is the absolute source transaction amount being reconciled; precision/canonical rounding rule, rationale, effective timestamp, approving accounting-owner identity, and approval reference. | Pending |
+| Quality-admin authority | Company-scoped nominee, distinct owner-designated requester and approver, current assignment status, role grant/revocation evidence, and E48 scope validation. | Pending |
+| Quality credential verification | Credential type/issuer/relevance/validity or documented qualified equivalency; independent verifier identity, scope, conflict disclosure, verification result/date, and restricted repository reference. Do not include credential contents in this form if its repository policy forbids it. | Pending |
+| Tax package | Qualified reviewer identity/credential/competence/conflict evidence; covered-company opinion scope, package version/digest, authoritative citations and golden fixture references; distinct accounting/legal acceptor identities and each accepted company subset; active delegate scopes and acceptance timestamps. | Pending |
+| PostgreSQL proof artifacts | Test commit/environment, native PostgreSQL version, run/fixture IDs, logs/results for both variance signs, SCRAP, cap/tolerance boundaries, races, rollback, isolation, and reconciliation. Design fixtures alone are not execution evidence. | Pending |
+| Unresolved issues and owner disposition | Any failed/missing proof, exception request, accountable owner role, decision, date, and next action. No exception is treated as approved unless separately authorized under the applicable governance. | Pending |
+
+The completed request form and supporting materials remain external in the restricted owner-controlled repository. Enter only expressly permitted stable references/digests/status fields into ERP; the quality-admin grant/revocation audit continues to omit appointment evidence reference/digest under the selected minimal-audit rule. A form marked complete is not by itself implementation authorization; every applicable go/no-go gate must independently pass and the implementation phase requires separate explicit authorization.
+
 ## 7. Open decision guide (options only; no further choices inferred)
 
 ### Moving-average supplier-return provenance
