@@ -20,6 +20,7 @@ ON CONFLICT (code) DO NOTHING;
 INSERT INTO platform.permission (code, domain, description, human_only) VALUES
     ('finance.account.read',      'finance', 'Read the chart of accounts',                        false),
     ('finance.account.manage',    'finance', 'Create and amend accounts',                        true),
+    ('finance.numbering.manage',  'finance', 'Declare and revise pre-use company document number sequences', true),
     ('finance.entry.read',        'finance', 'Read journal entries and the trial balance',        false),
     ('finance.entry.draft',       'finance', 'Create and edit draft journal entries',             false),
     ('finance.entry.post',        'finance', 'Post a draft entry to the ledger',                  true),

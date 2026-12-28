@@ -40,7 +40,7 @@ class OrderLineIn(BaseModel):
 
 class OrderCreate(BaseModel):
     company_id: uuid.UUID | None = None
-    order_no: str = Field(min_length=1, max_length=40)
+    order_no: str | None = Field(default=None, min_length=1, max_length=40)
     party_code: str = Field(min_length=1, max_length=32)
     order_date: datetime.date
     expected_on: datetime.date | None = None
@@ -48,6 +48,16 @@ class OrderCreate(BaseModel):
     terms: str | None = Field(default=None, max_length=400)
     memo: str | None = Field(default=None, max_length=2000)
     lines: list[OrderLineIn] = Field(min_length=1)
+
+    @field_validator("order_no")
+    @classmethod
+    def _trim_order_no(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("order_no cannot be blank")
+        return cleaned
 
     @field_validator("currency")
     @classmethod
@@ -83,7 +93,7 @@ class OrderLineRead(BaseModel):
 class OrderRead(BaseModel):
     id: uuid.UUID
     company_id: uuid.UUID | None = None
-    order_no: str
+    order_no: str | None
     party_code: str
     party_name: str
     currency: str
@@ -100,6 +110,7 @@ class OrderRead(BaseModel):
     close_reason: str | None
     lines: list[OrderLineRead]
     version: int
+    idempotent_replay: bool = False
 
 
 # ------------------------------------------------------------------ receipts
@@ -116,12 +127,22 @@ class ReceiptLineIn(BaseModel):
 
 
 class ReceiptCreate(BaseModel):
-    receipt_no: str = Field(min_length=1, max_length=40)
+    receipt_no: str | None = Field(default=None, min_length=1, max_length=40)
     received_on: datetime.date
     note: str | None = Field(default=None, max_length=1000)
     #: The receipt this one corrects. A correction carries negative quantities.
     corrects_receipt_no: str | None = Field(default=None, max_length=40)
     lines: list[ReceiptLineIn] = Field(min_length=1)
+
+    @field_validator("receipt_no")
+    @classmethod
+    def _trim_receipt_no(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("receipt_no cannot be blank")
+        return cleaned
 
 
 class ReceiptLineRead(BaseModel):
@@ -145,6 +166,7 @@ class ReceiptRead(BaseModel):
     # `fin.journal_entry.entry_no` is an integer: entries are numbered per tenant, not labelled.
     entry_no: int | None
     lines: list[ReceiptLineRead]
+    idempotent_replay: bool = False
 
 
 # ------------------------------------------------------------------ the match
@@ -181,7 +203,7 @@ class OrderMatchLine(BaseModel):
 
 
 class OrderMatchReport(BaseModel):
-    order_no: str
+    order_no: str | None
     party_code: str
     status: str
     currency: str

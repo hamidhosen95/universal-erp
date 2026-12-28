@@ -15,7 +15,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    apply_sql_files(op.get_bind(), [SQL_DIR / "128.5_numbering.sql"])
+    apply_sql_files(op.get_bind(), [SQL_DIR / "1285_numbering.sql"])
 
 
 def downgrade() -> None:

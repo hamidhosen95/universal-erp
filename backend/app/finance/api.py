@@ -11,11 +11,12 @@ import datetime
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response, status
 
 from app.finance import ap as ap_api
 from app.finance import ar as ar_api
 from app.finance import notes as notes_api
+from app.finance import numbering as numbering_api
 from app.finance import reporting, service, trace as trace_api
 from app.finance.schemas import (
     AccountCreate,
@@ -57,6 +58,12 @@ from app.finance.schemas import (
     JournalLineRead,
     MappingRead,
     MappingSet,
+    NumberedDocumentType,
+    NumberingGapRead,
+    NumberingGapSkip,
+    NumberingSequenceCreate,
+    NumberingSequenceRead,
+    NumberingSequenceShapeUpdate,
     NoteCreate,
     NoteRead,
     NotesOut,
@@ -159,6 +166,108 @@ def close_period(
         principal.tenant_id, period_id, actor=principal, correlation_id=correlation_of(request)
     )
     return PeriodRead.model_validate(period)
+
+
+# --------------------------------------------------------------------- document numbering
+@router.get(
+    "/numbering-sequences",
+    response_model=list[NumberingSequenceRead],
+    summary="Read company-owned document-number sequences",
+)
+def list_numbering_sequences(
+    principal: Annotated[Principal, Depends(require_permission(Permission.ACCOUNT_READ))],
+    company_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[NumberingSequenceRead]:
+    assert principal.tenant_id is not None
+    return numbering_api.list_sequences(principal.tenant_id, company_id=company_id, limit=limit)
+
+
+@router.post(
+    "/numbering-sequences",
+    response_model=NumberingSequenceRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Declare a non-statutory company document-number sequence",
+)
+def create_numbering_sequence(
+    cmd: NumberingSequenceCreate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.NUMBERING_MANAGE))],
+) -> NumberingSequenceRead:
+    assert principal.tenant_id is not None
+    return numbering_api.create_sequence(
+        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    )
+
+
+@router.put(
+    "/numbering-sequences/{company_id}/{document_type}/shape",
+    response_model=NumberingSequenceRead,
+    summary="Revise a sequence prefix or padding before its first number is issued",
+)
+def update_numbering_sequence_shape(
+    company_id: uuid.UUID,
+    document_type: NumberedDocumentType,
+    cmd: NumberingSequenceShapeUpdate,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_permission(Permission.NUMBERING_MANAGE))],
+) -> NumberingSequenceRead:
+    assert principal.tenant_id is not None
+    return numbering_api.update_sequence_shape(
+        principal.tenant_id,
+        company_id,
+        document_type,
+        cmd,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+
+
+@router.post(
+    "/numbering-sequences/{company_id}/{document_type}/skip",
+    response_model=NumberingGapRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Record a reasoned gap in a controlled or free company sequence",
+)
+def skip_numbering_value(
+    company_id: uuid.UUID,
+    document_type: NumberedDocumentType,
+    cmd: NumberingGapSkip,
+    request: Request,
+    response: Response,
+    principal: Annotated[Principal, Depends(require_permission(Permission.NUMBERING_MANAGE))],
+) -> NumberingGapRead:
+    assert principal.tenant_id is not None
+    gap = numbering_api.skip_number(
+        principal.tenant_id,
+        company_id,
+        document_type,
+        cmd,
+        actor=principal,
+        correlation_id=correlation_of(request),
+    )
+    if gap.idempotent_replay:
+        response.status_code = status.HTTP_200_OK
+    return gap
+
+
+@router.get(
+    "/numbering-gaps",
+    response_model=list[NumberingGapRead],
+    summary="Read reasoned gaps newest-first; pass the last row ID as before_gap_id to continue older history",
+)
+def list_numbering_gaps(
+    principal: Annotated[Principal, Depends(require_permission(Permission.NUMBERING_MANAGE))],
+    company_id: uuid.UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+    before_gap_id: uuid.UUID | None = Query(
+        None, description="Return older gaps before this page's final gap ID"
+    ),
+) -> list[NumberingGapRead]:
+    assert principal.tenant_id is not None
+    return numbering_api.list_gaps(
+        principal.tenant_id, company_id=company_id, limit=limit, before_gap_id=before_gap_id
+    )
 
 
 # --------------------------------------------------------------------- R&D dimension
@@ -1084,12 +1193,23 @@ def create_ap_document(
     cmd: ApDocumentCreate,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.AP_DRAFT))],
+    response: Response,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)
+    ] = None,
 ) -> ApDocumentRead:
     assert principal.tenant_id is not None
     ensure_permission(principal, Permission.AP_POST if cmd.post else Permission.AP_DRAFT, request)
-    return ap_api.create_document(
-        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    document = ap_api.create_document(
+        principal.tenant_id,
+        cmd,
+        actor=principal,
+        idempotency_key=idempotency_key,
+        correlation_id=correlation_of(request),
     )
+    if document.idempotent_replay:
+        response.status_code = status.HTTP_200_OK
+    return document
 
 
 @router.get("/ap/documents", response_model=list[ApDocumentRead], summary="Payable documents")

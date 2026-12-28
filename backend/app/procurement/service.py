@@ -18,6 +18,8 @@ Three things are worth stating once:
 from __future__ import annotations
 
 import datetime
+import hashlib
+import json
 import uuid
 from collections.abc import Sequence
 from decimal import Decimal
@@ -26,6 +28,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
+from app.finance import numbering
 from app.finance.models import Account, ApDocument, ApLine, JournalEntry, Party
 from app.platform.approval import service as approval
 from app.platform.approval.schemas import ActionKind
@@ -92,6 +95,23 @@ _DB_ERROR_CODES: tuple[tuple[str, ErrorCode], ...] = (
 #: sentence is written here because a constraint's own text ("duplicate key value violates…") is not
 #: something a clerk can act on.
 _CONSTRAINT_CODES: dict[str, tuple[ErrorCode, str]] = {
+    "purchase_order_idempotency_uniq": (
+        ErrorCode.CONFLICT,
+        "this purchase-order create key has already been used",
+    ),
+    "purchase_order_release_idempotency_uniq": (
+        ErrorCode.CONFLICT,
+        "this purchase-order release key has already been used",
+    ),
+    "purchase_order_no_uniq": (ErrorCode.CONFLICT, "a purchase order already uses this order number"),
+    "goods_receipt_idempotency_uniq": (
+        ErrorCode.CONFLICT,
+        "this receipt Idempotency-Key has already been used",
+    ),
+    "goods_receipt_no_uniq": (
+        ErrorCode.CONFLICT,
+        "a goods receipt already uses this receipt number in the tenant",
+    ),
     "goods_receipt_line_uniq": (
         ErrorCode.PROC_RECEIPT_INVALID,
         "a receipt names each order line once; a second line is a second receipt",
@@ -357,6 +377,19 @@ def _order(
         )
     )
     if order is None:
+        try:
+            order_id = uuid.UUID(order_no)
+        except ValueError:
+            order_id = None
+        if order_id is not None:
+            order = session.scalar(
+                select(PurchaseOrder).where(
+                    PurchaseOrder.tenant_id == tenant_id,
+                    PurchaseOrder.id == order_id,
+                    PurchaseOrder.company_id.is_not_distinct_from(company_id),
+                )
+            )
+    if order is None:
         raise AppError(ErrorCode.PROC_ORDER_UNKNOWN, f"purchase order {order_no} does not exist")
     return order
 
@@ -387,7 +420,13 @@ def _line_read(session: Session, tenant_id: uuid.UUID, line: PurchaseOrderLine) 
     )
 
 
-def _order_read(session: Session, tenant_id: uuid.UUID, order: PurchaseOrder) -> OrderRead:
+def _order_read(
+    session: Session,
+    tenant_id: uuid.UUID,
+    order: PurchaseOrder,
+    *,
+    replay: bool = False,
+) -> OrderRead:
     party = session.scalar(select(Party).where(Party.id == order.party_id))
     lines = [_line_read(session, tenant_id, line) for line in _lines_of(session, order.id)]
     return OrderRead(
@@ -410,6 +449,7 @@ def _order_read(session: Session, tenant_id: uuid.UUID, order: PurchaseOrder) ->
         close_reason=order.close_reason,
         lines=lines,
         version=order.version,
+        idempotent_replay=replay,
     )
 
 
@@ -423,15 +463,64 @@ def _order_total(session: Session, order_id: uuid.UUID) -> Decimal:
 
 
 # ------------------------------------------------------------------ orders
+def _order_request_fingerprint(cmd: OrderCreate) -> str:
+    payload = json.dumps(cmd.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _purchase_order_release_fingerprint(order_id: uuid.UUID) -> str:
+    return hashlib.sha256(f"purchase_order_release:{order_id}".encode("utf-8")).hexdigest()
+
+
+def _clean_idempotency_key(value: str | None, *, required: bool = False) -> str | None:
+    if value is None:
+        if required:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED, "Idempotency-Key is required for automatic PO numbering"
+            )
+        return None
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 200:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "Idempotency-Key must contain 1 to 200 characters")
+    return cleaned
+
+
 def create_order(
     tenant_id: uuid.UUID,
     cmd: OrderCreate,
     *,
     actor: Principal,
+    idempotency_key: str | None = None,
     correlation_id: str | None = None,
 ) -> OrderRead:
-    """Draft an order. Nothing is committed until a human approves it."""
+    """Draft an order; company PO numbering is deferred until the commitment is approved."""
+    idempotency_key = _clean_idempotency_key(idempotency_key, required=cmd.order_no is None)
+    if cmd.order_no is None and cmd.company_id is None:
+        raise AppError(
+            ErrorCode.FIN_NUMBERING_INVALID,
+            "automatic PO numbering requires an explicitly company-scoped draft",
+        )
+    fingerprint = _order_request_fingerprint(cmd) if idempotency_key is not None else None
     with tenant_session(tenant_id, actor) as session:
+        if idempotency_key is not None:
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": f"purchase_order:create:{tenant_id}:{idempotency_key}"},
+            )
+            existing = session.scalar(
+                select(PurchaseOrder).where(
+                    PurchaseOrder.tenant_id == tenant_id,
+                    PurchaseOrder.idempotency_key == idempotency_key,
+                )
+            )
+            if existing is not None:
+                if existing.request_fingerprint != fingerprint:
+                    raise AppError(
+                        ErrorCode.CONFLICT,
+                        "Idempotency-Key was previously used with a different purchase order payload",
+                    )
+                return _order_read(session, tenant_id, existing, replay=True)
+
         party = _supplier(session, tenant_id, cmd.party_code)
         functional_currency = _functional_currency(
             session, tenant_id, company_id=cmd.company_id, on_date=cmd.order_date
@@ -448,6 +537,8 @@ def create_order(
             tenant_id=tenant_id,
             company_id=cmd.company_id,
             order_no=cmd.order_no,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
             party_id=party.id,
             currency=currency,
             order_date=cmd.order_date,
@@ -551,15 +642,49 @@ def approve_order(
     *,
     actor: Principal,
     company_id: uuid.UUID | None = None,
+    idempotency_key: str | None = None,
     correlation_id: str | None = None,
 ) -> OrderRead:
-    """Release a commitment — and evaluate the policy in its exact company scope."""
+    """Release a commitment; allocate an omitted company PO number only after policy passes."""
+    idempotency_key = _clean_idempotency_key(idempotency_key)
     with tenant_session(tenant_id, actor) as session:
+        if idempotency_key is not None:
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": f"purchase_order:release:{tenant_id}:{idempotency_key}"},
+            )
         order = _order(session, tenant_id, order_no, company_id=company_id)
+        # Different request keys still serialize on the source draft; only one approval may allocate.
+        locked_order = session.scalar(
+            select(PurchaseOrder)
+            .where(PurchaseOrder.tenant_id == tenant_id, PurchaseOrder.id == order.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        assert locked_order is not None
+        order = locked_order
+        if idempotency_key is not None:
+            existing_release = session.scalar(
+                select(PurchaseOrder).where(
+                    PurchaseOrder.tenant_id == tenant_id,
+                    PurchaseOrder.release_idempotency_key == idempotency_key,
+                )
+            )
+            if existing_release is not None and existing_release.id != order.id:
+                raise AppError(ErrorCode.CONFLICT, "Idempotency-Key is already bound to another PO release")
+        if order.status == "APPROVED" and order.release_idempotency_key == idempotency_key:
+            release_fingerprint = _purchase_order_release_fingerprint(order.id)
+            if order.release_fingerprint == release_fingerprint:
+                return _order_read(session, tenant_id, order, replay=True)
         if order.status != "DRAFT":
             raise AppError(
                 ErrorCode.PROC_ORDER_INVALID,
-                f"order {order.order_no} is already {order.status.lower()}",
+                f"order {order.order_no or order.id} is already {order.status.lower()}",
+            )
+        if order.order_no is None and idempotency_key is None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "Idempotency-Key is required to approve and number this company purchase order",
             )
         total = _order_total(session, order.id)
         approval.require_approval(
@@ -571,6 +696,17 @@ def approve_order(
             currency=order.currency,
             company_id=order.company_id,
         )
+        if order.order_no is None:
+            assert order.company_id is not None and idempotency_key is not None
+            order.order_no = numbering.allocate_document_number(
+                session, tenant_id, order.company_id, "PURCHASE_ORDER"
+            )
+            order.release_idempotency_key = idempotency_key
+            order.release_fingerprint = _purchase_order_release_fingerprint(order.id)
+            session.execute(
+                text("SELECT set_config('app.purchase_order_number', :order_no, true)"),
+                {"order_no": order.order_no},
+            )
         order.status = "APPROVED"
         order.approved_at = datetime.datetime.now(datetime.UTC)
         order.approved_by = actor.user_id
@@ -723,6 +859,16 @@ def match_report(
 
 
 # ------------------------------------------------------------------ receipts
+def _receipt_request_fingerprint(order_no: str, company_id: uuid.UUID | None, cmd: ReceiptCreate) -> str:
+    payload = {
+        "order_no": order_no,
+        "company_id": str(company_id) if company_id is not None else None,
+        "receipt": cmd.model_dump(mode="json"),
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def record_receipt(
     tenant_id: uuid.UUID,
     order_no: str,
@@ -730,11 +876,64 @@ def record_receipt(
     *,
     actor: Principal,
     company_id: uuid.UUID | None = None,
+    idempotency_key: str | None = None,
     correlation_id: str | None = None,
 ) -> ReceiptRead:
-    """Record a receipt in exactly one company scope, accruing it when that scope declares GR/IR."""
+    """Record an atomic company receipt, optionally accruing it when that scope declares GR/IR."""
+    if idempotency_key is not None:
+        idempotency_key = idempotency_key.strip()
+        if not idempotency_key or len(idempotency_key) > 200:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "Idempotency-Key must contain 1 to 200 characters")
+    if cmd.receipt_no is None and idempotency_key is None:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "Idempotency-Key is required when a company goods receipt omits receipt_no",
+        )
+    fingerprint = (
+        _receipt_request_fingerprint(order_no, company_id, cmd) if idempotency_key is not None else None
+    )
     with tenant_session(tenant_id, actor) as session:
+        if idempotency_key is not None:
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": f"goods_receipt:{tenant_id}:{idempotency_key}"},
+            )
+            existing = session.scalar(
+                select(GoodsReceipt).where(
+                    GoodsReceipt.tenant_id == tenant_id,
+                    GoodsReceipt.idempotency_key == idempotency_key,
+                )
+            )
+            if existing is not None:
+                if existing.request_fingerprint != fingerprint:
+                    raise AppError(
+                        ErrorCode.CONFLICT,
+                        "Idempotency-Key was previously used with a different goods receipt payload",
+                    )
+                existing_order = session.get(PurchaseOrder, existing.order_id)
+                if existing_order is None or existing_order.tenant_id != tenant_id:
+                    raise AppError(ErrorCode.INTERNAL, "the idempotent receipt's purchase order is missing")
+                existing_lines = {line.line_no: line for line in _lines_of(session, existing_order.id)}
+                return _receipt_read(
+                    session, tenant_id, existing, existing_order, existing_lines, replay=True
+                )
+
         order = _order(session, tenant_id, order_no, company_id=company_id)
+        if order.status != "APPROVED" or order.order_no is None:
+            raise AppError(
+                ErrorCode.PROC_ORDER_INVALID,
+                "a goods receipt requires an approved purchase order with its released number",
+            )
+        receipt_no = cmd.receipt_no
+        if receipt_no is None:
+            if order.company_id is None:
+                raise AppError(
+                    ErrorCode.FIN_NUMBERING_INVALID,
+                    "automatic goods receipt numbering requires an explicitly company-scoped purchase order",
+                )
+            receipt_no = numbering.allocate_document_number(
+                session, tenant_id, order.company_id, "GOODS_RECEIPT"
+            )
         if order.company_id is not None:
             company_grir_declared = session.scalar(
                 text(
@@ -799,7 +998,7 @@ def record_receipt(
                 session,
                 tenant_id=tenant_id,
                 receipt_id=receipt_id,
-                receipt_no=cmd.receipt_no,
+                receipt_no=receipt_no,
                 received_on=cmd.received_on,
                 lines=accrual_lines,
                 actor=actor,
@@ -816,7 +1015,7 @@ def record_receipt(
             if exc.code is ErrorCode.FIN_PERIOD_CLOSED:
                 raise AppError(
                     ErrorCode.PROC_PERIOD_CLOSED,
-                    f"receipt {cmd.receipt_no} falls in a closed fiscal period: {exc.detail}",
+                    f"receipt {receipt_no} falls in a closed fiscal period: {exc.detail}",
                 ) from exc
             raise
 
@@ -825,7 +1024,9 @@ def record_receipt(
             tenant_id=tenant_id,
             company_id=order.company_id,
             order_id=order.id,
-            receipt_no=cmd.receipt_no,
+            receipt_no=receipt_no,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
             received_on=cmd.received_on,
             received_by=actor.user_id,
             note=cmd.note,
@@ -886,7 +1087,10 @@ def _receipt_read(
     receipt: GoodsReceipt,
     order: PurchaseOrder,
     lines: dict[int, PurchaseOrderLine],
+    *,
+    replay: bool = False,
 ) -> ReceiptRead:
+    assert order.order_no is not None
     by_id = {line.id: line for line in lines.values()}
     rows = session.scalars(select(GoodsReceiptLine).where(GoodsReceiptLine.receipt_id == receipt.id))
     corrects = None
@@ -916,6 +1120,7 @@ def _receipt_read(
             for row in rows
             if row.order_line_id in by_id
         ],
+        idempotent_replay=replay,
     )
 
 
@@ -960,6 +1165,11 @@ def match_line(
     """Claim received quantity for a draft bill's line. Posting then settles the claim."""
     with tenant_session(tenant_id, actor) as session:
         order = _order(session, tenant_id, cmd.order_no, company_id=cmd.company_id)
+        if order.status != "APPROVED" or order.order_no is None:
+            raise AppError(
+                ErrorCode.PROC_ORDER_INVALID,
+                "invoice matching requires an approved purchase order with its released number",
+            )
         line = session.scalar(
             select(PurchaseOrderLine).where(
                 PurchaseOrderLine.order_id == order.id,

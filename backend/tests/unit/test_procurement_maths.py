@@ -345,10 +345,19 @@ def test_the_one_code_no_trigger_raises_is_raised_by_the_service() -> None:
     assert "ErrorCode.PROC_GRIR_MISMATCH" in api_source
 
 
-def test_the_two_unique_constraints_carry_a_sentence_a_clerk_can_use() -> None:
-    """A constraint's own text is not an answer; these two are the ones a client can reach."""
-    assert set(proc._CONSTRAINT_CODES) == {"goods_receipt_line_uniq", "invoice_match_line_uniq"}
-    sql = _sql("96_procurement.sql")
+def test_unique_constraint_errors_have_sql_sources_and_clerk_friendly_messages() -> None:
+    """Every client-visible uniqueness refusal names a real SQL constraint and a usable message."""
+    expected = {
+        "purchase_order_idempotency_uniq",
+        "purchase_order_release_idempotency_uniq",
+        "purchase_order_no_uniq",
+        "goods_receipt_idempotency_uniq",
+        "goods_receipt_no_uniq",
+        "goods_receipt_line_uniq",
+        "invoice_match_line_uniq",
+    }
+    assert set(proc._CONSTRAINT_CODES) == expected
+    sql = "\n".join(path.read_text(encoding="utf-8") for path in SQL_DIR.glob("*.sql"))
     for constraint, (code, sentence) in proc._CONSTRAINT_CODES.items():
         assert constraint in sql, f"{constraint} is mapped but does not exist"
         assert sentence and sentence[0].islower(), "a sentence, not a name"

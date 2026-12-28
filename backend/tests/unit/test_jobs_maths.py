@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import datetime
 import pathlib
+import uuid
 
 import pytest
 
-from app.platform.jobs import cron
+from app.finance import numbering
+from app.platform.jobs import cron, handlers
 from app.platform.jobs.handlers import HANDLERS
 from app.platform.jobs.schemas import JobAction, JobCreate, ScheduleKind
 
@@ -130,6 +132,64 @@ def test_backoff_doubles_and_is_bounded_by_a_day() -> None:
 # ------------------------------------------------------------------ the closed action list
 def test_every_action_in_the_schema_is_implemented_and_nothing_else_is() -> None:
     assert set(HANDLERS) == {action.value for action in JobAction}
+
+
+def test_gap_report_notifies_numbering_managers_once_per_latest_gap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tenant_id = uuid.uuid4()
+    report = {
+        "gap_count": 2,
+        "company_count": 1,
+        "report_key": "0192f0aa-0000-7000-8000-00000000a111",
+        "truncated": False,
+        "gaps": [{"reason": "Privileged supplier explanation", "skipped_by": str(uuid.uuid4())}],
+    }
+    notifications: list[dict[str, object]] = []
+    monkeypatch.setattr(numbering, "gap_report", lambda _tenant: report)
+
+    def notify(tenant: uuid.UUID, **kwargs: object) -> uuid.UUID:
+        notifications.append({"tenant": tenant, **kwargs})
+        return uuid.uuid4()
+
+    from app.platform.notifications import service as notification_service
+
+    monkeypatch.setattr(notification_service, "notify", notify)
+    job_detail = handlers.gap_report(tenant_id)
+    assert job_detail == {
+        "gap_count": 2,
+        "company_count": 1,
+        "report_key": report["report_key"],
+        "truncated": False,
+    }
+    assert len(notifications) == 1
+    assert notifications[0]["tenant"] == tenant_id
+    assert notifications[0]["dedupe_key"] == f"numbering-gaps:{tenant_id}:{report['report_key']}"
+    assert notifications[0]["data"] == {
+        "company_count": report["company_count"],
+        "gap_count": report["gap_count"],
+        "report_key": report["report_key"],
+    }
+    assert "gaps" not in job_detail
+
+
+def test_gap_report_does_not_notify_when_no_gaps_are_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    report = {"gap_count": 0, "company_count": 0, "report_key": "no-gaps", "truncated": False, "gaps": []}
+    monkeypatch.setattr(numbering, "gap_report", lambda _tenant: report)
+
+    from app.platform.notifications import service as notification_service
+
+    monkeypatch.setattr(
+        notification_service,
+        "notify",
+        lambda *_args, **_kwargs: pytest.fail("no-gap report must not send an empty notification"),
+    )
+    assert handlers.gap_report(uuid.uuid4()) == {
+        "gap_count": 0,
+        "company_count": 0,
+        "report_key": "no-gaps",
+        "truncated": False,
+    }
 
 
 def test_the_sql_constraint_and_the_python_enum_agree() -> None:

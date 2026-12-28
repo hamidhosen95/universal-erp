@@ -82,6 +82,108 @@ class PeriodRead(BaseModel):
     closed_at: datetime.datetime | None
 
 
+NumberedDocumentType = Literal["PURCHASE_ORDER", "GOODS_RECEIPT", "SUPPLIER_BILL"]
+NumberingGapPolicy = Literal["CONTROLLED", "FREE"]
+_NUMBERING_COUNTER_MAX = 2**63 - 1
+
+
+class NumberingSequenceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    company_id: uuid.UUID
+    document_type: NumberedDocumentType
+    prefix: str | None = Field(default=None, max_length=24, pattern=r"^[A-Z0-9][A-Z0-9-]*$")
+    padding: int = Field(default=6, ge=1, le=18)
+    gap_policy: NumberingGapPolicy | None = None
+
+    @field_validator("prefix")
+    @classmethod
+    def _prefix_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if cleaned != value:
+            raise ValueError("prefix may not contain leading or trailing whitespace")
+        return cleaned
+
+
+class NumberingGapSkip(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_next_value: int = Field(ge=1, le=_NUMBERING_COUNTER_MAX)
+    reason: str = Field(min_length=8, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 8:
+            raise ValueError("skipping a number requires a reason of at least eight non-space characters")
+        return cleaned
+
+
+class NumberingGapRead(BaseModel):
+    id: uuid.UUID
+    company_id: uuid.UUID
+    document_type: str
+    sequence_value: int
+    document_no: str
+    reason: str
+    skipped_by: uuid.UUID
+    skipped_at: datetime.datetime
+    idempotent_replay: bool = False
+
+
+class NumberingSequenceShapeUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prefix: str | None = Field(max_length=24, pattern=r"^[A-Z0-9][A-Z0-9-]*$")
+    padding: int = Field(ge=1, le=18)
+    expected_version: int = Field(ge=1)
+    reason: str = Field(min_length=8, max_length=500)
+
+    @field_validator("prefix")
+    @classmethod
+    def _prefix_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if cleaned != value:
+            raise ValueError("prefix may not contain leading or trailing whitespace")
+        return cleaned
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 8:
+            raise ValueError("sequence changes require a reason of at least eight non-space characters")
+        return cleaned
+
+
+class NumberingSequenceRead(BaseModel):
+    id: uuid.UUID
+    company_id: uuid.UUID
+    document_type: str
+    fiscal_year_id: uuid.UUID | None
+    branch_id: uuid.UUID | None
+    prefix: str | None
+    padding: int
+    reset_rule: str
+    gap_policy: str
+    next_value: int
+    last_issued_at: datetime.datetime | None
+    created_at: datetime.datetime
+    created_by: uuid.UUID
+    updated_at: datetime.datetime | None
+    updated_by: uuid.UUID | None
+    version: int
+
+
 class RdProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1058,7 +1160,7 @@ class ApDocumentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     company_id: uuid.UUID | None = None
-    document_no: Annotated[str, Field(min_length=1, max_length=40)]
+    document_no: Annotated[str | None, Field(min_length=1, max_length=40)] = None
     document_type: ApDocumentType = "BILL"
     party_code: Annotated[str, Field(pattern=PARTY_CODE)]
     document_date: datetime.date
@@ -1073,8 +1175,8 @@ class ApDocumentCreate(BaseModel):
 
     @field_validator("document_no")
     @classmethod
-    def _trim(cls, value: str) -> str:
-        return value.strip()
+    def _trim(cls, value: str | None) -> str | None:
+        return value.strip() if value is not None else None
 
     @field_validator("supplier_reference")
     @classmethod
@@ -1088,6 +1190,16 @@ class ApDocumentCreate(BaseModel):
 
     @model_validator(mode="after")
     def _check(self) -> ApDocumentCreate:
+        if self.document_no is None and not self.post:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "a draft supplier document needs an explicit document number",
+            )
+        if self.document_no is None and (self.company_id is None or self.document_type != "BILL"):
+            raise AppError(
+                ErrorCode.FIN_AP_DOCUMENT_INVALID,
+                "automatic numbering is limited to company-scoped bills posted in the same transaction",
+            )
         if self.due_date is not None and self.due_date < self.document_date:
             raise AppError(ErrorCode.VALIDATION_FAILED, "due_date cannot be earlier than document_date")
         if self.tax_amount > 0 and self.tax_account_code is None:
@@ -1127,6 +1239,7 @@ class ApDocumentRead(BaseModel):
     memo: str | None
     lines: list[ArLineRead] = []
     allocations: list[ApAllocationRead] = []
+    idempotent_replay: bool = False
 
 
 class ApAllocationCreate(BaseModel):

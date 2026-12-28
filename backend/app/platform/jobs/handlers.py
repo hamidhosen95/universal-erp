@@ -247,6 +247,34 @@ def role_reconcile(tenant_id: uuid.UUID) -> dict[str, Any]:
     ) from None
 
 
+def gap_report(tenant_id: uuid.UUID) -> dict[str, Any]:
+    """Report immutable, reasoned skips; transactional allocations and skips commit atomically (E49.3)."""
+    from app.finance import numbering
+    from app.platform.identity.permissions import Permission
+    from app.platform.notifications import service as notifications
+    from app.platform.notifications.templates import TemplateCode
+
+    report = numbering.gap_report(tenant_id)
+    if report["gap_count"]:
+        notifications.notify(
+            tenant_id,
+            code=TemplateCode.NUMBERING_GAPS,
+            data={
+                "company_count": report["company_count"],
+                "gap_count": report["gap_count"],
+                "report_key": report["report_key"],
+            },
+            dedupe_key=f"numbering-gaps:{tenant_id}:{report['report_key']}",
+            permission=Permission.NUMBERING_MANAGE,
+        )
+    return {
+        "gap_count": report["gap_count"],
+        "company_count": report["company_count"],
+        "report_key": report["report_key"],
+        "truncated": report["truncated"],
+    }
+
+
 def ledger_stats_check(tenant_id: uuid.UUID) -> dict[str, Any]:
     """Does the planner hold statistics for the tables the reports read? (epic E41, ADR-0050)
 
@@ -312,6 +340,7 @@ HANDLERS: dict[str, Callable[[uuid.UUID], dict[str, Any]]] = {
     "LEDGER_PROJECTION_CHECK": ledger_projection_check,
     "ROLE_RECONCILE": role_reconcile,
     "LEDGER_STATS_CHECK": ledger_stats_check,
+    "GAP_REPORT": gap_report,
 }
 
 
@@ -326,6 +355,7 @@ __all__ = [
     "HANDLERS",
     "HandlerFailure",
     "control_reconcile",
+    "gap_report",
     "handler_for",
     "ledger_projection_check",
     "ledger_stats_check",

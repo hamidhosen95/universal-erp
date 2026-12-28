@@ -27,6 +27,7 @@ class Permission(StrEnum):
     # --- finance (epic E04) ----------------------------------------------
     ACCOUNT_READ = "finance.account.read"
     ACCOUNT_MANAGE = "finance.account.manage"
+    NUMBERING_MANAGE = "finance.numbering.manage"
     ENTRY_READ = "finance.entry.read"
     ENTRY_DRAFT = "finance.entry.draft"
     ENTRY_POST = "finance.entry.post"
@@ -103,6 +104,7 @@ HUMAN_ONLY: frozenset[Permission] = frozenset(
         Permission.AUDIT_EXPORT,
         # ADR-0008 for money: a machine may draft, only a human may post or reverse.
         Permission.ACCOUNT_MANAGE,
+        Permission.NUMBERING_MANAGE,
         Permission.ENTRY_POST,
         Permission.ENTRY_REVERSE,
         Permission.PERIOD_MANAGE,

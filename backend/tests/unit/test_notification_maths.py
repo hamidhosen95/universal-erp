@@ -85,6 +85,7 @@ SUPPLIED: dict[str, frozenset[str]] = {
     "JOB_FAILED": frozenset({"job_code", "run_id", "attempt", "scheduled_for", "error_code"}),
     "JOB_DEAD": frozenset({"job_code", "run_id", "attempt", "scheduled_for", "error_code"}),
     "SCHEDULE_OVERDUE": frozenset({"job_code", "due_at", "overdue_minutes", "last_run_at"}),
+    "NUMBERING_GAPS": frozenset({"company_count", "gap_count", "report_key"}),
 }
 
 

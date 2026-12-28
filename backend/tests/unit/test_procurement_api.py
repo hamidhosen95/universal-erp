@@ -241,8 +241,14 @@ def test_reading_needs_only_the_read_permission(api: TestClient, as_principal, m
 def test_drafting_an_order_answers_201_with_the_derived_line(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     calls: dict[str, Any] = {}
 
-    def fake(tenant_id, cmd, *, actor, correlation_id=None):  # type: ignore[no-untyped-def]
-        calls.update(tenant=tenant_id, cmd=cmd, actor=actor, correlation=correlation_id)
+    def fake(tenant_id, cmd, *, actor, idempotency_key=None, correlation_id=None):  # type: ignore[no-untyped-def]
+        calls.update(
+            tenant=tenant_id,
+            cmd=cmd,
+            actor=actor,
+            idempotency_key=idempotency_key,
+            correlation=correlation_id,
+        )
         return _order_read()
 
     monkeypatch.setattr(proc, "create_order", fake)
@@ -334,7 +340,7 @@ def test_a_receipt_of_zero_is_refused_before_the_service(api: TestClient) -> Non
 def test_a_correction_carries_its_reference(api: TestClient, monkeypatch) -> None:  # type: ignore[no-untyped-def]
     seen: dict[str, Any] = {}
 
-    def fake(tenant_id, order_no, cmd, *, actor, company_id=None, correlation_id=None):  # type: ignore[no-untyped-def]
+    def fake(tenant_id, order_no, cmd, *, actor, company_id=None, idempotency_key=None, correlation_id=None):  # type: ignore[no-untyped-def]
         seen["cmd"] = cmd
         return _receipt_read(
             corrects_receipt_no="GRN-0",
