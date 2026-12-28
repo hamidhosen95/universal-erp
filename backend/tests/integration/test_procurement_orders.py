@@ -82,7 +82,7 @@ def test_an_order_number_is_unique_per_tenant(books) -> None:  # type: ignore[no
     order(books)
     with pytest.raises(AppError) as caught:
         order(books)
-    assert caught.value.code in {ErrorCode.PROC_ORDER_INVALID, ErrorCode.INTERNAL}
+    assert caught.value.code == ErrorCode.CONFLICT
 
 
 def test_a_purchase_order_names_a_supplier_not_a_customer(books) -> None:  # type: ignore[no-untyped-def]

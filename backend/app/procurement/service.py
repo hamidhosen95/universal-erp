@@ -921,8 +921,8 @@ def record_receipt(
         order = _order(session, tenant_id, order_no, company_id=company_id)
         if order.status != "APPROVED" or order.order_no is None:
             raise AppError(
-                ErrorCode.PROC_ORDER_INVALID,
-                "a goods receipt requires an approved purchase order with its released number",
+                ErrorCode.PROC_RECEIPT_INVALID,
+                "a purchase order must be approved before goods are received and have its released number",
             )
         receipt_no = cmd.receipt_no
         if receipt_no is None:
@@ -1168,7 +1168,7 @@ def match_line(
         if order.status != "APPROVED" or order.order_no is None:
             raise AppError(
                 ErrorCode.PROC_ORDER_INVALID,
-                "invoice matching requires an approved purchase order with its released number",
+                "the purchase order is not approved; invoice matching requires its released number",
             )
         line = session.scalar(
             select(PurchaseOrderLine).where(
