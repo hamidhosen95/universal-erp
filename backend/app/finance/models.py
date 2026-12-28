@@ -404,6 +404,8 @@ class ApDocument(Base):
     company_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     document_no: Mapped[str] = mapped_column(String)
     document_type: Mapped[str] = mapped_column(String)
+    idempotency_key: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     party_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("fin.party.id"))
     document_date: Mapped[datetime.date] = mapped_column(Date)
     due_date: Mapped[datetime.date] = mapped_column(Date)
@@ -566,11 +568,12 @@ class NumberingSequence(Base):
     __tablename__ = "numbering_sequence"
     __table_args__ = {"schema": "fin"}
 
-    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
-    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
-    document_type: Mapped[str] = mapped_column(String, primary_key=True)
-    fiscal_year_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), primary_key=True)
-    branch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    company_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    document_type: Mapped[str] = mapped_column(String)
+    fiscal_year_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    branch_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     prefix: Mapped[str | None] = mapped_column(String, nullable=True)
     padding: Mapped[int] = mapped_column(Integer, default=6)
     reset_rule: Mapped[str] = mapped_column(String, default="NEVER")

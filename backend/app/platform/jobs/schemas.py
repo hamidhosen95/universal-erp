@@ -39,6 +39,8 @@ class JobAction(StrEnum):
     #: (epic E41, closing D-110). The state arrives with a bulk load or a restore, both of which leave the book
     #: without the statistics the drill-down is planned from — and a restored copy nobody writes to never gains them.
     LEDGER_STATS_CHECK = "LEDGER_STATS_CHECK"
+    #: Summarize intentionally skipped company document numbers and notify numbering managers (E49.3).
+    GAP_REPORT = "GAP_REPORT"
 
 
 class ScheduleKind(StrEnum):

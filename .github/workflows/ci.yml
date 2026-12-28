@@ -62,6 +62,9 @@ jobs:
       - name: Negative control (harness must detect a leak)
         working-directory: backend/tests/rls
         run: node rls_mutation.test.mjs
+      - name: Numbering DDL, authority, and gap-skip controls (PGlite; not native PostgreSQL proof)
+        working-directory: backend/tests/rls
+        run: node rls_numbering.test.mjs
 
   postgres-integration:
     name: Integration tests on PostgreSQL 16
@@ -114,6 +117,9 @@ jobs:
       - name: Integration tests
         working-directory: backend
         run: python -m pytest tests/integration -v --junitxml="$RUNNER_TEMP/integration-results.xml"
+      - name: Require numbering integration evidence on native PostgreSQL
+        working-directory: backend
+        run: python tools/require_native_numbering_integration.py "$RUNNER_TEMP/integration-results.xml"
       - name: Report integration failures in check annotations
         if: failure()
         env:

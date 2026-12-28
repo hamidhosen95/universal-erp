@@ -9,6 +9,7 @@ and passes. So the sign is asserted here, on paper, before any database sees it.
 from __future__ import annotations
 
 import datetime
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -24,6 +25,7 @@ from app.finance.subledger import (
     OpenItem,
 )
 from app.platform.errors import AppError, ErrorCode
+from app.platform.identity.principal import Principal
 
 D = Decimal
 
@@ -129,6 +131,38 @@ def test_the_party_code_is_uppercased_and_the_reference_trimmed() -> None:
     bill = _bill()
     assert bill.party_code == "SUPP-1"
     assert bill.supplier_reference == "SUP-INV-77"
+
+
+def test_automatic_numbering_is_only_allowed_for_company_bills_posted_immediately() -> None:
+    generated = _bill(document_no=None, company_id=uuid.uuid4(), post=True)
+    assert generated.document_no is None
+
+    with pytest.raises(AppError) as draft:
+        _bill(document_no=None)
+    assert draft.value.code is ErrorCode.VALIDATION_FAILED
+
+    with pytest.raises(AppError) as credit:
+        _bill(document_no=None, company_id=uuid.uuid4(), document_type="CREDIT_NOTE", post=True)
+    assert credit.value.code is ErrorCode.FIN_AP_DOCUMENT_INVALID
+
+
+def test_auto_numbering_requires_a_key_and_fingerprints_the_exact_request() -> None:
+    tenant_id = uuid.uuid4()
+    actor = Principal(
+        tenant_id=tenant_id,
+        user_id=uuid.uuid4(),
+        email="ap-numbering@test.invalid",
+        roles=("OWNER",),
+        permissions=frozenset(),
+        actor_type="HUMAN",
+    )
+    cmd = _bill(document_no=None, company_id=uuid.uuid4(), post=True)
+    with pytest.raises(AppError) as missing_key:
+        ap.create_document(tenant_id, cmd, actor=actor)
+    assert missing_key.value.code is ErrorCode.VALIDATION_FAILED
+
+    assert ap._request_fingerprint(cmd) == ap._request_fingerprint(cmd.model_copy(deep=True))
+    assert ap._request_fingerprint(cmd) != ap._request_fingerprint(cmd.model_copy(update={"memo": "changed"}))
 
 
 def test_a_bill_has_no_subtotal_input_because_it_is_computed() -> None:

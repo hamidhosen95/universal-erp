@@ -12,7 +12,7 @@ import datetime
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 
 from app.platform.api.deps import correlation_of, require_permission
 from app.platform.errors import AppError, ErrorCode
@@ -82,23 +82,37 @@ def list_orders(
     "/procurement/orders",
     response_model=OrderRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Draft a purchase order (nothing is committed until it is approved)",
+    summary=(
+        "Draft a purchase order; an omitted company PO number is assigned only on approved release. "
+        "Use the returned id to address an unnumbered draft."
+    ),
 )
 def create_order(
     cmd: OrderCreate,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_DRAFT))],
+    response: Response,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)
+    ] = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
-    return service.create_order(
-        principal.tenant_id, cmd, actor=principal, correlation_id=correlation_of(request)
+    order = service.create_order(
+        principal.tenant_id,
+        cmd,
+        actor=principal,
+        idempotency_key=idempotency_key,
+        correlation_id=correlation_of(request),
     )
+    if order.idempotent_replay:
+        response.status_code = status.HTTP_200_OK
+    return order
 
 
 @router.get(
     "/procurement/orders/{order_no}",
     response_model=OrderRead,
-    summary="One purchase order",
+    summary="One purchase order (use its UUID while a company draft has no released number)",
 )
 def get_order(
     order_no: str,
@@ -135,13 +149,19 @@ def replace_lines(
 @router.post(
     "/procurement/orders/{order_no}/approve",
     response_model=OrderRead,
-    summary="Release an order — a second human is required when a threshold governs commitments",
+    summary=(
+        "Release an order; an omitted company PO number is assigned here after approval policy passes. "
+        "A second human is required when a threshold governs commitments."
+    ),
 )
 def approve_order(
     order_no: str,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.ORDERS_APPROVE))],
     company_id: uuid.UUID | None = None,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)
+    ] = None,
 ) -> OrderRead:
     assert principal.tenant_id is not None
     return service.approve_order(
@@ -149,6 +169,7 @@ def approve_order(
         order_no,
         actor=principal,
         company_id=company_id,
+        idempotency_key=idempotency_key,
         correlation_id=correlation_of(request),
     )
 
@@ -237,17 +258,25 @@ def record_receipt(
     cmd: ReceiptCreate,
     request: Request,
     principal: Annotated[Principal, Depends(require_permission(Permission.RECEIPT_POST))],
+    response: Response,
     company_id: uuid.UUID | None = None,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)
+    ] = None,
 ) -> ReceiptRead:
     assert principal.tenant_id is not None
-    return service.record_receipt(
+    receipt = service.record_receipt(
         principal.tenant_id,
         order_no,
         cmd,
         actor=principal,
         company_id=company_id,
+        idempotency_key=idempotency_key,
         correlation_id=correlation_of(request),
     )
+    if receipt.idempotent_replay:
+        response.status_code = status.HTTP_200_OK
+    return receipt
 
 
 @router.get(

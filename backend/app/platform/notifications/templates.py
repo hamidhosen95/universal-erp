@@ -31,6 +31,8 @@ class TemplateCode(StrEnum):
     #: A job passed its due time and was never dispatched (epic E13). This is the one message about a
     #: *silence*: the run did not fail, it did not happen.
     SCHEDULE_OVERDUE = "SCHEDULE_OVERDUE"
+    #: Controlled/free document-number skips with durable reasons (E49.3).
+    NUMBERING_GAPS = "NUMBERING_GAPS"
 
 
 class TemplateError(Exception):
@@ -90,6 +92,18 @@ TEMPLATES: tuple[Template, ...] = (
             "this job is still active. Its last run was {last_run_at}."
         ),
         description=("A job passed its due time and was never dispatched — the runner may have stopped"),
+    ),
+    Template(
+        code=TemplateCode.NUMBERING_GAPS,
+        locale="en",
+        severity=Severity.WARNING,
+        subject="Document numbering gaps recorded for {company_count} company sequence(s)",
+        body=(
+            "{gap_count} numbering gap(s) have been deliberately recorded in the numbering history. "
+            "The report reference is {report_key}; each gap retains its number, reason, actor, and "
+            "timestamp in the numbering history."
+        ),
+        description="A scheduled report found controlled or free document-number gaps with recorded reasons",
     ),
 )
 

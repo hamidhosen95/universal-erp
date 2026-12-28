@@ -1,10 +1,8 @@
 # E49 — Per-document-type company number series (ADR-0059)
 
-**Status: approved direction; implementation plan for review.** Owner decision: number business
-documents in separate series per company and document type rather than pooling numbers with
-unreviewed gaps (ADR-0059, 14 November 2026). This plan was drafted after E48.3 merged (PR #59)
-and migrations `0041`/`0042` (company GR/IR release block and release scope) landed on `main`;
-nothing in this epic is implemented yet, and no throughput benefit is claimed.
+**Status: E49.1 sequence declaration/configuration is implemented; E49.2 has three narrow consumers; E49.3 now supports reasoned controlled/free skips and a scheduled gap report, while fiscal-year reset remains unimplemented.** Owner decision: number business documents in separate series per company and document type rather than pooling numbers with unreviewed gaps (ADR-0059, 14 November 2026). No throughput benefit is claimed, and no declared sequence is seeded.
+
+The current implementation adds `fin.numbering_sequence`, a surrogate ID with null-safe unique scope, human-only declaration/list/shape APIs, and database-enforced company scope and authorization. Only `PURCHASE_ORDER`, `GOODS_RECEIPT`, and `SUPPLIER_BILL` may be configured, with `NEVER` reset and non-`STRICT` gap policy. E49.2 allocates for a company-scoped AP `BILL` created and posted in one service transaction when the caller omits `document_no`, for receipts against company-scoped purchase orders when the caller omits `receipt_no`, and for company purchase orders only on approved release when the draft omits `order_no`; explicit numbers are preserved. Each automatic path requires an idempotency key and binds replay to its canonical request. Draft AP bills, AP credit notes, and AR documents remain caller-numbered. No backfill or ownership inference occurs. Statutory document types, strict numbering, fiscal resets, and branch scope fail closed pending their explicit review/consumer controls. Migration `0051` repairs the initial nullable-key design and installs the authorization/shape gate; `0052` grants a constrained transactional allocator for AP bills; `0053` stores AP replay keys/fingerprints; `0054` extends the allocator to goods receipts and stores receipt replay keys/fingerprints; `0055` adds draft PO idempotency and assigns an omitted company PO number only on approved release; `0056` records explicitly reasoned CONTROLLED/FREE skips and adds `GAP_REPORT` plus manager notification. PGlite exercises canonical DDL, transactional sequential allocation, and controlled gap behavior; it is not native PostgreSQL evidence. Native migration/service/concurrency proof remains pending. Fiscal-year reset remains disabled pending confirmed-calendar readiness and serialized first-use design.
 
 ## 1. The decision being implemented
 
@@ -25,20 +23,23 @@ nothing in this epic is implemented yet, and no throughput benefit is claimed.
 2. **Human-facing document numbers** today are **caller-supplied strings** with uniqueness checks:
    `prc.purchase_order.order_no`, `prc.goods_receipt.receipt_no`, `fin.ar_document.document_no`,
    `fin.ap_document.document_no` (+ per-company supplier-reference uniqueness, migration `0031`).
-   There is **no sequence allocation** behind any of them yet — a caller can number documents
-   arbitrarily as long as they are unique. That is the gap E49 closes.
-3. ADR-0009's declared-sequence model (`numbering_sequence` with prefix/suffix/padding/reset/gap
-   policy) is **design, not code** — no such table exists yet. E49 builds it.
+   E49.2 now allocates three narrow subsets: company-scoped AP `BILL` documents created with immediate
+   posting and no caller-supplied number; goods receipts against company-scoped orders; and company
+   purchase orders when a draft is approved. Every other document remains caller-numbered for now.
+3. `fin.numbering_sequence` stores company/document-type declarations and their prefix, padding,
+   reset and gap policy. It has no seeded rows. The consumers are immediate-post AP, atomic company
+   receipts, and PO release; all other human-facing document paths remain caller-numbered.
 
-Honest boundary: today "numbering" in this product means *uniqueness*, not *allocation*. E49 adds
-allocation without weakening any uniqueness constraint that already exists.
+Honest boundary: allocation now exists for those three paths only. E49 must expand consumer coverage
+without weakening existing uniqueness constraints or claiming unreleased lifecycle semantics.
 
 ## 3. Design
 
-### 3.1 New tables (migration `0043`, SQL `126_numbering.sql`)
+### 3.1 Sequence table (migration `0043_numbering`, SQL `1285_numbering.sql`; authority repair `0051` / `1286_numbering_authority.sql`)
 
 ```sql
 CREATE TABLE fin.numbering_sequence (
+    id               uuid PRIMARY KEY,
     tenant_id        uuid NOT NULL REFERENCES platform.tenant (id),
     company_id       uuid NOT NULL,               -- composite FK to platform.organisation_unit
     document_type    text NOT NULL,               -- closed list (see 3.2)
@@ -51,7 +52,8 @@ CREATE TABLE fin.numbering_sequence (
     next_value       bigint NOT NULL DEFAULT 1,
     last_issued_at   timestamptz,
     version          integer NOT NULL DEFAULT 1,
-    PRIMARY KEY (tenant_id, company_id, document_type, fiscal_year_id, branch_id)
+    CONSTRAINT numbering_sequence_scope_uniq UNIQUE NULLS NOT DISTINCT
+        (tenant_id, company_id, document_type, fiscal_year_id, branch_id)
 );
 ```
 
@@ -110,22 +112,29 @@ review gate — nothing here may be used for statutory output until reviewed.
 ### 3.4 Gaps, cancellation and the gap report
 
 - **STRICT**: a cancelled document keeps its number; the cancellation event records
-  `cancelled-with-number`. Gaps are therefore impossible by construction, except a rollback
-  between allocation and commit — which is not a gap, because the number never existed. The
-  **gap report** is a scheduled job (`GAP_REPORT`, a new closed job action following E11's
-  vocabulary) that walks each sequence's issued range against the documents and reports every
-  missing number with its recorded reason (rollback events leave a journal-less gap *only* in
-  CONTROLLED/FREE, which is exactly what the report exists to say).
-- **CONTROLLED/FREE**: gaps are permitted; the report lists them. No unexplained gap may exist
-  in a STRICT sequence — the allocation design (allocate-then-commit in one transaction) makes
-  that structural, not aspirational.
+  `cancelled-with-number`. STRICT configuration and skip operations remain disabled until those
+  cancellation controls are proven for a consumer.
+- **CONTROLLED/FREE**: a human with `finance.numbering.manage` may intentionally skip the exact
+  current counter only by supplying an optimistic `expected_next_value` and a reason of at least
+  eight non-space characters. The counter advance and immutable `fin.numbering_gap` record commit
+  together; an exact retry by the same actor returns the original gap, while a changed reason or
+  stale counter conflicts. The gap row retains the rendered number, reason, actor,
+  and timestamp. Normal allocations still commit with their document, so an application rollback
+  consumes neither a number nor an unexplained gap. The `GAP_REPORT` scheduled action reads one consistent snapshot of the permanent gap history and sends a deduplicated warning to numbering managers; the read API
+  is restricted to numbering managers, uses a tenant/company-scoped keyset cursor to expose all history, and returns
+  not-found for an invalid or out-of-scope cursor. This report covers gaps made through the supported product path;
+  direct superuser edits remain outside the application audit contract.
 
 ### 3.5 Fiscal-year reset
 
-`reset_rule = FISCAL_YEAR` requires a declared fiscal-year variant per company (E48's company
-calendar). At year boundary the sequence row for the new year is **created by the first
-allocation** — the allocation function resolves `(company, doc type, effective fiscal year)` and
-inserts on miss under the same lock discipline. No cron creates numbers nobody asked for.
+`reset_rule = FISCAL_YEAR` requires an approved company fiscal calendar and a stable fiscal-year
+identity. The current E48 model supplies a confirmed `fiscal_calendar_variant` string and monthly
+`fin.fiscal_period` rows, but no fiscal-year entity or canonical date-to-year resolver; a monthly
+period ID or a calendar-year guess is not a safe substitute. Add that governed identity/resolver
+before enabling the mode. Then, at year boundary, the sequence row for the new year is **created by
+the first allocation** — resolving `(company, doc type, effective fiscal year)` and inserting on
+miss under the same lock discipline. No cron creates numbers nobody asked for. No fiscal-year
+sequence may be declared or allocated before that model and its confirmation/concurrency tests exist.
 
 ### 3.6 What E49 deliberately does NOT do
 
@@ -145,9 +154,9 @@ inserts on miss under the same lock discipline. No cron creates numbers nobody a
 
 | Slice | Migration | Content | Proof |
 |---|---|---|--- |
-| E49.1 — sequence core | `0043` / SQL `126` | `fin.numbering_sequence`, `fin.document_type` reference rows, allocation function (`allocate_document_number(tenant, company, doc_type, fy, idempotency_key) → document_no`), immutability + company-scope triggers, RLS, grants; allocation service + declaration API (human-only) | Unit: allocation is gapless under the lock, retry returns the same number, identity columns immutable, cross-company declaration refused. PostgreSQL integration: concurrent allocation on one sequence (two sessions, E30-style), unique-collision refusal, prefix/padding change refused after first issue |
-| E49.2 — consumer wiring | `0044` | Optional `sequence_id`/`sequence_value` columns on the four source tables; release/approve paths for PO + goods receipt and post paths for AR/AP documents call the allocation inside their existing transactions; idempotent release returns the same number; existing uniqueness constraints untouched | Integration: a PO approved twice cannot take two numbers; an AR invoice posted with a sequence gets an immutable number; a caller-supplied colliding number is refused; E10's procure-to-pay month still passes end-to-end with its literal figures **unchanged** |
-| E49.3 — gap report and fiscal reset | `0045` | `GAP_REPORT` job action + notification template (E11/E12 vocabulary), the report SQL per sequence, FISCAL_YEAR reset by first-allocation-creates-row | Unit + integration: report finds a deliberately-created CONTROLLED gap; a STRICT sequence cannot be made to show one; new-year first allocation creates the new sequence row under lock |
+| E49.1 — sequence configuration | `0043_numbering` / SQL `1285_numbering.sql`; hardening in `0051` / `1286_numbering_authority.sql` | Company-owned sequence table with surrogate ID and null-safe scope uniqueness; human-only create/list and optimistic pre-use shape update; raw counter writes are revoked. Current API supports non-statutory `PURCHASE_ORDER`, `GOODS_RECEIPT`, `SUPPLIER_BILL`, `NEVER` reset and non-`STRICT` policies only. | PGlite: null-scope uniqueness, legacy key repair, permission checks, statutory fail-closed, no raw counter update. Unit/API and static checks pass; native PostgreSQL migration/service coverage passed in CI run `52272655516` (PostgreSQL 16; head `2ee2d60`). |
+| E49.2 — consumers (partial) | `0052` / SQL `1287_numbering_allocation.sql`; `0053` / SQL `1288_ap_document_idempotency.sql`; `0054` / SQL `1289_numbering_goods_receipt.sql`; `0055` / SQL `1290_numbering_purchase_order.sql` | Immediate create-and-post company AP `BILL` may omit `document_no`; company receipts against company orders may omit `receipt_no`; company PO drafts may omit `order_no`, which is allocated only after approval policy passes. All preserve explicit caller numbers and allocate within the document transaction. Allocator supports only `SUPPLIER_BILL`, `GOODS_RECEIPT`, and `PURCHASE_ORDER`; padding exhaustion and overlong shapes refuse rather than truncate. Tenant-scoped idempotency keys serialize create/release retries; exact fingerprints return the existing record, and changed-payload key reuse returns 409. Draft AP bills, credits, and AR lifecycles remain caller-numbered. | PGlite applies canonical SQL through `1290` and directly checks transactional sequential allocation for all three types; it does not prove service idempotency or native PostgreSQL migration behavior. Python/API checks cover the three response contracts. Native integration coverage includes AP allocation/replay, company receipt allocation/GR/IR pairing/replay, PO allocation only on approved release, draft/release replay, changed create-payload conflict, cross-order release-key conflict, and six concurrent PO releases asserting an exact serialized range. Local PostgreSQL URLs remain unconfigured; the native integration cases passed on PostgreSQL 16 in CI run `52272655516` at head `2ee2d60`. |
+| E49.3 — reasoned gaps (partial); fiscal reset deferred | `0056` / SQL `1291_numbering_gaps.sql` | Human-only optimistic skip for CONTROLLED/FREE sequences, exact same-actor/same-reason replay, immutable gap history with reason/actor/number, manager-only keyset-paginated read API (page limit 500) backed by tenant- and company-order indexes, closed `GAP_REPORT` job action, and deduplicated notification. STRICT and FISCAL_YEAR remain disabled; no calendar reset or statutory-numbering behavior is enabled. | PGlite verifies the permissioned function path and denies an unprivileged human without moving the counter, CONTROLLED and FREE reasoned skips, exact FREE replay without duplicate gap/audit history and changed-reason conflict, persisted gap reason/actor, DDL reapplication preserves gap history, empty/single-snapshot/102-row capped gap reports, consistent summary/sample, exact same-actor replay without another gap-history row, changed-reason and different-actor conflicts, stale-counter conflict, next allocation after the gap, skip-exhaustion refusal without a counter advance, direct insert/update/delete denial, and action registration. Python/API/job tests cover contracts, one-query snapshot mapping, notification dedupe, and stripping reason/actor details from job output and notification payloads. Authored native integration coverage exercises CONTROLLED and FREE reasoned skips, two concurrent exact skip retries, one audit event across concurrent and later retries, a different-actor replay conflict with no extra audit, service- and direct-SQL non-manager denials that leave counter/history/audit unchanged, cross-tenant gap-history isolation, app-role insert/update/delete denial and privileged UPDATE/DELETE trigger refusal, keyset pagination/cursor stability after new inserts/invalid- and cross-company-cursor refusal, concurrent skip/report snapshot consistency, repeat `GAP_REPORT` dedupe per report key and no-repeat privacy, including a fresh alert after a new gap, and a native PostgreSQL call of the real downgrade guard against retained gap history. The downgrade is opt-in and unit-tested to refuse by default; retention guards cover recorded gaps, declared `GAP_REPORT` jobs, and retained `NUMBERING_GAPS` notifications. CI uses a unit-tested JUnit gate and fails if required E49 PostgreSQL integration cases are absent or skipped; native PostgreSQL migration/RLS/integration proof passed on PostgreSQL 16 in CI run `52272655516` at head `2ee2d60`. |
 
 ## 4a. Acceptance criteria (all must pass to call E49 done)
 

@@ -26,15 +26,18 @@ duplicate check. That gap is D-44 in `docs/reviews/EPIC_E06.md`, not a footnote.
 from __future__ import annotations
 
 import datetime
+import hashlib
+import json
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.finance import ar
+from app.finance import numbering
 from app.finance import service as ledger
 from app.finance.company_scope import assert_company_account_scope
 from app.procurement import service as procurement
@@ -356,6 +359,12 @@ def _open_amount_at_posting(document_type: str, total: Decimal) -> Decimal:
     return -total if document_type in BILL_TYPES else total
 
 
+def _request_fingerprint(cmd: ApDocumentCreate) -> str:
+    """Canonical fingerprint for exact replay detection; never includes the idempotency key itself."""
+    payload = json.dumps(cmd.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 # ================================================================ documents
 
 
@@ -371,13 +380,45 @@ def create_document(
     cmd: ApDocumentCreate,
     *,
     actor: Principal,
+    idempotency_key: str | None = None,
     correlation_id: str | None = None,
 ) -> ApDocumentRead:
     """Create a bill (or supplier credit), and post it when `cmd.post` is set."""
+    if idempotency_key is not None:
+        idempotency_key = idempotency_key.strip()
+        if not idempotency_key or len(idempotency_key) > 200:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "Idempotency-Key must contain 1 to 200 characters")
+    if cmd.document_no is None and idempotency_key is None:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "Idempotency-Key is required when a company supplier bill omits document_no",
+        )
+    fingerprint = _request_fingerprint(cmd) if idempotency_key is not None else None
     subtotal = sum((line.amount for line in cmd.lines), ZERO)
     total = subtotal + cmd.tax_amount
 
-    with tenant_session(tenant_id) as session:
+    with tenant_session(tenant_id, actor) as session:
+        if idempotency_key is not None:
+            # Serialize equal tenant/key requests so a concurrent retry observes the committed
+            # document rather than allocating a second number. Hash collisions only add waiting.
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
+                {"lock_key": f"ap_document:{tenant_id}:{idempotency_key}"},
+            )
+            existing = session.scalar(
+                select(ApDocument).where(
+                    ApDocument.tenant_id == tenant_id,
+                    ApDocument.idempotency_key == idempotency_key,
+                )
+            )
+            if existing is not None:
+                if existing.request_fingerprint != fingerprint:
+                    raise AppError(
+                        ErrorCode.CONFLICT,
+                        "Idempotency-Key was previously used with a different AP document payload",
+                    )
+                return _document_read(session, tenant_id, existing, idempotent_replay=True)
+
         party = _read_supplier(session, tenant_id, cmd.party_code)
         control = control_of(session, tenant_id, company_id=cmd.company_id)
         functional_currency = _functional_currency(session, tenant_id, cmd.company_id, cmd.document_date)
@@ -404,12 +445,20 @@ def create_document(
             cmd.company_id,
             [control.account_id, *(account.id for account in accounts.values())],
         )
+        document_no = cmd.document_no
+        if document_no is None:
+            assert cmd.company_id is not None and cmd.document_type == "BILL" and cmd.post
+            document_no = numbering.allocate_document_number(
+                session, tenant_id, cmd.company_id, "SUPPLIER_BILL"
+            )
         document = ApDocument(
             id=uuid7(),
             tenant_id=tenant_id,
             company_id=cmd.company_id,
-            document_no=cmd.document_no,
+            document_no=document_no,
             document_type=cmd.document_type,
+            idempotency_key=idempotency_key,
+            request_fingerprint=fingerprint,
             party_id=party.id,
             document_date=cmd.document_date,
             due_date=_due_date(party, cmd),
@@ -429,6 +478,8 @@ def create_document(
         try:
             session.flush()
         except DBAPIError as exc:
+            if "ap_document_idempotency_uniq" in str(exc.orig):
+                raise AppError(ErrorCode.CONFLICT, "this AP Idempotency-Key already exists") from exc
             if _is_duplicate_number(exc):
                 raise AppError(
                     ErrorCode.FIN_AP_DOCUMENT_NO_TAKEN,
@@ -516,7 +567,8 @@ def update_document(
             + ([cmd.tax_account_code] if cmd.tax_account_code else []),
         )
 
-        document.document_no = cmd.document_no
+        if cmd.document_no is not None:
+            document.document_no = cmd.document_no
         document.document_type = cmd.document_type
         document.party_id = party.id
         document.document_date = cmd.document_date
@@ -698,7 +750,13 @@ def _post_in_session(
         raise _translate(exc) from exc
 
 
-def _document_read(session: Session, tenant_id: uuid.UUID, document: ApDocument) -> ApDocumentRead:
+def _document_read(
+    session: Session,
+    tenant_id: uuid.UUID,
+    document: ApDocument,
+    *,
+    idempotent_replay: bool = False,
+) -> ApDocumentRead:
     session.refresh(document)
     party = session.get(Party, document.party_id)
     assert party is not None
@@ -754,6 +812,7 @@ def _document_read(session: Session, tenant_id: uuid.UUID, document: ApDocument)
             )
             for allocation in allocations
         ],
+        idempotent_replay=idempotent_replay,
     )
 
 
